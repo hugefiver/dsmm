@@ -14,7 +14,7 @@ Use low-cost reads, searches, and runnable checks to establish facts before deep
 
 ## Planner Trigger
 
-Do not invoke a planner only because a task has two or more steps. Invoke the planner for complex implementation of product business logic or behavior even when discovery leaves clear boundaries and one obvious path, then have the orchestrator dispatch `plan-critic` before implementation. Skip for that work only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation. Clear requirements, strong model capability, or sufficient evidence do not exempt complex product implementation. Handle routine non-product work directly and keep coordination in the session. Correct, evidence-rebut, or escalate substantive critic blockers; non-blocking notes do not hold implementation, and only substantive changes warrant affected re-review.
+Do not invoke a planner only because a task has two or more steps. For complex implementation of product business logic or behavior, the trusted stage owner dispatches `planner`, then `plan-critic`, before implementation, even when discovery leaves one obvious path. Skip for that work only for a limited, simple, low-risk, clearly bounded change or an explicit user request, and state the applicable exception in conversation. Clear requirements, strong model capability, or sufficient evidence do not exempt complex product implementation. Handle routine non-product work directly and keep coordination in the session. Correct, evidence-rebut, or escalate substantive critic blockers; non-blocking notes do not hold implementation, and only substantive changes warrant affected re-review.
 
 ## Answer-When-Answerable
 
@@ -118,8 +118,8 @@ The requested outcome is the contract.
 | Missing context | Explore with tools or delegate exploration. |
 | Unknown library behavior | Use doc-search/docs or inspect examples. |
 | Architecture uncertainty | Gather evidence and compare concrete options directly; use `hard-reasoning` only if genuinely difficult. Strict or high-risk conditions alone do not qualify. |
-| Implementation obstacle | Try a different route and verify again. |
-| True user-only blocker | Ask one precise question and stop. |
+| Technical failure during implementation | Diagnose the cause, then try an authorized alternative supported by the evidence. |
+| Missing user decision | Ask one precise question; continue work independent of the answer. |
 
 Unacceptable endings:
 

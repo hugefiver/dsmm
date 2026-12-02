@@ -124,15 +124,19 @@ Provider call IDs can repeat across requests. Reuse never blocks delegation: amb
 
 ## Model-family prompt calibration
 
-With Deepwork enabled, prompt assembly uses the first recognized identity in the effective model name. A provider name or a later model in the same string cannot supply a missing family or version. Ordinary presets receive neutral behavior guidance; DW roles retain their existing base, planner or category layers.
+With Deepwork active, [prompt assembly](../src/prompts.ts) selects guidance from the first recognized model identity in the current route. A provider name or later model name cannot supply its family or version. Ordinary presets get a short behavior summary for recognized models; admitted DW roles use the resources below. Selection changes prompt text, not native capabilities, reasoning effort or fallback routes.
 
-- GPT and Codex use their family calibration regardless of generation, including GPT-6.2 and later. Codex keeps its DW base wherever that base applies.
-- Gemini major 4 and later inherit the `gemini-4` additive. Both numeric names (`gemini4.1`, `gemini-5-pro`) and explicit major wildcards (`gemini-4.x-pro`, `gemini5.x:latest`) qualify. A wildcard supplies only its major; bare `4.x` does not identify Gemini.
-- SWE major 2 and later share the `swe-2` additive and its ordinary behavior guidance. For example, `swe-3` and `swe-20` qualify; `swe-1` and `swe-latest` do not.
-- Opus 5 and later select the `claude-opus-5` base for the orchestrator and the corresponding neutral guidance for ordinary presets. Other DW roles keep their existing layers.
-- Fable and Mythos 5.2 and later share the `claude-fable-5-2` additive. Kimi K3.1 and later use `kimi-k3-1`; older and unversioned Kimi identities keep `kimi`.
+| Recognized model | DW calibration |
+| --- | --- |
+| GPT or Codex, any generation | Shared `gpt` execution guidance; Codex models also use the native tool-compatibility base where a model base applies. |
+| Claude, any generation (including Opus, Fable and Mythos) | One `claude` additive across roles and categories. |
+| Grok or DeepSeek | `grok` or `deepseek` additive across roles and categories. Grok prompt recognition leaves its reasoning family unknown. |
+| Gemini | `gemini` where a model base applies; major 4 and later also receive `gemini-4`. `gemini-4.x-pro` qualifies; bare `4.x` does not identify Gemini. |
+| GLM | `glm` where a model base applies. |
+| Kimi | K3.1 and later (including `k3p1`, K3.2 and K4) use `kimi-k3-1`; older and unversioned identities use `kimi`. `kimi-k27` denotes K2.7. |
+| SWE | `swe-2` for major 2 and later; neither `swe-1` nor `swe-latest` qualifies. |
 
-Version thresholds compare numeric components, so 5.10 follows 5.2. A malformed version does not select a version-specific layer. These thresholds select prompts only; native capabilities and request parameters are unchanged.
+Numeric thresholds apply to the recognized model's own version. Planner and category composition, source attribution and generated assets are described in [maintenance](maintenance.md#generated-role-assets).
 
 ## Generic model parameters
 

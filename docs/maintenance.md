@@ -41,59 +41,14 @@ base Deepwork prompt, run `pnpm run generate:roles`. CI uses
 `pnpm run check:roles` and fails if `agent-presets/` or `prompts/deepwork.md` is
 stale. Generated assets are package resources, not an alternate source of truth.
 
-Ordinary native presets use `prompts/source/deepwork/general.md` while Deepwork is
-active. A neutral opening replaces the harness identity and the stock model announcement
-is omitted. Custom persona instructions, model selection, effort and delegation stay in place. DSMM identity comes from an explicit DSMM preset or trusted invocation,
-not mode activation or `defaultActive`. Ordinary Agents receive the short behavior-only
-summary for the current model, lazy skills and applicable model-parameter tuning; they do
-not receive the full role/model source files, planner/critic dispatch requirements or DSMM
-role tools. Admitted DSMM roles and categories instead assemble the complete selected base
-and additive sources under their role-first workflow. Both preset types select behavior using
-the current prompt assembly rather than the preceding request header.
+Active Deepwork uses one DSMM-maintained source for model-neutral execution guidance: `prompts/source/shared/working-principles.md`. [Prompt assembly](../src/prompts.ts) inserts it after `general` for ordinary presets, or after role activation and before `default` for DW roles. Both paths then select [family calibration](model-routing.md#model-family-prompt-calibration) from the current route. A nonempty `overrideSection` replaces the common section, leaving applicable family calibration intact. With Deepwork off, neither section is injected.
 
-Model guidance is subordinate to the selected role and the current runtime's tools
-and permissions. Role and workflow prompts contain usage guidance rather than a
-static Host contract or duplicate skill/MCP inventories; availability comes from
-the current runtime catalog. The six development workflow skills describe their software
-engineering stage in both discovery metadata and their frontmatter. Other tasks can
-use domain skills and native delegation without loading a development workflow.
-Model identifiers and families select resources in code; calibration text, headings
-and tags are model-neutral. Source filenames retain selector identities. For admitted
-functional roles, the selected whole-model base precedes additive layers. Planner profiles
-use `deepwork/planner.md` as their base and still receive applicable additive guidance.
-A category keeps its authoritative category role first, then its own family layer and
-applicable additive source, without inheriting the planner base or an unrelated family base.
+- **Ordinary native preset:** active Deepwork supplies [general guidance](../prompts/source/deepwork/general.md), shell safety, lazy skills and a short behavior summary for the model. The neutral opening omits the stock model announcement. The native persona, model, effort and delegation authority stay in place; activating Deepwork does not grant a DSMM role or its planner/critic tools.
+- **Admitted DSMM role:** the explicit preset or trusted invocation supplies the persona and permissions. Deepwork adds the common workflow, then the selected model base and additive guidance. Planner uses its own base followed by applicable additives. A category keeps its own family guidance followed by the matching additive, without a base-agent Gemini, GLM or planner layer.
 
-Kimi K3 and earlier, and names without a determinate version, use `deepwork/kimi.md`.
-K3.1 and later numeric generations, including K3.2 and K4+, exclusively use
-`deepwork/kimi-k3-1.md`. Prompt-only K aliases such as `k3p1` leave reasoning-family
-classification unchanged. Existing `kimi-k27` names retain their K2.7 meaning
-and the old calibration. Selection preserves the first model identity and keeps
-structured provider metadata outside model matching. Gemini 4 and later, including Argon,
-receive the `gemini-4` additive layer. All Claude generations use the single `claude`
-additive source for every role and category. Grok and DeepSeek likewise add `grok` and
-`deepseek` without replacing the base. Grok prompt-only selection leaves its reasoning
-family unknown. No injected self-identification or textual model guard is needed. Prompt
-selection does not change provider, effort, fallback chains or DSH model capabilities.
+The runtime catalog determines tool and skill availability. The six development skills apply at their respective software engineering stages; other work uses applicable domain skills and native delegation. A later user request supersedes only conflicting earlier user instructions. A permission gate may use the Host's explicitly offered approval for the same operation; user refusal or final denial ends it. If independent review is required, self-review does not satisfy it.
 
-Current generalized calibration uses OMO `59b4ac1f67` and Senpi `2026.11.23` as
-reference sources under the local role-first, permission and workflow contracts. The K3.1+
-scope-and-delivery source retains its original Senpi `2026.11.3-3` attribution for
-`kimi-k3-1.ts` at published source `29eedcbe7c0cdf1c89eac7c94d4093b485925303`.
-Its complete MIT copyright and permission notice remains embedded in the packaged resource.
-The additive guidance prioritizes latest-turn conflict handling, implementation ownership
-without duplicate or dead code, bounded action, complete outcomes, evidence reuse and
-truthful handoff; it adds no effort lock or workflow gate.
-
-The admitted `gpt` source is a compact whole-model/category calibration covering complete
-named-source reading, material questions, diagnosed recovery, event-driven progress,
-planner/critic ownership, operation-specific Git authorization, evidence reuse and
-reader-first delivery. `claude` applies completion, scope, ownership, delegation-cost and
-real-execution rules to every role. `grok` covers observable completion and defect-scoped
-visual work; `deepseek` covers grounded investigation, next-action reasoning and event
-handling. Gemini 4+ adds same-turn opening/tool action, safe idempotent transient retry and
-date-sensitive checks. GLM retains its existing discovery, planning, scope, evidence, Git
-and Host rules with only low-cost fact gathering and short act/inspect/verify cycles.
+Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) retains the complete MIT notice for Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`. These identify source material, independently of the model version that selects it.
 
 Locale guidance is registered in the exact Agent scope independently of Deepwork
 mode, the Deepwork module and subagent tools. It uses that Agent's captured

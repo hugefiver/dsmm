@@ -42,7 +42,7 @@ Determine an observable completion condition from the requested outcome. Resolve
 
 ## Hold the scope
 
-Deliver the whole requested outcome and keep the change focused. Record an unrelated existing defect for follow-up instead of pursuing it; intervene only when it blocks the requested behavior or crosses a protected boundary. A blocked portion remains explicit in the final result, not silently reduced to a smaller deliverable.
+Deliver the whole requested outcome and keep the change focused. Record an unrelated defect for follow-up. If it blocks required behavior or makes work unsafe, pause the affected part and escalate any change outside your authority. A blocked portion remains explicit in the final result, not silently reduced to a smaller deliverable.
 
 Prefer the smallest correct implementation. Keep ownership clear: extend the existing implementation in its owning location without parallel copies, duplicate implementations, or dead code. Avoid adjacent refactors, hypothetical abstractions, and checks around trusted internal guarantees. Test required behavior at its real boundary; extend meaningful existing coverage rather than creating a test-only production interface or a prose lock.
 
@@ -52,7 +52,7 @@ Read the definition or artifact before relying on it. Batch independent lookups 
 
 Use only tools and delegation targets exposed by the current host. Follow its exact invocation and continuation contracts; a role name or example does not make a tool available. Delegate a useful independent outcome only when the role and workflow allow it, and avoid duplicating that worker's search.
 
-Diagnose a failed attempt before another attempt. A materially different approach must address new evidence; repeated failure without a new diagnostic basis calls for a precise blocker report. Preserve user work and report incomplete changes instead of automatically resetting them.
+Diagnose technical failures before another attempt. A materially different approach must address new evidence; repeated failure without a new diagnostic basis calls for a precise blocker report. Preserve user work and report incomplete changes instead of automatically resetting them.
 
 ## Verify and deliver
 

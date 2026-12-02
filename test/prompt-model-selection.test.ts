@@ -189,7 +189,9 @@ test("structured prompt routes isolate provider metadata and preserve complete n
 
 test("common activation composes once ahead of selected layers and respects explicit section overrides", () => {
   const activation = BASE_DEEPWORK_PROMPT.split("\n\n---\n\n")[0].replaceAll("{{modeName}}", DEFAULT_DSMM_SETTINGS.modeName);
+  const principles = marker("shared/working-principles.md");
   assert.ok(activation.length > 0);
+  assert.equal(BASE_DEEPWORK_PROMPT.split(principles).length - 1, 1);
   for (const selectedPreset of ["dsmm-orchestrator", "dsmm-planner", "dsmm-builder", "dsmm-research"]) {
     for (const model of ["kimi-k3.1", "gemini-4-argon", "gpt-6.1-sol"]) {
       const route = Object.freeze({ provider: "fixture", model, reasoningEffort: "low" });
@@ -200,10 +202,12 @@ test("common activation composes once ahead of selected layers and respects expl
       assert.deepEqual(route, { provider: "fixture", model, reasoningEffort: "low" });
     }
   }
-  const override = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { selectedPreset: "dsmm-orchestrator", overrideSection: "[fixture:custom]", route: { provider: "fixture", model: "gemini-4-argon" } });
-  assert.ok(override.startsWith("[fixture:custom]"));
-  assert.equal(override.includes(activation), false);
-  assert.ok(override.includes(marker("deepwork/gemini-4.md")));
+  for (const roleId of [null, "dsmm-orchestrator"]) {
+    const override = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId, overrideSection: "[fixture:custom]", route: { provider: "fixture", model: "gemini-4-argon" } });
+    assert.ok(override.startsWith("[fixture:custom]"));
+    assert.equal(override.includes(activation) || override.includes(principles), false);
+    assert.ok(override.includes(roleId === null ? "<model-behavior-calibration>" : marker("deepwork/gemini-4.md")));
+  }
 });
 
 test("compact series select the existing base, planner and category layers once in order", () => {
@@ -294,13 +298,14 @@ test("Kimi generation layers are exclusive and follow planner and category layer
   }
 });
 
-test("native ordinary and DW requests inherit GPT and Codex calibration across generations", async () => {
+test("native ordinary and DW requests apply shared principles before their selected family calibration", async () => {
   const { nativeRoutingFixture, runFixtureTurn } = await import("./native-routing-fixture.ts");
   const f = await nativeRoutingFixture({ defaultActive: true }, { nativePresets: true });
   try {
     const reference = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId: null, route: { provider: "fixture", model: "gpt-5" } });
     const neutral = /<model-behavior-calibration>\n([\s\S]+?)\n<\/model-behavior-calibration>/u.exec(reference)![1];
-    for (const model of ["gpt-6.2", "gpt-7-codex"]) {
+    const principles = marker("shared/working-principles.md");
+    for (const model of ["gpt-6.2", "gpt-7-codex", "unknown-local"]) {
       for (const agentPreset of ["standard", "dsmm-orchestrator"]) {
         const route = { provider: "fixture", model };
         const agent = await f.create({ agentPreset }, { current: route, assembled: undefined }, { agentOptions: route });
@@ -309,8 +314,15 @@ test("native ordinary and DW requests inherit GPT and Codex calibration across g
         assert.equal(call.model, model);
         const prompt = JSON.stringify(call.messages.filter(message => message.role === "system"));
         const ordinary = agentPreset === "standard";
-        assert.equal(prompt.includes(neutral), ordinary, `${agentPreset}/${model}`);
-        assert.equal(prompt.includes(marker("deepwork/gpt.md")), !ordinary, `${agentPreset}/${model}`);
+        const known = model !== "unknown-local";
+        assert.equal(prompt.split(principles).length - 1, 1, `${agentPreset}/${model}`);
+        assert.equal(prompt.includes(marker("deepwork/default.md")), !ordinary);
+        assert.equal(prompt.includes(marker("deepwork/general.md")), ordinary);
+        const family = ordinary ? "<model-behavior-calibration>" : "<workflow-model-calibration>";
+        assert.equal(prompt.includes(family), known);
+        if (known) assert.ok(prompt.indexOf(principles) < prompt.indexOf(family));
+        assert.equal(prompt.includes(neutral), ordinary && known, `${agentPreset}/${model}`);
+        assert.equal(prompt.includes(marker("deepwork/gpt.md")), !ordinary && known, `${agentPreset}/${model}`);
         assert.equal(prompt.includes(marker("deepwork/codex.md")), !ordinary && model.endsWith("-codex"), `${agentPreset}/${model}`);
       }
     }
@@ -351,8 +363,12 @@ test("native root and child prompts load Gemini 4 once and retain exact-Agent of
       { agentOptions: { provider: "fixture", model: "gemini4.1@default" } });
     const child = await f.createAuxiliary("dsmm-coding", undefined, "continuable", root);
     const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
-    const count = async (agent: typeof root) => renderPrompt(await f.ctx.systemPrompt.assemble({ scope: agent }))
-      .split(marker("deepwork/gemini-4.md")).length - 1;
+    const count = async (agent: typeof root) => {
+      const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: agent }));
+      const familyCount = prompt.split(marker("deepwork/gemini-4.md")).length - 1;
+      assert.equal(prompt.split(marker("shared/working-principles.md")).length - 1, familyCount);
+      return familyCount;
+    };
     const mode = async (agent: typeof root, active: boolean) => {
       const target: Omit<DshAgent, "ctx"> = agent;
       const before = await runtime.getSession(target);

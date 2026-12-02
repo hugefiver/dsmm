@@ -18,8 +18,9 @@ Skills are native metadata and lazy bodies, never automatically injected. Load m
 Understand the requested outcome and relevant facts first. Load the full \`brainstorming\` skill through the native catalog when an unresolved requirement or design choice materially affects a software change. Development workflow skills apply only at the corresponding engineering stage; use domain skills directly for other tasks. Ask only for a material scope, acceptance, security, data, API/protocol, permission or irreversible-action decision, missing input that would materially change delivery, or an explicit checkpoint. Role-first boundaries and orchestrator-owned planner/critic responsibilities remain unchanged.
 </dsmm-deepwork-mode>`;
 
-const commonDeepworkPrompt = [activation, asset("deepwork/default.md"), asset("shared/shell-safety.md")].join("\n\n---\n\n");
-export const BASE_DEEPWORK_PROMPT = [commonDeepworkPrompt, readSharedPromptAsset("avoid-ai-slop.md")].join("\n\n---\n\n");
+const workingPrinciples = asset("shared/working-principles.md");
+const roleDeepworkPrompt = [activation, workingPrinciples, asset("deepwork/default.md")].join("\n\n---\n\n");
+export const BASE_DEEPWORK_PROMPT = [roleDeepworkPrompt, asset("shared/shell-safety.md"), readSharedPromptAsset("avoid-ai-slop.md")].join("\n\n---\n\n");
 
 function kimiVariant(version: readonly [number, number, number] | undefined) {
   return version !== undefined && (version[0] > 3 || version[0] === 3 && version[1] >= 1) ? "kimi-k3-1" : "kimi";
@@ -30,16 +31,16 @@ function generalModelCalibration(model: string): string {
   switch (recognized?.identifier) {
     case "gpt":
     case "codex":
-      return "Read named sources completely before acting, keep the scope exact, and lead with the result and its evidence. Reuse relevant checks; avoid speculative design, redundant defenses, meaningless hashes, repeated verification, and unrequired gates.";
+      return "Read every named source completely, then narrow further discovery to the question that matters. When a proposed check, hash, or extra round cannot establish a required fact, skip it. Report material progress rather than each step; state the result and its evidence directly.";
     case "gemini":
       return recognized.gemini4OrLater
-        ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims with available search; retry only safe transient failures and change the approach after other failures."
+        ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."
         : "Deliver the full requested result without adjacent cleanup or speculative additions. Keep explanations separate from changes the user asked you to make.";
     case "glm":
-      return "Use low-cost reads, searches, or runs to establish facts, then work in short act-inspect-verify cycles. Ask only when evidence cannot resolve a user-owned choice.";
+      return "Use low-cost reads, searches, or runs in short act-inspect-verify cycles. Once the evidence answers the question, stop searching and lead with the conclusion. Ask only about unresolved user-owned choices.";
     case "kimi":
       return kimiVariant(recognized.version) === "kimi-k3-1"
-        ? "Carry the user's latest choice through to an observable result while retaining compatible earlier requirements. Extend the owning implementation without parallel copies or dead code, and name any requested part that remains unfinished."
+        ? "Carry the user's latest choice through to an observable result while retaining compatible earlier requirements. Extend the owning implementation without parallel copies or dead code; leave unrelated defects for follow-up and name any requested part left unfinished."
         : "Once the evidence settles the next in-scope action, take it rather than comparing equivalent approaches again. Reopen the decision only if a new fact matters.";
     case "grok":
       return "Define observable completion and deliver every requested part in order without stubs or scope substitution. Consolidate repeated logic; for visual work, capture the current state, list defects, and fix only those defects.";
@@ -48,7 +49,7 @@ function generalModelCalibration(model: string): string {
     case "swe":
       return recognized.swe2OrLater ? "Use the failing case or interface contract to choose the next change. When that choice is settled, carry it out and report what happened rather than promising to act." : "";
     case "claude":
-      return "The latest message overrides only conflicting earlier instructions. Complete actionable work instead of stopping at a plan or offer; keep scope exact, extend the existing implementation, and verify through real execution.";
+      return "The latest user request supersedes earlier user instructions only where they conflict. Progress reports supply evidence, not new user instructions. Complete actionable work rather than ending with a plan or offer. Extend the owning implementation and exercise the changed surface; reuse checks that still cover it. If part is blocked, finish independent work and name the blocker.";
   }
   return "";
 }
@@ -196,8 +197,7 @@ export function buildDeepworkPrompt(
   options: DeepworkPromptOptions = {}
 ): string {
   const role = SOURCE_ROLE_CATALOG.find((role) => role.id === (options.roleId === undefined ? options.selectedPreset : options.roleId));
-  const common = role === undefined ? [asset("deepwork/general.md"), asset("shared/shell-safety.md")].join("\n\n---\n\n")
-    : [activation, asset("deepwork/default.md")].join("\n\n---\n\n");
+  const common = role === undefined ? [asset("deepwork/general.md"), workingPrinciples, asset("shared/shell-safety.md")].join("\n\n---\n\n") : roleDeepworkPrompt;
   const model = options.route?.model ?? "";
   const family = role === undefined ? generalModelCalibration(model) : roleModelCalibration(role, model);
   const calibration = family === "" ? "" : role === undefined ? `<model-behavior-calibration>\n${family}\n</model-behavior-calibration>`

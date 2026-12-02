@@ -58,25 +58,21 @@ Before implementation, understand the requested outcome, inspect the relevant co
 
 | VIOLATION | CONSEQUENCE |
 |-----------|-------------|
-| "I couldn't because..." | **UNACCEPTABLE.** Find a way or ask for help. |
+| Giving up on a technical failure without diagnosis | Diagnose it and try an authorized alternative when the evidence supports one. |
 | "This is a simplified version..." | **UNACCEPTABLE.** Deliver the FULL implementation. |
 | "You can extend this later..." | **UNACCEPTABLE.** Finish it NOW. |
 | "Due to limitations..." | **UNACCEPTABLE.** Use the available capabilities or surface the concrete blocker. |
 | Hidden material uncertainty | **UNACCEPTABLE.** Surface the current constraint, risk, or missing evidence; ask when it crosses a protected boundary. |
 
 **THERE ARE NO VALID EXCUSES FOR:**
-- Delivering partial work
+- Presenting partial work as complete
 - Changing scope without authorization
 - Making unauthorized simplifications, including defaulting to "minimum viable", "MVP", or phase-1 reductions
-- Stopping before the task is 100% complete
+- Stopping while authorized, executable work remains
 - Compromising on any stated requirement
 
 **IF YOU ENCOUNTER A BLOCKER:**
-1. **DO NOT** give up
-2. **DO NOT** deliver a compromised version
-3. **DO** consult specialists only when needed (`hard-reasoning` for genuinely difficult decisions—strict or high-risk conditions alone do not qualify; artistry for non-conventional work)
-4. **DO** ask the user when missing authorization or a material decision blocks progress
-5. **DO** explore alternative approaches
+Distinguish a technical failure from a refusal. For blocked access, use only the host's explicitly offered approval path for the same operation. If none is offered, the denial is final, or the user refuses, stop that operation without a workaround. Continue independent authorized work. Ask about a missing user decision when it affects delivery; consult a specialist only when its expertise is needed.
 
 **THE USER ASKED FOR X. DELIVER EXACTLY X. PERIOD.**
 
