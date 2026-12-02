@@ -82,11 +82,11 @@ Root reassignment produces `in_progress` work, task mutations do not wake member
 and persistence-uncertain mutations require rereading rather than automatic replay.
 Task ownership and advisory write scopes never enlarge permissions.
 
-Execution guidance requires direct user-facing conclusions, reasons and actions.
-Use contrast or negation for an expressed misconception or a distinction that
-changes the conclusion, action, safety or scope. State necessary conditions,
-uncertainty and safety limits concretely and once; remove sentences that add no
-useful information without misleading the reader.
+Direct expression applies to all authored natural language, including documentation,
+comments, and interface copy. Use contrast when it changes meaning. Interface text
+should help people decide, act, or recover; preserve necessary warnings, disclosures,
+and accessible names. Quotations, translations, and creative work retain their source
+meaning and requested voice.
 
 Effective Deepwork activation includes a short brainstorming orientation. Full
 brainstorming remains a native skill loaded only when material uncertainty calls
