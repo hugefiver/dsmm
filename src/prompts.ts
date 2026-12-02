@@ -31,7 +31,7 @@ function generalModelCalibration(model: string): string {
   switch (recognized?.identifier) {
     case "gpt":
     case "codex":
-      return "Read every named source completely, then narrow further discovery to the question that matters. When a proposed check, hash, or extra round cannot establish a required fact, skip it. Report material progress rather than each step; state the result and its evidence directly.";
+      return asset("deepwork/gpt.md");
     case "gemini":
       return recognized.gemini4OrLater
         ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."

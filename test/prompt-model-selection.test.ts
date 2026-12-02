@@ -302,8 +302,7 @@ test("native ordinary and DW requests apply shared principles before their selec
   const { nativeRoutingFixture, runFixtureTurn } = await import("./native-routing-fixture.ts");
   const f = await nativeRoutingFixture({ defaultActive: true }, { nativePresets: true });
   try {
-    const reference = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId: null, route: { provider: "fixture", model: "gpt-5" } });
-    const neutral = /<model-behavior-calibration>\n([\s\S]+?)\n<\/model-behavior-calibration>/u.exec(reference)![1];
+    const gpt = marker("deepwork/gpt.md");
     const principles = marker("shared/working-principles.md");
     for (const model of ["gpt-6.2", "gpt-7-codex", "unknown-local"]) {
       for (const agentPreset of ["standard", "dsmm-orchestrator"]) {
@@ -321,8 +320,7 @@ test("native ordinary and DW requests apply shared principles before their selec
         const family = ordinary ? "<model-behavior-calibration>" : "<workflow-model-calibration>";
         assert.equal(prompt.includes(family), known);
         if (known) assert.ok(prompt.indexOf(principles) < prompt.indexOf(family));
-        assert.equal(prompt.includes(neutral), ordinary && known, `${agentPreset}/${model}`);
-        assert.equal(prompt.includes(marker("deepwork/gpt.md")), !ordinary && known, `${agentPreset}/${model}`);
+        assert.equal(prompt.split(gpt).length - 1, known ? 1 : 0, `${agentPreset}/${model}: shared family source`);
         assert.equal(prompt.includes(marker("deepwork/codex.md")), !ordinary && model.endsWith("-codex"), `${agentPreset}/${model}`);
       }
     }

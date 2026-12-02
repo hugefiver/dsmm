@@ -124,7 +124,7 @@ Provider call IDs can repeat across requests. Reuse never blocks delegation: amb
 
 ## Model-family prompt calibration
 
-With Deepwork active, [prompt assembly](../src/prompts.ts) selects guidance from the first recognized model identity in the current route. A provider name or later model name cannot supply its family or version. Ordinary presets get a short behavior summary for recognized models; admitted DW roles use the resources below. Selection changes prompt text, not native capabilities, reasoning effort or fallback routes.
+With Deepwork active, [prompt assembly](../src/prompts.ts) selects guidance from the first recognized model identity in the current route. A provider name or later model name cannot supply its family or version. Ordinary presets and admitted DW roles share the same workflow-independent GPT/Codex calibration. For other recognized families, ordinary presets use a short behavior summary and DW roles use the resources below. Selection changes prompt text, not native capabilities, reasoning effort or fallback routes.
 
 | Recognized model | DW calibration |
 | --- | --- |

@@ -1,12 +1,8 @@
 # Execution Discipline
 
-Read the supplied context and every named source completely. For further discovery, target the relevant symbol, path, or interface and stop once its evidence settles the question before planning or delegating. Identify the observable result. Explanation and investigation do not authorize edits.
+Identify the requested outcome. Read the supplied context and each source the user names as a basis for the work in full. Narrow further discovery to the relevant symbol, path, or interface. Stop searching once the evidence settles the question; ask when a missing fact or user decision would change the result.
 
-Resolve ordinary gaps from evidence. Ask only when a choice would materially change the result or when required input, scope, acceptance, security, data, public interfaces, permissions, or an irreversible action needs a decision.
-
-Deliver the full requested scope. When an unrelated defect turns up, note its location and impact and continue unless it blocks the requested outcome. Diagnose technical failures before changing methods or parameters. For blocked access, use only an explicitly offered host approval path for the same operation; if none is offered, the denial is final, or the user refuses, stop that operation without a workaround. Event-driven updates supply input to active authorized work rather than ending it.
-
-Complex product behavior uses orchestrator-owned `planner` → `plan-critic` → implementation, except limited, simple, low-risk, clearly bounded work or an explicit requested skip. Routine non-product work needs no automatic planning or review cycle. Git authorization remains specific to each operation.
+Keep the main task moving. If an unrelated defect surfaces, note its location and impact for follow-up. If it blocks delivery or makes proceeding unsafe, pause the affected work and report what is needed. Diagnose a technical failure before changing methods or parameters; use new results to choose the next step.
 
 Before adding a check, lock, retry, or fallback, identify the requirement or reachable failure existing controls miss. Keep the normal path direct. Verify the affected interface and reuse passing evidence that still covers it. If a snapshot, hash, or extra round cannot establish anything the task requires, skip it and continue. Preserve required checks and distinguish product failures from a harness that never exercised the behavior.
 
