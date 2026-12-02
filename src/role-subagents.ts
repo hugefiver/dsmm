@@ -58,7 +58,7 @@ export function roleInvocationObservation(invocation: ResolvedRoleInvocation, la
   if (child === undefined) return { view, routeKind: "initial" };
   const actual = latestOwnRoleRoute(child);
   if (actual.status === "known") return { view: { ...view, route: actual.route }, routeKind: "actual" };
-  const route = roleRouteRuntimeState(child, getSettings(child), invocation.target, getSettings.admission?.(child).epoch).route;
+  const route = roleRouteRuntimeState(child, getSettings(child), invocation.target, getSettings.admission?.(child)).route;
   return { view: route === undefined ? view : { ...view, route: { ...route } }, routeKind: "initial" };
 }
 

@@ -5,6 +5,7 @@ import type { DsmmSettingsGetter } from "./settings.js";
 import { DSMM_LOCALES } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
+import { validateAdmissionEpoch } from "./profiles.js";
 import type { DsmmDeploymentConfig } from "./deployment-config.js";
 import { createDsmmManagementCommandDefinition, DIALOG_TIMEOUT_MS, DSMM_TUI_CONTRIBUTIONS } from "./tui-actions.js";
 import type { BeginDsmmTuiAction, DsmmTuiActionAuthority, TuiDialogsLike, TuiPluginHostLike, TuiSettingsField, TuiSettingsLike, TuiSettingsSection, TuiSettingsSectionsLike } from "./tui-types.js";
@@ -306,20 +307,20 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
     const signal = invocation.signal === undefined
       ? AbortSignal.any([local.signal, deadline.signal])
       : AbortSignal.any([local.signal, deadline.signal, invocation.signal]);
-    const assertCurrent = (): void => {
+    const assertOwner = (): void => {
       if (signal.aborted || this.disposed) throw abortError();
       if (this.mediated !== mounted || !this.currentHost(mounted.owner, mounted.generationId)
         || !mounted.host.grants.allows(this.ctx, "commands.invoke", contributionId)) throw new Error("DSMM TUI command authority changed.");
       const currentAgents = softGet<DshAgentsRegistry>(this.ctx, "agents");
       if (currentAgents === undefined || original(currentAgents as object) !== agentsOwner || currentAgents.get(id) !== agent) throw new Error("The exact live Agent changed.");
-      if (admission !== undefined) {
-        const current = this.options.getSettings.admission?.(agent);
-        if (current !== admission || current?.epoch !== admission.epoch) throw new Error("The DSMM admission changed.");
-      }
       if (dialogsOwner !== undefined) {
         const currentDialogs = softGet<TuiDialogsLike>(this.ctx, "tuiDialogs");
         if (currentDialogs === undefined || original(currentDialogs as object) !== dialogsOwner) throw new Error("The managed dialog owner changed.");
       }
+    };
+    const assertCurrent = (): void => {
+      assertOwner();
+      if (admission !== undefined && this.options.getSettings.admission?.(agent) !== admission) throw new Error("The DSMM admission changed.");
     };
     const checked = async <T>(operation: () => Promise<T>): Promise<T> => {
       assertCurrent();
@@ -332,7 +333,18 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
       signal,
       agent,
       assertCurrent,
-      select: (title, options) => checked(() => dialogs!.select({ title, options, signal, timeoutMs: DIALOG_TIMEOUT_MS })),
+      assertApplied: epoch => {
+        assertOwner();
+        validateAdmissionEpoch(epoch);
+        if (admission === undefined || epoch === admission.epoch || this.options.getSettings.admission?.(agent)?.epoch !== epoch) {
+          throw new Error("The applied session admission is no longer current.");
+        }
+      },
+      select: (title, options) => checked(async () => {
+        const offered = options.map(option => option.id);
+        const answer = await dialogs!.select({ title, options, signal, timeoutMs: DIALOG_TIMEOUT_MS });
+        return answer !== undefined && offered.includes(answer) ? answer : undefined;
+      }),
       confirm: (title, message, confirmLabel) => checked(() => dialogs!.confirm({ title, message,
         ...(confirmLabel === undefined ? {} : { confirmLabel }), cancelLabel: "Cancel", signal, timeoutMs: DIALOG_TIMEOUT_MS })),
       input: (title, placeholder) => checked(() => dialogs!.input({ title, ...(placeholder === undefined ? {} : { placeholder }), signal, timeoutMs: DIALOG_TIMEOUT_MS })),

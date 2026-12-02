@@ -9,7 +9,7 @@ import { SubagentError, delegationDepthOf, foldSubagentDescriptor } from "@deeps
 import type { SubagentProvider, SubagentActivation, ContinuableCreateRequest, SubagentRunInfo, SubagentRunEndInfo } from "@deepseek-ai/dsh-subagent";
 import type { ToolDefinition, ToolExecution, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import type { DshAgent } from "./dsh-types.js";
-import type { DsmmAdmissionRouteInfo, DsmmAdmissionRouteInstallation, DsmmPreparedAdmissionRoute } from "./model-routing.js";
+import type { DsmmAdmissionRouteInfo } from "./model-routing.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
 import type { DsmmModelRoute, DsmmProfileAdmission, DsmmSettingsGetter } from "./settings.js";
 import { freezeSettings } from "./settings.js";
@@ -137,8 +137,6 @@ interface AwaitingPublication {
   readonly reject: (error: unknown) => void;
   started: boolean;
 }
-interface AdmissionRouteCache { readonly candidate?: DsmmPreparedAdmissionRoute }
-interface AdmissionRouteFailure { readonly cache: AdmissionRouteCache; readonly error: unknown }
 declare module "@deepseek-ai/cordis" { interface Context { dsmmNativeAdmission: NativeAdmission } }
 
 /** Short-lived creation correlations and exact live bindings, never an execution queue. */
@@ -173,13 +171,11 @@ export class NativeAdmission {
   private readonly nativeToolExecution = new AsyncLocalStorage<ToolExecution["token"]>();
   private readonly observedCallRuns = new Map<string, CallRecord>();
   private readonly callSubscribers = new Set<RoleCallSubscriber>();
-  private readonly admissionRoutes = new WeakMap<Agent, AdmissionRouteCache>();
-  private readonly admissionRouteFailures = new WeakMap<Agent, AdmissionRouteFailure>();
   private readonly setupSelectionCursors = new WeakMap<object, number>();
   private ready = false;
   private readonly scopes = new Map<Agent, Context>();
   private install?: (agent: Agent, getSettings: DsmmSettingsGetter, scope: Context) => Promise<void>;
-  private admissionModelSelection?: (agent: Agent, info: DsmmAdmissionRouteInfo) => Promise<DsmmPreparedAdmissionRoute | undefined>;
+  private admissionModelSelection?: (agent: Agent, info: DsmmAdmissionRouteInfo) => Promise<void>;
   constructor(readonly ctx: Context, readonly profiles: DsmmProfileRuntime, readonly policy: DsmmRolePolicy,
     private readonly configurationCommitted: (agents: readonly Agent[]) => void = () => {}) {
     scopeLifetime(ctx, "dsmm: close admission before owner teardown", () => {
@@ -207,27 +203,13 @@ export class NativeAdmission {
         this.awaitChildPublication(frame.agent, frame.source, frame.signal);
       } else await this.created(frame.agent, frame.source, frame.signal);
     }, { global: true, prepend: true });
-    ctx.on("agent/status", ({ agent, status }) => { if (status === "running") this.installCachedAdmissionRouteSafely(agent); }, { global: true });
-    ctx.on("agent/inbox/claimed", ({ agent }) => { this.installCachedAdmissionRouteSafely(agent); }, { global: true });
     ctx.on("session/event", (session, event) => {
       if (event.type === "request/header") this.observeCallRequestHeader(session, event.data.header.config);
-      if (event.type !== "model/selection") return;
-      const agent = this.ctx.agents.get(session.id), cache = agent === undefined ? undefined : this.admissionRoutes.get(agent);
-      if (agent === undefined || agent.session !== session || cache?.candidate?.restoresConfiguredPrimary !== true) return;
-      queueMicrotask(() => {
-        try {
-          if (this.lifetime.signal.aborted || this.agentLifetimes.get(agent)?.signal.aborted || this.selecting.has(agent)
-            || this.admissionRoutes.get(agent) !== cache) return;
-          this.installCachedAdmissionRouteSafely(agent, cache);
-        } catch (error) {
-          if (this.admissionRoutes.get(agent) === cache) this.admissionRouteFailures.set(agent, { cache, error });
-        }
-      });
     }, { global: true });
     ctx.on("agent/disposed", ({ agent }) => {
       void this.retireAgent(agent).catch(() => {});
       this.retireObservedParent(agent);
-      this.live.delete(agent); this.candidates.delete(agent); this.admissionRoutes.delete(agent); this.admissionRouteFailures.delete(agent); this.agents.delete(agent);
+      this.live.delete(agent); this.candidates.delete(agent); this.agents.delete(agent);
       for (const activation of this.activations) if (activation.childId === agent.id) this.activations.delete(activation);
       profiles.release(agent as DshAgent); policy.release(agent as DshAgent);
     }, { global: true });
@@ -284,8 +266,7 @@ export class NativeAdmission {
       catch (error) { if (!this.lifetime.signal.aborted) this.ctx.logger.warn("Resident root %s remains revoked: %s", agent.id, error); }
     }));
   }
-  /** Bind asynchronous metadata preparation; later lifecycle callbacks only install its immutable result. */
-  bindAdmissionModelSelection(hook: (agent: Agent, info: DsmmAdmissionRouteInfo) => Promise<DsmmPreparedAdmissionRoute | undefined>): void {
+  bindAdmissionModelSelection(hook: (agent: Agent, info: DsmmAdmissionRouteInfo) => Promise<void>): void {
     this.admissionModelSelection = hook;
   }
   private callsFor(parent: Agent): Map<string, CallRecord> {
@@ -550,20 +531,6 @@ export class NativeAdmission {
   private notifyObservedParent(parent: Agent): void {
     for (const subscriber of this.callSubscribers) if (subscriber.parent === parent) subscriber.notify();
   }
-  private installCachedAdmissionRoute(agent: Agent, expected?: AdmissionRouteCache): DsmmAdmissionRouteInstallation | undefined {
-    const cache = expected ?? this.admissionRoutes.get(agent), live = this.live.get(agent);
-    if (cache === undefined || cache !== this.admissionRoutes.get(agent) || live === undefined || this.failedInstallations.has(agent)
-      || !this.isReady || this.ctx.agents.get(agent.id) !== agent || this.agentLifetimes.get(agent)?.signal.aborted) return undefined;
-    return cache.candidate?.install(live.admission);
-  }
-  private installCachedAdmissionRouteSafely(agent: Agent, expected?: AdmissionRouteCache): void {
-    const cache = expected ?? this.admissionRoutes.get(agent);
-    if (cache?.candidate?.restoresConfiguredPrimary !== true || this.admissionRouteFailures.get(agent)?.cache === cache) return;
-    try { this.installCachedAdmissionRoute(agent, cache); }
-    catch (error) {
-      if (this.admissionRoutes.get(agent) === cache) this.admissionRouteFailures.set(agent, { cache, error });
-    }
-  }
   get isReady(): boolean {
     const current = this.ctx.get("dsmmNativeAdmission");
     return this.ready && !this.lifetime.signal.aborted && current !== undefined && original(current) === original(this);
@@ -621,10 +588,6 @@ export class NativeAdmission {
     if (this.failedInstallations.has(agent)) throw new SubagentError("Session configuration restoration failed; create a new session", "UNAUTHORIZED");
     if (this.selecting.has(agent) && agent !== maintenanceRoot) throw new SubagentError("Session configuration maintenance is in progress", "UNAUTHORIZED");
     if (!this.isReady || !live || this.ctx.agents.get(agent.id) !== agent) throw new SubagentError("No trusted live admission; create a new session", "UNAUTHORIZED");
-    const routeFailure = this.admissionRouteFailures.get(agent);
-    if (routeFailure !== undefined && routeFailure.cache === this.admissionRoutes.get(agent)) {
-      throw new SubagentError("Configured model selection installation failed; create a new session", "UNAUTHORIZED");
-    }
     if (this.ctx.get("sessions")?.get(agent.id) !== agent.session || agent.session.id !== agent.id || agent.session.header.id !== agent.id
       || scopeOf(agent.ctx) !== agent || original(agent.ctx.get("agents")!) !== original(this.ctx.agents)
       || live.dependencies && this.dependencies(agent).some((value, index) => value !== live.dependencies![index])
@@ -695,8 +658,6 @@ export class NativeAdmission {
     }
     let prepared = false, committed = false;
     let publication!: Live;
-    const previousRouteCache = this.admissionRoutes.get(agent), previousRouteFailure = this.admissionRouteFailures.get(agent);
-    let installedRouteCache: AdmissionRouteCache | undefined, routeInstallation: DsmmAdmissionRouteInstallation | undefined;
     let providers: ReadonlyMap<string, SubagentProvider> = new Map();
     const assertCurrent = () => {
       assertAuthority();
@@ -728,18 +689,7 @@ export class NativeAdmission {
           }));
         });
         assertCurrent();
-        const candidate = await this.admissionModelSelection?.(agent, { settings: admission.settings, epoch: admission.epoch,
-          admission, signal: preparationSignal, assertCurrent });
-        assertCurrent();
         prepared = true;
-        installedRouteCache = Object.freeze({ candidate });
-        this.admissionRoutes.set(agent, installedRouteCache);
-        this.admissionRouteFailures.delete(agent);
-        try { routeInstallation = candidate?.install(admission); }
-        catch (error) {
-          if (candidate?.preflightFailure !== error) this.failedInstallations.add(agent);
-          throw error;
-        }
         await install(admission); assertCurrent();
         this.installing.run({ agent, admission }, describe);
         publication = Object.freeze({ ...previous, admission });
@@ -748,21 +698,11 @@ export class NativeAdmission {
       close: async () => {
         try {
           if (prepared && !committed) {
-            const errors: unknown[] = [];
-            const canRestore = this.ctx.agents.get(agent.id) === agent && !this.lifetime.signal.aborted;
-            if (canRestore) {
-              try { await install(previous.admission); } catch (error) { errors.push(error); }
-              try { routeInstallation?.rollback(); } catch (error) { errors.push(error); }
-            }
-            if (installedRouteCache !== undefined && this.admissionRoutes.get(agent) === installedRouteCache) {
-              if (previousRouteCache === undefined) this.admissionRoutes.delete(agent); else this.admissionRoutes.set(agent, previousRouteCache);
-              if (previousRouteFailure !== undefined && previousRouteFailure.cache === previousRouteCache) this.admissionRouteFailures.set(agent, previousRouteFailure);
-              else this.admissionRouteFailures.delete(agent);
-            }
-            if (errors.length > 0) {
+            if (this.ctx.agents.get(agent.id) === agent && !this.lifetime.signal.aborted) try { await install(previous.admission); }
+            catch (error) {
               this.failedInstallations.add(agent);
               const refusal = new DsmmProfileError("activation", "Session configuration restoration failed. Execution is disabled; create a new session.");
-              refusal.cause = errors.length === 1 ? errors[0] : new AggregateError(errors, "Session configuration restoration failed");
+              refusal.cause = error;
               throw refusal;
             }
           }
@@ -940,7 +880,7 @@ export class NativeAdmission {
     scope.effect(() => async () => {
       try { await this.retireAgent(agent); }
       finally {
-        this.scopes.delete(agent); this.live.delete(agent); this.candidates.delete(agent); this.admissionRoutes.delete(agent); this.admissionRouteFailures.delete(agent); this.agents.delete(agent);
+        this.scopes.delete(agent); this.live.delete(agent); this.candidates.delete(agent); this.agents.delete(agent);
         this.profiles.release(agent as DshAgent); this.policy.release(agent as DshAgent);
       }
     });
@@ -1074,14 +1014,9 @@ export class NativeAdmission {
       check();
       if (pending) this.check(pending);
       if (continuationProvider && this.ctx.get("subagents")!.getProvider(continuationProvider.name) !== continuationProvider) throw new SubagentError("Role provider changed", "UNAUTHORIZED");
-      const routeCandidate = await this.admissionModelSelection?.(agent, {
+      await this.admissionModelSelection?.(agent, {
         settings: admission.settings, epoch: admission.epoch, admission, signal, assertCurrent: check,
       });
-      check();
-      const routeCache = Object.freeze({ candidate: routeCandidate });
-      this.admissionRoutes.set(agent, routeCache);
-      this.admissionRouteFailures.delete(agent);
-      routeCandidate?.install(admission);
       check();
       this.profiles.publish(agent as DshAgent, admission);
       const published = this.profiles.admission(agent as DshAgent);
@@ -1091,7 +1026,7 @@ export class NativeAdmission {
       if (pending) { this.bindObservedChild(pending.observation, agent, published); this.pending.delete(agent.id); }
     } catch (error) {
       this.failedInstallations.add(agent);
-      this.admissionRoutes.delete(agent); this.admissionRouteFailures.delete(agent); this.policy.release(agent as DshAgent);
+      this.policy.release(agent as DshAgent);
       await scope.fiber.dispose();
       throw error;
     }

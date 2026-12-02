@@ -35,7 +35,7 @@ Fallback decisions stay in the native request loop. DSMM doesn't create another 
 
 An abortable middleware delay can honor valid `providerRetryAfterMs` only within per-delay and total budgets. Cancellation, owner/provider retirement, closed turn/step boundaries or superseded intent invalidate pending work before another dispatch. Duplicate errors can't reserve a second fallback.
 
-For native-root routing and child selection, native model selection, including same-value reselection, is new intent. Assembly captures that intent for the request; a concurrently newer selection belongs to the next assembly, not a retrofit. Child initial routes are defaults, not every-turn overrides of accepted native intent or valid fallback. A configured root's native picker intent does not override its explicit primary, expand configured fallback candidates or reset retry budgets. Existing Agents consume admitted policy, not later saved desired configuration. The same request decision captures admission, role, mode revision and policy before recovery preparation, and remains checked through provider awaits and retries. See [model routing](model-routing.md).
+A new native model-selection event supersedes a pending retry on the old selection, including for roots with a configured startup route. The next step uses the new choice; a step already in flight keeps its captured model. Child initial routes remain defaults. Existing Agents consume admitted policy, not later saved desired configuration. The same request decision captures admission, role, mode revision and policy before recovery preparation, and remains checked through provider awaits and retries. See [model routing](model-routing.md).
 
 ## Live continuation and activation
 

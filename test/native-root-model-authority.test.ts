@@ -78,7 +78,7 @@ test("DSMM root RATE_LIMIT retries stay finite on the native model without silen
     assert.deepEqual(headerRoutes(agent), [native]);
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const admitted = runtime.admission(agent as unknown as DshAgent);
-    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted.epoch);
+    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted);
     assert.equal(state.strategy, "startup-lock", "runtime status reports native-only root behavior, not the dormant declared switch strategy");
     assert.equal(state.retries, 2); assert.equal(state.switches, 0);
     assert.equal(admitted.settings.roleRouting["dsmm-orchestrator"]!.strategy, "rate-limit-fallback", "display does not mutate profile configuration");

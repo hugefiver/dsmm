@@ -405,7 +405,7 @@ test("bounded server Retry-After delay spends the total budget and cannot be byp
     assert.equal(fixture.adapter.calls.length, 2); assert.equal(hostCalls, 0);
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const admission = runtime.getSettings.admission!(agent as unknown as DshAgent);
-    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-reviewer", admission.epoch);
+    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-reviewer", admission);
     assert.equal(state.totalDelayMs, 3); assert.equal(state.retries, 1); assert.equal(state.rateLimitFailures, 2);
   } finally { await fixture.dispose(); }
 });

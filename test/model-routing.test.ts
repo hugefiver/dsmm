@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AgentRequestFrame, DshContext, DshLlmCallConfig, DshModelSelection } from "../src/dsh-types.js";
-import { prepareAdmissionModelRoute, registerModelRouting } from "../src/model-routing.js";
+import { installAdmissionModelRoute, registerModelRouting } from "../src/model-routing.js";
 import { registerRuntimeRecovery } from "../src/runtime-recovery.js";
 import { resolveConfig } from "../src/settings.js";
 import { DeepworkModeController } from "../src/state.js";
@@ -12,7 +12,7 @@ import { bindRoleInvocation } from "../src/role-invocation.js";
 import { liveRolePolicyIdentity, persistedRoleRoute, roleRouteLock } from "../src/role-routing.js";
 import { resolveRoleRuntimePolicy } from "../src/routing-policy.js";
 import { canonicalHeader, Session, SessionId } from "@deepseek-ai/dsh-session";
-import { LlmError } from "@deepseek-ai/dsh-llm";
+import { LlmError, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 
 type Listener = (frame: AgentRequestFrame, next: () => Promise<DshLlmCallConfig>) => Promise<DshLlmCallConfig>;
@@ -20,7 +20,7 @@ function roleSession(id: string): Session {
   const initial = Session.create(SessionId(id));
   return Session.create(initial.id, [], { ...initial.header, agentPreset: "dsmm-orchestrator" });
 }
-function harness(config: DsmmPluginConfig = {}, admitted = false) {
+function harness(config: DsmmPluginConfig = {}, admitted = false, scope: DsmmProfileAdmission["scope"] = "global-default") {
   let listener: Listener | undefined;
   let assemble: ((_assembly: unknown, context: { agent: AgentRequestFrame["agent"]; signal: AbortSignal }, next: () => Promise<void>) => Promise<void>) | undefined;
   const cleanups: Array<() => void> = [];
@@ -34,15 +34,15 @@ function harness(config: DsmmPluginConfig = {}, admitted = false) {
     effect(callback) { const dispose = callback(); if (typeof dispose === "function") cleanups.push(dispose); }
   };
   let settings = resolveConfig({ defaultActive: true, ...config });
-  let admission: DsmmProfileAdmission = { settings, epoch: "initial", scope: "deployment-baseline", profile: null };
+  let admission: DsmmProfileAdmission = { settings, epoch: "initial", scope, profile: null };
   const getter: DsmmSettingsGetter = () => settings;
   if (admitted) getter.admission = () => admission;
   registerModelRouting(context, new DeepworkModeController(context), getter);
   const frame: AgentRequestFrame = { agent: { session: { header: { origin: "subagent" }, events: [], append() {} } },
     turn: 1, step: 1, signal: new AbortController().signal };
-  return { frame, get settings() { return settings; }, readmit(config: DsmmPluginConfig) {
+  return { frame, get settings() { return settings; }, readmit(config: DsmmPluginConfig, scope = admission.scope) {
     settings = resolveConfig({ defaultActive: true, ...config });
-    admission = { ...admission, settings, epoch: "next" };
+    admission = { ...admission, settings, scope, epoch: "next" };
   }, assemble: () => assemble!(undefined, { agent: frame.agent, signal: frame.signal }, async () => {}), get listener() { return listener; }, dispose() { cleanups.forEach(fn => fn()); } };
 }
 
@@ -243,31 +243,28 @@ test("rc.1 matching keeps downstream-only controls while explicit candidate fiel
   finally { h.dispose(); }
 });
 
-test("profile route rollback restores only its own latest selection event", async () => {
-  for (const concurrent of [false, true]) {
-    const primary = { provider: "fixture", model: "profile-primary" }, native = { provider: "fixture", model: "native" };
-    const settings = resolveConfig({ defaultActive: true, rootModelPolicy: "configured", roleRouting: { "dsmm-orchestrator": { primary } } });
-    const admission: DsmmProfileAdmission = { settings, epoch: `rollback-${concurrent}`, scope: "deployment-baseline", profile: null };
-    const session = roleSession(`profile-route-rollback-${concurrent}`);
-    let current: DshModelSelection = { ...native };
-    const model = { current: () => ({ ...current }), select(selection: DshModelSelection) {
-      if (current.provider === selection.provider && current.model === selection.model && current.reasoningEffort === selection.reasoningEffort) return;
-      current = { ...selection }; session.append("model/selection", { ...selection });
-    } };
-    const llm = { resolveModelInfo: async () => { throw new Error("unused"); }, resolveCallConfig: async (call: DshLlmCallConfig) => call };
-    const context: DshContext = { get(name) { return (name === "llm" ? llm : undefined) as never; }, llm };
-    const agent = { session, model, ctx: context } as unknown as AgentRequestFrame["agent"];
-    const candidate = await prepareAdmissionModelRoute(context, new DeepworkModeController(context), agent,
+test("fixed-step root admission refreshes its own initial choice, but skips the primary after Apply, reset or a native selection", async () => {
+  const primary = { provider: "fixture", model: "primary" }, native = { provider: "fixture", model: "native" };
+  const session = roleSession("fixed-admission");
+  let current: DshModelSelection = native, probes = 0;
+  const model = { current: () => current, select(route: DshModelSelection) { current = route; session.append("model/selection", route); } };
+  const context: DshContext = { llm: { resolveModelInfo: async () => { throw new Error("unused"); },
+    resolveCallConfig: async call => { probes++; return call; } } };
+  const admit = async (scope: DsmmProfileAdmission["scope"], modelName: string) => {
+    const settings = resolveConfig({ rootModelPolicy: "configured", roleRouting: { "dsmm-orchestrator": { primary: { ...primary, model: modelName } } } });
+    const admission: DsmmProfileAdmission = { settings, epoch: modelName, scope, profile: null };
+    await installAdmissionModelRoute(context, new DeepworkModeController(context), { session, model },
       { settings, epoch: admission.epoch, admission, signal: new AbortController().signal, assertCurrent() {} });
-    const installed = candidate!.install(admission)!;
-    assert.deepEqual(current, primary);
-    if (concurrent) {
-      model.select({ provider: "fixture", model: "operator-b" });
-      model.select(primary);
-    }
-    installed.rollback();
-    assert.deepEqual(current, concurrent ? primary : native);
-  }
+  };
+  await admit("global-default", "A");
+  await admit("global-default", "A2");
+  assert.equal(probes, 2); assert.equal(current.model, "A2");
+  await admit("session-override", "B");
+  await admit("deployment-baseline", "baseline");
+  assert.equal(probes, 2); assert.equal(current.model, "A2");
+  model.select(native);
+  await admit("global-default", "B");
+  assert.equal(probes, 2); assert.deepEqual(current, native);
 });
 
 test("child admission installs its invocation once and leaves later fixed-selection manual intent intact", async () => {
@@ -285,55 +282,59 @@ test("child admission installs its invocation once and leaves later fixed-select
   const agent = { session, model, ctx: context } as unknown as AgentRequestFrame["agent"];
   bindRoleInvocation(agent, { target: "dsmm-reviewer", effectiveLevel: "normal", routeSource: "primary", initialRoute: primary,
     candidates: [primary], exactEffort: false, effortSource: "dsmm-config", policy: resolveRoleRuntimePolicy(settings, "dsmm-reviewer") });
-  const candidate = await prepareAdmissionModelRoute(context, new DeepworkModeController(context), agent,
+  await installAdmissionModelRoute(context, new DeepworkModeController(context), agent,
     { settings, epoch: admission.epoch, admission, signal: new AbortController().signal, assertCurrent() {} });
-  assert.equal(candidate!.restoresConfiguredPrimary, false);
-  candidate!.install(admission);
   assert.deepEqual(current, primary);
   model.select(manual);
   assert.deepEqual(current, manual);
 });
 
-test("profile rollback restores the prior policy identity and exact lock budget", async () => {
-  const oldPrimary = { provider: "fixture", model: "old-primary" }, oldFallback = { provider: "fixture", model: "old-fallback" };
-  const oldSettings = resolveConfig({ defaultActive: true, rootModelPolicy: "configured",
-    roleRouting: { "dsmm-orchestrator": { primary: oldPrimary, fallbackRoutes: [oldFallback] } } });
-  const oldAdmission: DsmmProfileAdmission = { settings: oldSettings, epoch: "old-policy", scope: "deployment-baseline", profile: null };
-  const session = roleSession("profile-policy-rollback");
-  let current: DshModelSelection = { provider: "fixture", model: "native" };
-  const model = { current: () => ({ ...current }), select(selection: DshModelSelection) {
-    if (current.provider === selection.provider && current.model === selection.model && current.reasoningEffort === selection.reasoningEffort) return;
-    current = { ...selection }; session.append("model/selection", { ...selection });
-  } };
-  const llm = { resolveModelInfo: async () => { throw new Error("unused"); }, resolveCallConfig: async (call: DshLlmCallConfig) => call };
-  const context: DshContext = { get(name) { return (name === "llm" ? llm : undefined) as never; }, llm };
-  const agent = { session, model, ctx: context } as unknown as AgentRequestFrame["agent"];
-  const controller = new DeepworkModeController(context);
-  const oldCandidate = await prepareAdmissionModelRoute(context, controller, agent,
-    { settings: oldSettings, epoch: oldAdmission.epoch, admission: oldAdmission, signal: new AbortController().signal, assertCurrent() {} });
-  oldCandidate!.install(oldAdmission);
-  const oldIdentity = liveRolePolicyIdentity(agent, oldSettings, "dsmm-orchestrator", oldAdmission.epoch)!;
-  const oldLock = roleRouteLock(agent, oldIdentity)!;
-  oldLock.startupSettled = true; oldLock.retries = 2; oldLock.switches = 1; oldLock.rateLimits = 3;
+test("request-time Apply and reset keep the actually configured model across cold resume until the native baseline changes", async () => {
+  const native = { provider: "fixture", model: "native" }, primary = { provider: "fixture", model: "A", reasoningEffort: ReasoningEffortId("low") };
+  const before = { rootModelPolicy: "configured" as const, roleRouting: { "dsmm-orchestrator": { primary } } };
+  const next = { ...before, roleRouting: { "dsmm-orchestrator": { primary: { provider: "unavailable", model: "B" } } } };
+  for (const scope of ["session-override", "deployment-baseline"] as const) {
+    const h = harness(before, true), cold = harness(next, true, scope), session = roleSession(`keep-${scope}`);
+    h.frame.agent.session = session;
+    session.append("step/start", { turn: 1, step: 1 });
+    h.frame.agent.ctx = { get(name) { return (name === "llm" ? { resolveCallConfig: async (call: DshLlmCallConfig) => call } : undefined) as never; } };
+    try {
+      const selected = await h.listener!(h.frame, async () => ({ ...native, maxTokens: 90 }));
+      assert.deepEqual(selected, { ...primary, maxTokens: 90 });
+      session.append("request/header", { header: canonicalHeader({ config: selected }), reason: "initial" });
+      h.readmit(next, scope); delete h.frame.agent.ctx;
+      const currentCall = { ...native, maxTokens: 60, temperature: 0 };
+      const expected = { ...primary, maxTokens: 60, temperature: 0 };
+      assert.deepEqual(await h.listener!(h.frame, async () => currentCall), expected);
+      cold.frame.agent.session = Session.create(session.id, session.snapshotEvents(), session.header);
+      assert.deepEqual(await cold.listener!(cold.frame, async () => currentCall), expected);
+      const changed = { ...native, reasoningEffort: "high" };
+      assert.deepEqual(await cold.listener!(cold.frame, async () => changed), changed);
+      assert.deepEqual(await cold.listener!(cold.frame, async () => native), native);
+    } finally { h.dispose(); cold.dispose(); }
+  }
+});
 
-  const nextSettings = resolveConfig({ defaultActive: true, rootModelPolicy: "configured",
-    roleRouting: { "dsmm-orchestrator": { primary: { provider: "fixture", model: "next-primary" } } } });
-  const nextAdmission: DsmmProfileAdmission = { settings: nextSettings, epoch: "next-policy", scope: "session-override", profile: null };
-  const nextCandidate = await prepareAdmissionModelRoute(context, controller, agent,
-    { settings: nextSettings, epoch: nextAdmission.epoch, admission: nextAdmission, signal: new AbortController().signal, assertCurrent() {} });
-  nextCandidate!.install(nextAdmission)!.rollback();
-
-  const restoredIdentity = liveRolePolicyIdentity(agent, oldSettings, "dsmm-orchestrator", oldAdmission.epoch)!;
-  assert.equal(restoredIdentity, oldIdentity);
-  assert.equal(roleRouteLock(agent, restoredIdentity), oldLock);
-  assert.deepEqual(oldLock.candidates, [oldPrimary, oldFallback]);
-  assert.equal(oldLock.startupSettled, true); assert.equal(oldLock.retries, 2); assert.equal(oldLock.switches, 1); assert.equal(oldLock.rateLimits, 3);
+test("Apply leaves a native-owned root's changing assemblies native, including after cold resume", async () => {
+  const primary = { provider: "fixture", model: "unused" }, config = { roleRouting: { "dsmm-orchestrator": { primary } } };
+  const h = harness(config, true), cold = harness(config, true, "session-override"), session = roleSession("native-apply");
+  h.frame.agent.session = session;
+  const first = { provider: "fixture", model: "native-first" }, next = { ...first, model: "native-next" };
+  try {
+    session.append("step/start", { turn: 1, step: 1 });
+    assert.deepEqual(await h.listener!(h.frame, async () => first), first);
+    session.append("request/header", { header: canonicalHeader({ config: first }), reason: "initial" });
+    h.readmit(config, "session-override");
+    assert.deepEqual(await h.listener!(h.frame, async () => next), next);
+    cold.frame.agent.session = Session.create(session.id, session.snapshotEvents(), session.header);
+    assert.deepEqual(await cold.listener!(cold.frame, async () => next), next);
+  } finally { h.dispose(); cold.dispose(); }
 });
 
 test("ordinary mode activation never preflights a configured DSMM route or changes native selection", async () => {
   const primary = { provider: "fixture", model: "unavailable" };
   const settings = resolveConfig({ defaultActive: false, rootModelPolicy: "configured", roleRouting: { "dsmm-orchestrator": { primary } } });
-  const admission: DsmmProfileAdmission = { settings, epoch: "ordinary-mode", scope: "deployment-baseline", profile: null };
+  const admission: DsmmProfileAdmission = { settings, epoch: "ordinary-mode", scope: "global-default", profile: null };
   const session = Session.create(SessionId("ordinary-mode-route"));
   const native = { provider: "fixture", model: "native" };
   const model = { current: () => native, select() { throw new Error("ordinary mode must not select"); } };
@@ -343,9 +344,8 @@ test("ordinary mode activation never preflights a configured DSMM route or chang
   const agent = { session, model, ctx: context } as unknown as AgentRequestFrame["agent"];
   for (const active of [false, true]) {
     session.append("deepwork/mode", { active });
-    const candidate = await prepareAdmissionModelRoute(context, new DeepworkModeController(context), agent,
+    await installAdmissionModelRoute(context, new DeepworkModeController(context), agent,
       { settings, epoch: admission.epoch, admission, signal: new AbortController().signal, assertCurrent() {} });
-    assert.equal(candidate, undefined);
     assert.deepEqual(model.current(), native);
   }
   assert.equal(preflights, 0);

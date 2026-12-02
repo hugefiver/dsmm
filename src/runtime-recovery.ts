@@ -203,7 +203,7 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
         pendingByAgent.delete(frame.agent);
         throw new Error("DSMM retry routing capture changed");
       }
-      if (!decision?.configuredRoot && latestNativeModelSelection(frame.agent)?.seq !== pending.manualSelectionSeq) {
+      if (latestNativeModelSelection(frame.agent)?.seq !== pending.manualSelectionSeq) {
         pendingByAgent.delete(frame.agent);
         throw new Error("dsmm retry was superseded by an explicit native model selection");
       }
@@ -267,7 +267,7 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
         if (!active || frame.signal.aborted || lock === undefined || headerRoute === undefined
           || headerRoute.provider !== frame.provider || !sameModelRoute(headerRoute, lock.route) || headerRoute.reasoningEffort !== lock.route.reasoningEffort
           || attempt === undefined || attempt.policy !== policy || attempt.generation !== lock.generation
-          || !decision?.configuredRoot && latestNativeModelSelection(frame.agent)?.seq !== attempt.manualSelectionSeq
+          || latestNativeModelSelection(frame.agent)?.seq !== attempt.manualSelectionSeq
           || !isCurrentRecoveryStep(recoveryEvents(frame.agent), frame.turn, frame.step) || !positiveNoOutput(frame, attempt)) return undefined;
         const expectedGeneration = lock.generation;
         const assertRouteCurrent = (): void => {
@@ -347,7 +347,7 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
           || liveRolePolicyIdentity(frame.agent, currentSettings, currentRole, getSettings.admission?.(frame.agent).epoch) !== policy
           || roleRouteLock(frame.agent, policy!) !== lock || lock.generation !== expectedGeneration
           || attemptsByAgent.get(frame.agent) !== attempt || !isCurrentRecoveryStep(recoveryEvents(frame.agent), frame.turn, frame.step)
-          || !decision?.configuredRoot && latestNativeModelSelection(frame.agent)?.seq !== attempt.manualSelectionSeq
+          || latestNativeModelSelection(frame.agent)?.seq !== attempt.manualSelectionSeq
           || !positiveNoOutput(frame, attempt, true)
           || !sameExactModelRoute(modelRouteFromHeader(frame.agent.session.requestHeader?.()), attempt.route)) return undefined;
         if (switching) {

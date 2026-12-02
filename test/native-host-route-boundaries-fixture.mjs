@@ -13,7 +13,7 @@ const models = ["native-model", "configured-model", "fallback-model", "child-mod
 export const retryBounds = { maxRetries: 1, maxSwitches: 1, switchAfterRateLimits: 1,
   initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0 };
 
-export async function hostFixture(entry) {
+export async function hostFixture(entry, { rootPreset } = {}) {
   assert.ok(entry, "DSMM_TEST_DSH_ENTRY must select a complete installed Host anchor");
   const nativeEntry = await realpath(resolve(entry));
   const native = createRequire(nativeEntry);
@@ -24,7 +24,7 @@ export async function hostFixture(entry) {
   const home = join(root, "home"), workspace = join(root, "workspace");
   const profileDir = join(home, "profiles/boundaries");
   const packageDir = join(profileDir, "node_modules/@dsmm/dsmm");
-  const f = { root, home, workspace, profileDir, packageDir, nativeEntry, cli,
+  const f = { root, home, workspace, profileDir, packageDir, nativeEntry, cli, rootPreset,
     requests: [], serverErrors: [], processes: new Set(), runCount: 0,
     handler: (body, res) => sse(res, body, { content: "host-boundary-complete" }) };
   f.dispose = async () => {
@@ -103,7 +103,7 @@ export async function hostFixture(entry) {
   } catch (error) { await f.dispose(); throw error; }
 }
 
-export async function configure(f, { settings = {}, reasoning = false, owner = "official", lifecycle = false, residentChild = false, microtaskFailure = false, requestControls = false } = {}) {
+export async function configure(f, { settings = {}, reasoning = false, owner = "official", lifecycle = false, residentChild = false, requestControls = false } = {}) {
   const provider = { api: "openai-completions", baseURL: `http://127.0.0.1:${f.port}/v1`, apiKeyEnv: "DSMM_HOST_KEY",
     models: models.map(id => ({ id, ...(reasoning ? { reasoningEfforts: { medium: "medium", high: "high" } } : {}) })),
     compat: { maxTokensField: "max_tokens", ...(reasoning ? { supportsReasoningEffort: true } : {}) },
@@ -126,7 +126,7 @@ export async function configure(f, { settings = {}, reasoning = false, owner = "
   } catch (error) { if (error.code !== "MODULE_NOT_FOUND") throw error; }
   if (owner === "dsmm") patch.push({ id: "llm", disabled: true }, { insert: [{ id: "dsmm-llm", name: "@dsmm/dsmm/llm-runtime" }] });
   patch.push({ insert: [{ id: "host-boundaries-probe", name: join(f.packageDir, "native-host-route-boundaries-plugin.mjs"),
-    inject: ["llm", "agents", "tools", "dsmmProfileRuntime"], config: { owner, lifecycle, residentChild, microtaskFailure, requestControls } }] });
+    inject: ["llm", "agents", "tools", "dsmmProfileRuntime"], config: { owner, lifecycle, residentChild, requestControls, rootPreset: f.rootPreset } }] });
   await writeFile(join(f.profileDir, "cordis.patch.yml"), JSON.stringify(patch));
 }
 

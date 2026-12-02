@@ -63,6 +63,7 @@ export interface DsmmTuiActionAuthority {
   readonly signal: AbortSignal;
   readonly agent: DshCommandInvocation["agent"];
   assertCurrent(): void;
+  assertApplied(epoch: string): void;
   select(title: string, options: readonly TuiDialogOption[]): Promise<string | undefined>;
   confirm(title: string, message: string, confirmLabel?: string): Promise<boolean>;
   input(title: string, placeholder?: string): Promise<string | undefined>;

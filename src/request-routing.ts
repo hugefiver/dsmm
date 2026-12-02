@@ -3,7 +3,7 @@ import type { DsmmSettingsGetter } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmEffortSource } from "./host-llm.js";
 import { resolveAdmittedDsmmRole } from "./role-policy.js";
-import { liveRolePolicyIdentity, roleRouteLock } from "./role-routing.js";
+import { liveRolePolicyIdentity, roleRouteLock, usesConfiguredRootRoute, type NativeModelSelectionIntent } from "./role-routing.js";
 import { childOwnedSessionEvents, sessionEvents } from "./session-scope.js";
 import { isCurrentRecoveryStep } from "./recovery-policy.js";
 
@@ -27,7 +27,7 @@ export function currentRequestRouting(agent: DshAgent): DsmmRequestRoutingDecisi
 export function preparedRequestRouting(frame: AgentRequestFrame): ReturnType<typeof results.get> { return results.get(frame); }
 
 export function captureRequestRouting(frame: AgentRequestFrame, ctx: DshContext, controller: DeepworkModeController,
-  getSettings: DsmmSettingsGetter, assertOwner: () => void): DsmmRequestRoutingDecision {
+  getSettings: DsmmSettingsGetter, manual: NativeModelSelectionIntent | undefined, assertOwner: () => void): DsmmRequestRoutingDecision {
   const settings = getSettings(frame.agent), admission = getSettings.admission?.(frame.agent);
   const role = settings.modules.deepwork.enabled
     ? resolveAdmittedDsmmRole(frame.agent, settings, controller.active(frame.agent, settings.defaultActive)) : undefined;
@@ -39,8 +39,7 @@ export function captureRequestRouting(frame: AgentRequestFrame, ctx: DshContext,
   const events = () => captured.agent.session.header?.origin === "subagent" ? childOwnedSessionEvents(captured.agent.session) : sessionEvents(captured.agent.session);
   const currentStep = isCurrentRecoveryStep(events(), captured.turn, captured.step);
   const decision: DsmmRequestRoutingDecision = Object.freeze({ frame: captured, settings, admission, role, policy,
-    configuredRoot: captured.agent.session.header?.origin !== "subagent" && admission !== undefined
-      && admission.settings === settings && settings.rootModelPolicy === "configured" && settings.modules.deepwork.enabled && role !== undefined,
+    configuredRoot: usesConfiguredRootRoute(captured.agent, settings, admission, role, manual),
     assertPolicyCurrent() {
       assertOwner(); captured.signal.throwIfAborted();
       if (frame.agent !== captured.agent || frame.signal !== captured.signal || frame.turn !== captured.turn || frame.step !== captured.step) {

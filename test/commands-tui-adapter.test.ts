@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
+import type { SessionProfileSnapshot } from "../lib/profile-types.js";
 import { Session, SessionId } from "@deepseek-ai/dsh-session";
-import type { DshAgent, DshCommandInvocation, DshCommandsRegistry, DshContext } from "../lib/dsh-types.js";
+import type { DshAgent, DshCommandInvocation, DshCommandsRegistry, DshContext, DshLlmCallConfig, DshModelSelection } from "../lib/dsh-types.js";
 import { DEFAULT_DSMM_SETTINGS } from "../lib/settings.js";
 import type { DsmmProfileAdmission, DsmmSettingsGetter } from "../lib/settings.js";
 import { DeepworkModeController } from "../lib/state.js";
@@ -487,6 +488,124 @@ test("managed named-profile Apply forwards the captured session and profile CAS"
   assert.deepEqual(request, { sessionId: agent.id, id: "focus", expectedSelectionRevision: "session-selection",
     expectedAdmissionEpoch: f.admission.epoch, expectedRevision: profileRevision });
   adapter.dispose();
+});
+
+async function sessionApply(t: TestContext, selections: (string | undefined)[], modelApi = true) {
+  const offered: string[][] = [];
+  const confirmations: string[] = [];
+  const f = fixture({
+    select: async ({ options }: { options: { id: string }[] }) => { offered.push(options.map(option => option.id)); return selections.shift(); },
+    input: async () => undefined,
+    confirm: async ({ message }: { message: string }) => { confirmations.push(message); return state.confirmed; }
+  });
+  const host = new FakeHost("profile-model");
+  f.services.set("tuiPluginHost", host);
+  const session = Session.create(SessionId("tui-profile-model"));
+  const current: DshModelSelection = { provider: "original", model: "manual" };
+  const state = { current, admission: f.admission, applies: 0, confirmed: true, afterCommit: () => {},
+    resolve: async (route: DshLlmCallConfig): Promise<DshLlmCallConfig> => ({ ...route, reasoningEffort: route.reasoningEffort ?? "native-default" }),
+    select: (route: DshModelSelection) => { state.current = route; } };
+  const resolved: DshLlmCallConfig[] = [], selected: DshModelSelection[] = [];
+  const llm = { resolveCallConfig: async (route: DshLlmCallConfig) => { resolved.push(route); return state.resolve(route); } };
+  f.services.set("llm", llm);
+  const agent: DshAgent = { id: session.id, session, ctx: f.ctx, ...(modelApi ? { model: { current: () => state.current,
+    select: (route: DshModelSelection) => { selected.push(route); state.select(route); } } } : {}) };
+  f.services.set("agents", { get: () => agent });
+  f.getSettings.admission = () => state.admission;
+  const revision = "b".repeat(64), epoch = "c".repeat(64);
+  const selection = { selectedId: null, appliedRevision: null, selectionRevision: "absent" };
+  const before: SessionProfileSnapshot = { sessionId: session.id, selection, globalDefault: selection, scope: "global-default",
+    admissionEpoch: state.admission.epoch, switchAllowed: false, canSelectModel: false, canToggleMode: true, canApplyOverlay: true };
+  const accepted: SessionProfileSnapshot = { ...before, admissionEpoch: epoch, canSelectModel: true,
+    selection: { selectedId: "focus", appliedRevision: revision, selectionRevision: "d".repeat(64) },
+    profileModel: { provider: "target", model: "primary", reasoningEffort: "high", temperature: 0.4, customParameters: { example: true } } };
+  const profiles = {
+    describe: async () => ({ profiles: [{ id: "focus", revision }, ...Array.from({ length: 96 }, (_, i) => ({ id: `other-${i}`, revision }))] }),
+    getSession: async () => before,
+    selectSession: async (_request: unknown, captured: DshAgent, signal: AbortSignal, authority: () => void) => {
+      authority(); assert.equal(captured, agent); signal.throwIfAborted(); state.applies++;
+      state.admission = { ...state.admission, epoch }; state.afterCommit(); return accepted;
+    }
+  } as unknown as DsmmProfileRuntime;
+  const adapter = registerDsmmTuiAdapter(f.ctx, { ...f, profiles });
+  t.after(() => adapter.dispose());
+  await adapter.settled();
+  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
+  return { run: (signal?: AbortSignal) => command.handler({ agent, rawInput: "profiles", signal }), state, host, session, accepted, offered, confirmations, resolved, selected, services: f.services };
+}
+
+test("session Apply defaults to keeping the model, including on Hosts without the selector", async t => {
+  for (const legacy of [false, true]) {
+    const f = await sessionApply(t, ["session", "profile:0", "apply-only"], !legacy);
+    const result = await f.run();
+    assert.equal(result.kind, "success"); assert.equal(f.state.applies, 1);
+    assert.deepEqual(f.resolved, []); assert.deepEqual(f.selected, []);
+    if (legacy) { assert.equal(f.offered.length, 2); assert.match(f.confirmations[0]!, /\/model/u); }
+    else assert.deepEqual(f.offered[2], ["apply-only", "apply-model"]);
+  }
+  const reset = await sessionApply(t, ["session", "baseline"]);
+  assert.equal((await reset.run()).kind, "success"); assert.equal(reset.state.applies, 1);
+  assert.equal(reset.offered.length, 2); assert.deepEqual(reset.resolved, []); assert.deepEqual(reset.selected, []);
+});
+
+test("explicit Apply validates and selects only the accepted profile model fields once", async t => {
+  for (const effort of ["high", undefined]) {
+    const f = await sessionApply(t, ["session", "profile:0", "apply-model"]);
+    if (effort === undefined) delete f.accepted.profileModel!.reasoningEffort;
+    assert.equal((await f.run()).kind, "success");
+    const route = { provider: "target", model: "primary", ...(effort ? { reasoningEffort: effort } : {}) };
+    assert.equal(f.state.applies, 1); assert.deepEqual(f.resolved, [route]); assert.deepEqual(f.selected, [route]);
+    assert.deepEqual(f.state.current, route);
+  }
+});
+
+test("a newer session model choice wins across Apply and asynchronous route validation", async t => {
+  for (const during of ["apply", "validation"]) {
+    const f = await sessionApply(t, ["session", "profile:0", "apply-model"]);
+    if (during === "apply") f.state.afterCommit = () => { f.state.current = { provider: "operator", model: "chosen" }; };
+    else f.state.resolve = async route => {
+      f.session.append("model/selection", { provider: "operator", model: "chosen" });
+      f.session.append("model/selection", { ...f.state.current, reasoningEffort: undefined });
+      return route;
+    };
+    const result = await f.run();
+    assert.equal(result.kind, "success"); assert.equal(f.state.applies, 1); assert.deepEqual(f.selected, []);
+    assert.equal(f.state.current.model, during === "apply" ? "chosen" : "manual");
+  }
+});
+
+test("a committed profile survives unconfirmed model selection without fallback or retry", async t => {
+  for (const failure of ["missing", "unavailable", "refresh", "grant", "host", "agent", "epoch", "abort", "llm", "provider", "model", "effort", "resolve", "select"]) {
+    const f = await sessionApply(t, ["session", "profile:0", "apply-model"]);
+    const abort = new AbortController();
+    if (failure === "missing") delete f.accepted.profileModel;
+    if (failure === "unavailable") f.accepted.canSelectModel = false;
+    if (failure === "refresh") f.accepted.selection.refreshRequired = true;
+    if (failure === "grant") f.state.afterCommit = () => { f.host.allowed = false; };
+    if (failure === "host") f.state.afterCommit = () => { f.services.set("tuiPluginHost", new FakeHost("other")); };
+    if (failure === "agent") f.state.afterCommit = () => { f.services.set("agents", { get: () => undefined }); };
+    if (failure === "epoch") f.state.resolve = async route => { f.state.admission = { ...f.state.admission, epoch: "e".repeat(64) }; return route; };
+    if (failure === "abort") f.state.resolve = async route => { abort.abort(); return route; };
+    if (failure === "llm") f.state.resolve = async route => { f.services.delete("llm"); return route; };
+    if (["provider", "model", "effort"].includes(failure)) f.state.resolve = async route => ({ ...route, [failure === "effort" ? "reasoningEffort" : failure]: "different" });
+    if (failure === "resolve") f.state.resolve = async () => { throw new Error("private provider diagnostic"); };
+    if (failure === "select") f.state.select = () => { throw new Error("private selector diagnostic"); };
+    const result = await f.run(abort.signal);
+    assert.equal(result.kind, "success", failure); assert.equal(f.state.applies, 1);
+    assert.doesNotMatch(result.text ?? "", /private .* diagnostic/u);
+    assert.equal(f.selected.length, failure === "select" ? 1 : 0, failure);
+    assert.deepEqual(f.state.current, { provider: "original", model: "manual" });
+  }
+});
+
+test("cancelled or unoffered choices never start profile Apply", async t => {
+  for (const choices of [["other"], ["session", "profile:96"], ["session", "previous"], ["session", "profile:0", undefined], ["session", "profile:0", "future"]]) {
+    const f = await sessionApply(t, choices);
+    assert.equal((await f.run()).kind, "error"); assert.equal(f.state.applies, 0); assert.deepEqual(f.selected, []);
+  }
+  const f = await sessionApply(t, ["session", "profile:0", "apply-model"]);
+  f.state.confirmed = false;
+  assert.equal((await f.run()).kind, "error"); assert.equal(f.state.applies, 0); assert.deepEqual(f.resolved, []);
 });
 
 test("managed future profile selection reports actual committed refresh-required success", async () => {

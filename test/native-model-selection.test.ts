@@ -94,8 +94,8 @@ for (const sameValue of [false, true]) test(`native ${sameValue ? "same-value re
     const turn = runFixtureTurn(agent); await firstFailure;
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const admission = runtime.admission(agent as unknown as DshAgent);
-    for (let tick = 0; tick < 20 && roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission.epoch).totalDelayMs === 0; tick++) await Promise.resolve();
-    assert.equal(roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission.epoch).totalDelayMs, 40);
+    for (let tick = 0; tick < 20 && roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission).totalDelayMs === 0; tick++) await Promise.resolve();
+    assert.equal(roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission).totalDelayMs, 40);
     const chosen = sameValue ? primary : manual;
     await nativeSelect(agent, selection, chosen); await turn;
     assert.equal(fixture.adapter.calls.length, 1); assert.equal(hostCalls, 0);
@@ -107,12 +107,13 @@ for (const sameValue of [false, true]) test(`native ${sameValue ? "same-value re
   } finally { await fixture.dispose(); }
 });
 
-test("native user selection between retry admission and pending request application stops the stale request before provider dispatch", async () => {
-  const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [{ provider: "fixture", model: "stale-fallback" }],
+for (const rootModelPolicy of ["native", "configured"] as const) test(`${rootModelPolicy} root selection between retry admission and request stops stale dispatch`, async () => {
+  const fixture = await nativeRoutingFixture({ rootModelPolicy, roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [{ provider: "fixture", model: "stale-fallback" }],
     strategy: "rate-limit-fallback", rateLimit: { initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, maxRetries: 1, switchAfterRateLimits: 1, maxSwitches: 1 } } } });
   try {
     const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
-    const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection); await nativeSelect(agent, selection, primary);
+    const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection);
+    if (rootModelPolicy === "native") await nativeSelect(agent, selection, primary);
     let requests = 0;
     const dispose = agent.ctx.on("agent/request", async (_frame, next) => {
       const config = await next();

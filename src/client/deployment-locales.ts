@@ -96,7 +96,7 @@ declare module "@deepseek-ai/dsh-client-ui-slots" {
 
 /** Stable public field names stay visible alongside localized context. */
 export const deploymentFieldLabels: Record<string, [string, string]> = {
-  rootModelPolicy: ["Root model policy (native: user model; configured: admitted routes, all clients)", "根模型策略（native：用户模型；configured：准入路由，所有客户端）"],
+  rootModelPolicy: ["Initial root model (native: Host default; configured: role default)", "初始主模型（native：Host 默认；configured：角色默认）"],
   modelParameters: ["Model parameters", "模型参数"], passthrough: ["Model parameter passthrough", "模型参数透传"], locale: ["Agent business language", "Agent 业务语言"],
   permissionControl: ["Permission-control module", "权限控制子模块"],
   modules: ["Modules", "子模块"], skills: ["Skills", "技能"], roles: ["Agent roles", "Agent 角色"],

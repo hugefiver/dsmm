@@ -219,7 +219,7 @@ export class DsmmProfileRuntime {
     const profileModel = role === undefined ? undefined : admitted.settings.roleRouting[role]?.primary;
     const deepwork = this.mode.describe(agent, admitted.settings.defaultActive);
     return { sessionId: agent.id!, globalDefault: this.observedSelection(this.current), selection: selectionState(disk), admittedSelection: this.observedSelection(admitted), scope: admitted.scope,
-      rolePolicy: structuredClone(roleRouteRuntimeState(agent, admitted.settings, role, admitted.epoch)), deepwork,
+      rolePolicy: structuredClone(roleRouteRuntimeState(agent, admitted.settings, role, admitted)), deepwork,
       modules: projectDsmmModules(this.baseline, admitted.deployment, admitted, false, this.options.getMountedPermission), configuration: deploymentAdmissionView(admitted),
       warnings: structuredClone(admitted.warnings ?? []), roles: structuredClone(admitted.roleAvailability ?? []), subagentRuntime: this.runtimeView(),
       ...(profileModel === undefined ? {} : { profileModel: structuredClone(profileModel) }), admissionEpoch: admitted.epoch,
@@ -251,7 +251,7 @@ export class DsmmProfileRuntime {
         const deepwork = this.mode.describe(agent, admitted.settings.defaultActive);
         const { profileModel: _previous, selectModelUnavailableReason: _modelReason, toggleModeUnavailableReason: _modeReason, applyOverlayUnavailableReason: _overlayReason, ...snapshot } = before;
         return { ...snapshot, deepwork, ...this.sessionActions(agent, admitted, deepwork, profileModel !== undefined),
-          rolePolicy: structuredClone(roleRouteRuntimeState(agent, admitted.settings, role, admitted.epoch)), ...(profileModel === undefined ? {} : { profileModel: structuredClone(profileModel) }) };
+          rolePolicy: structuredClone(roleRouteRuntimeState(agent, admitted.settings, role, admitted)), ...(profileModel === undefined ? {} : { profileModel: structuredClone(profileModel) }) };
       });
     } catch (error) {
       if (error instanceof DsmmProfileError) throw error;

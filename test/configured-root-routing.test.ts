@@ -18,21 +18,27 @@ const bounds = { maxRetries: 1, maxSwitches: 1, switchAfterRateLimits: 1, initia
 const selection = (route = native): ModelSelectionRef => ({ current: { ...route, reasoningEffort: ReasoningEffortId(route.reasoningEffort) }, assembled: undefined });
 const routes = (adapter: RoutingFixtureAdapter) => adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort }));
 
-test("configured roots use admitted primary over native intent without a TUI owner or native preference writes", async () => {
+test("configured roots use their initial route until a native effort or model selection takes over", async () => {
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary } } }, { dsmmLlm: true });
   try {
     const picked = selection();
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, picked);
     const options = { ...agent.options };
-    agent.session.append("model/selection", { ...native, reasoningEffort: ReasoningEffortId(native.reasoningEffort) });
     await runFixtureTurn(agent);
-    assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "completed"), JSON.stringify(agent.session.snapshotEvents().filter(event => event.type === "turn/end")));
-    picked.current = selection({ ...native, model: "another-native-pick" }).current;
+    const effort = { ...primary, reasoningEffort: "low" };
+    picked.current = selection(effort).current;
     agent.session.append("model/selection", picked.current!);
     await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [primary, primary]);
-    assert.deepEqual(headerRoutes(agent), [primary]);
+    picked.current = selection().current;
+    agent.session.append("model/selection", picked.current!);
+    const profiles = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
+    const pending = await profiles.getSession(agent as unknown as DshAgent);
+    assert.deepEqual(pending.profileModel, primary);
+    assert.deepEqual(pending.rolePolicy?.route, native);
+    await runFixtureTurn(agent); await runFixtureTurn(agent);
+    assert.deepEqual(routes(fixture.adapter), [primary, effort, native, native]);
+    assert.deepEqual(headerRoutes(agent), [primary, effort, native]);
     assert.deepEqual(agent.options, options);
     assert.equal(agent.session.snapshotEvents().filter(event => event.type === "model/selection").length, 2);
   } finally { await fixture.dispose(); }
@@ -100,7 +106,7 @@ test("configured initial admission skips only missing provider/UNKNOWN_MODEL and
   }
 });
 
-test("configured root consumes no-output 429 pending fallback and retains its lock despite new native intent", async () => {
+test("a new native selection supersedes a configured no-output 429 fallback", async () => {
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback", rateLimit: bounds } } }, { dsmmLlm: true });
   try {
@@ -110,14 +116,12 @@ test("configured root consumes no-output 429 pending fallback and retains its lo
       if (subject === agent && frame.type === "end" && fixture.adapter.calls.length === 1) agent.session.append("model/selection", picked.current!);
     });
     await runFixtureTurn(agent); await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [primary, backup, backup]);
-    assert.deepEqual(headerRoutes(agent), [primary, backup]);
+    assert.deepEqual(routes(fixture.adapter), [primary, native]);
+    assert.deepEqual(headerRoutes(agent), [primary, native]);
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const admitted = runtime.admission(agent as unknown as DshAgent);
-    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted.epoch);
-    assert.equal(state.strategy, "rate-limit-fallback"); assert.equal(state.switches, 1); assert.deepEqual(state.route, backup);
-    const lock = roleRouteLock(agent as unknown as DshAgent, liveRolePolicyIdentity(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted.epoch)!)!;
-    assert.deepEqual(lock.candidates, [primary, backup]);
+    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted);
+    assert.equal(state.strategy, "startup-lock"); assert.equal(state.switches, 0); assert.deepEqual(state.route, native);
   } finally { await fixture.dispose(); }
 });
 
@@ -309,12 +313,11 @@ test("prepared configured stream rejects late provider chunks after its routing 
   } finally { await fixture.dispose(); }
 });
 
-test("configured native-default parameter policy ignores configured effort, including fallback, not old native selection", async () => {
+test("configured native-default parameter policy ignores configured effort, including fallback",  async () => {
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true, modelParameters: { passthrough: false },
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback", rateLimit: bounds } } }, { dsmmLlm: true });
   try {
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
-    agent.session.append("model/selection", selection().current!);
     fixture.adapter.rateLimitModels.add(primary.model);
     await runFixtureTurn(agent);
     assert.deepEqual(routes(fixture.adapter), [{ ...primary, reasoningEffort: "high" }, { ...backup, reasoningEffort: "high" }]);

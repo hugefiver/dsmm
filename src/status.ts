@@ -3,7 +3,7 @@ import { classifyModelFamily } from "./model-family.js";
 import type { DsmmModelFamily } from "./model-family.js";
 import { DSMM_ROLES, isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
-import { roleRouteRuntimeState } from "./role-routing.js";
+import { latestNativeModelSelection, observedRootModel, roleRouteRuntimeState, usesConfiguredRootRoute } from "./role-routing.js";
 import { resolveSelectedAgentPreset } from "./session-scope.js";
 import { resolveAdmittedDsmmRole as resolveEffectiveDsmmRole } from "./role-policy.js";
 import { resolveRoleRuntimePolicy } from "./routing-policy.js";
@@ -89,14 +89,14 @@ export function createDsmmStatusSnapshot(input: {
   try { role = resolveEffectiveDsmmRole(agent, settings, modeActive); }
   catch { invalidDescriptor = true; }
   const inScope = modeActive || role !== undefined;
-  const nativeRoot = ordinaryRoot && !(input.admission?.settings === settings
-    && settings.rootModelPolicy === "configured" && settings.modules.deepwork.enabled && role !== undefined && !invalidDescriptor);
+  const manual = ordinaryRoot ? latestNativeModelSelection(agent) : undefined;
+  const nativeRoot = ordinaryRoot && !usesConfiguredRootRoute(agent, settings, input.admission, role, manual);
   const policy = nativeRoot || role === undefined ? undefined : settings.roleRouting[role];
   const runtimePolicy = resolveRoleRuntimePolicy(settings, role);
   const roleRuntimeState = input.roleRuntimeState ?? (input.admission === undefined || invalidDescriptor ? undefined
-    : roleRouteRuntimeState(agent, settings, role, input.admission.epoch));
+    : roleRouteRuntimeState(agent, settings, role, input.admission));
   const fallbacks = nativeRoot || invalidDescriptor ? [] : runtimePolicy.fallbackRoutes;
-  const selectedRoute = resolveRoute(agent, !ordinaryRoot || nativeRoot);
+  const selectedRoute = (ordinaryRoot && nativeRoot ? observedRootModel(agent, manual) : undefined) ?? resolveRoute(agent, !ordinaryRoot || nativeRoot);
   const family = classifyModelFamily({
     providerID: selectedRoute.provider,
     modelID: selectedRoute.model

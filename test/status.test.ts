@@ -145,7 +145,7 @@ test("admitted configured roots expose role routes and actual recovery state wit
     fallbackRoutes: [{ provider: "configured", model: "backup" }], strategy: "rate-limit-fallback"
   } } });
   const { agent, appended } = createAgent({ headerPreset: "dsmm-orchestrator" });
-  const admission = { settings, profile: null, epoch: "configured-status", scope: "deployment-baseline" as const };
+  const admission = { settings, profile: null, epoch: "configured-status", scope: "global-default" as const };
   const runtimeState = { role: "dsmm-orchestrator" as const, strategy: "rate-limit-fallback" as const,
     rateLimit: settings.runtimePolicy.rateLimit, route: { provider: "configured", model: "backup" },
     retries: 1, rateLimitFailures: 1, switches: 1, totalDelayMs: 10 };
@@ -178,7 +178,7 @@ test("configured-root actual route stays unknown before a request and then follo
     primary: { provider: "configured", model: "primary" }
   } } });
   const { agent } = createAgent({ headerPreset: "dsmm-orchestrator", provider: "native", model: "unused-baseline" });
-  const admission = { settings, profile: null, epoch: "unrequested", scope: "deployment-baseline" as const };
+  const admission = { settings, profile: null, epoch: "unrequested", scope: "global-default" as const };
   const snapshot = () => createDsmmStatusSnapshot({ agent, settings, admission, modeActive: true });
   assert.deepEqual(snapshot().route, { family: "unknown" });
   assert.deepEqual(snapshot().rolePolicy.primary, { provider: "configured", model: "primary" });

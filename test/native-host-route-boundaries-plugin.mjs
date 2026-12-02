@@ -3,8 +3,9 @@ import { appendFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { LlmRuntime, createUserMessage } from "@deepseek-ai/dsh-llm";
-import { DsmmNativeLlmRuntime } from "@dsmm/dsmm/llm-runtime";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import { DsmmNativeLlmRuntime } from "@dsmm/dsmm/llm-runtime";
+import { DSMM_TUI_CONTRIBUTIONS } from "./lib/tui-actions.js";
 import { nativeIsOwnedBy } from "./lib/native-ownership.js";
 
 export const inject = ["llm", "agents", "tools", "subagents", "dsmmProfileRuntime"];
@@ -21,19 +22,67 @@ export async function apply(ctx, config) {
   });
   ctx.on("agent/created", async ({ agent }) => {
     if (agent.session.header.origin === "subagent") return;
+    // Headless does not compose the registry's default preset on CLI roots.
+    if (config.rootPreset) await ctx.get("agentPresets").mount(agent.ctx, config.rootPreset);
     await agent.ctx.plugin(ScopedProbe).await();
     if (config.requestControls) agent.ctx.on("agent/request", async (_frame, next) => ({ ...await next(), temperature: 0, maxTokens: 90 }));
     if (config.residentChild && typeof agent.model?.select === "function") await agent.ctx.plugin(ResidentChildProbe).await();
-    if (config.microtaskFailure && typeof agent.model?.select === "function") await agent.ctx.plugin(MicrotaskFailureProbe).await();
+  }, { global: true, prepend: true });
+  if (config.rootPreset) ctx.tools.register(defineTool({
+    name: "host_boundary_resume", description: "Resume an isolated root session without a new model selection",
+    parameters: { sessionId: { type: "string", required: true }, prompt: { type: "string", required: true } },
+    output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
+    async execute({ sessionId, prompt }) {
+      const handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: { provider: "local", model: "native-model" },
+        setup(scope) { installModelSelection(scope, { current: undefined, assembled: undefined }); } });
+      try {
+        assert.equal(handle.agent.id, sessionId);
+        handle.agent.followup(createUserMessage({ content: [{ type: "text", text: prompt }], source: { kind: "user" } }));
+        await handle.agent.whenIdle();
+        const terminal = handle.agent.session.snapshotEvents().findLast(event => event.type === "turn/end");
+        assert.equal(terminal?.data.reason.kind, "completed", JSON.stringify(terminal));
+        return sessionId;
+      } finally { await handle.dispose(); }
+    }
+  }));
+  if (!config.lifecycle) return;
+  let command;
+  const choices = [];
+  ctx.provide("tuiDialogs", {
+    async select({ options }) {
+      const choice = choices.shift();
+      const id = choice === "default" ? options[0]?.id : choice;
+      assert.ok(options.some(option => option.id === id), `expected dialog option ${id}`);
+      return id;
+    },
+    async confirm() { return true; },
+    async input() { assert.fail("profile selection does not require free text"); }
   });
-  if (config.lifecycle) ctx.tools.register({
+  ctx.provide("tuiPluginHost", {
+    generationId: "host-boundaries", grants: { allows: (_ctx, permission, id) => permission === "commands.invoke" && id === DSMM_TUI_CONTRIBUTIONS.manage },
+    registerCommand(_ctx, id, definition) {
+      assert.equal(id, DSMM_TUI_CONTRIBUTIONS.manage);
+      command = definition;
+      return () => { command = undefined; };
+    }
+  });
+  ctx.tools.register({
     name: "host_boundary_lifecycle", description: "Exercise isolated public SDK root lifecycle boundaries", parameters: {},
     output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
-    async execute() { return lifecycle(ctx); }
+    async execute() {
+      return lifecycle(ctx, async (agent, modelAction) => {
+        assert.equal(command?.name, "dsmm");
+        choices.push("session", "profile:0");
+        if (modelAction) choices.push(modelAction);
+        const result = await command.handler({ agent, rawInput: "profiles" });
+        assert.equal(result.kind, "success", result.text);
+        assert.equal(choices.length, 0);
+      });
+    }
   });
 }
 
-async function lifecycle(ctx) {
+async function lifecycle(ctx, applyProfile) {
   const ref = { current: undefined, assembled: undefined };
   const handle = await ctx.agents.create({
     sessionId: `session-${randomUUID()}`, meta: { cwd: process.cwd() },
@@ -42,10 +91,11 @@ async function lifecycle(ctx) {
   });
   const agent = handle.agent;
   const profiles = ctx.get("dsmmProfileRuntime");
-  const pick = () => {
+  const fixedSelection = typeof agent.model?.select === "function";
+  const pick = model => {
     assert.equal(agent.status, "idle");
-    const selection = { provider: "local", model: "native-model" };
-    if (typeof agent.model?.select === "function") agent.model.select(selection);
+    const selection = { provider: "local", model };
+    if (fixedSelection) agent.model.select(selection);
     else { ref.current = selection; agent.session.append("model/selection", selection); }
   };
   const turn = async label => {
@@ -64,35 +114,34 @@ async function lifecycle(ctx) {
   };
   try {
     await turn("initial");
-    pick(); await turn("picker-next-turn");
-    if (typeof ctx.subagents.list !== "function") {
-      const before = await profiles.getSession(agent);
-      assert.equal(before.canApplyOverlay, false);
-      assert.equal(before.applyOverlayUnavailableReason, "runtime-unavailable");
-      await mode(false); pick(); await turn("mode-off");
-      await mode(true); await turn("mode-on");
-      const saved = await profiles.save({ id: "host-boundary-profile", expectedRevision: null, content: JSON.stringify({
-        version: 1, id: "host-boundary-profile", settings: { locale: "ja" }
-      }) });
-      await assert.rejects(profiles.selectSession({ sessionId: agent.id, id: saved.id, expectedRevision: saved.revision,
-        expectedSelectionRevision: before.selection.selectionRevision, expectedAdmissionEpoch: before.admissionEpoch }, agent), { code: "unavailable" });
-      assert.equal((await profiles.getSession(agent)).admissionEpoch, before.admissionEpoch);
-      record({ type: "lifecycle-capability", providerEnumeration: false });
-      await turn("configuration-retained");
-      return "host-boundary-lifecycle-complete";
-    }
-    await mode(false); pick(); await turn("mode-off");
-    await mode(true); await turn("mode-on");
     const saved = await profiles.save({ id: "host-boundary-profile", expectedRevision: null, content: JSON.stringify({
       version: 1, id: "host-boundary-profile", settings: { roleRouting: {
-        "dsmm-orchestrator": { primary: { provider: "local", model: "fallback-model", temperature: 0.2 } }
+        "dsmm-orchestrator": { primary: { provider: "local", model: "fallback-model" } }
       } }
     }) });
     const before = await profiles.getSession(agent);
-    const applied = await profiles.selectSession({ sessionId: agent.id, id: "host-boundary-profile", expectedRevision: saved.revision,
-      expectedSelectionRevision: before.selection.selectionRevision, expectedAdmissionEpoch: before.admissionEpoch }, agent);
-    assert.notEqual(applied.admissionEpoch, before.admissionEpoch);
-    await turn("profile-applied");
+    record({ type: "lifecycle-capability", sessionId: agent.id, fixedSelection, canApplyOverlay: before.canApplyOverlay });
+    if (before.canApplyOverlay) {
+      await applyProfile(agent, fixedSelection ? "default" : undefined);
+      const applied = await profiles.getSession(agent);
+      assert.notEqual(applied.admissionEpoch, before.admissionEpoch);
+      assert.equal(applied.selection.selectedId, saved.id);
+      assert.equal(applied.profileModel.model, "fallback-model");
+      await turn("profile-applied");
+      if (fixedSelection) await applyProfile(agent, "apply-model");
+      else pick("fallback-model");
+    } else {
+      assert.equal(before.applyOverlayUnavailableReason, "runtime-unavailable");
+      await assert.rejects(profiles.selectSession({ sessionId: agent.id, id: saved.id, expectedRevision: saved.revision,
+        expectedSelectionRevision: before.selection.selectionRevision, expectedAdmissionEpoch: before.admissionEpoch }, agent), { code: "unavailable" });
+      assert.equal((await profiles.getSession(agent)).admissionEpoch, before.admissionEpoch);
+      await turn("configuration-retained");
+      pick("fallback-model");
+    }
+    await turn("profile-model");
+    pick("child-model"); await turn("picker-next-turn");
+    await mode(false); await turn("mode-off");
+    await mode(true); await turn("mode-on");
     return "host-boundary-lifecycle-complete";
   } finally { await handle.dispose(); }
 }
@@ -124,61 +173,6 @@ function ResidentChildProbe(ctx) {
       return "host-boundary-child-manual-complete";
     }
   });
-}
-
-function MicrotaskFailureProbe(ctx) {
-  ctx.tools.register(defineTool({
-    name: "host_boundary_microtask_failure", description: "Exercise one isolated configured-root restoration failure",
-    parameters: { failure: { type: "string", enum: ["select", "association"], required: true } },
-    output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
-    async execute({ failure }) {
-      const handle = await ctx.agents.create({ sessionId: `session-${randomUUID()}`, meta: { cwd: process.cwd() },
-        agentOptions: { provider: "local", model: "native-model" }, setup(scope) { installModelSelection(scope); } });
-      const agent = handle.agent, select = agent.model.select, commit = agent.session.commit;
-      const uncaught = [], errors = [];
-      const monitor = error => { uncaught.push(error); };
-      process.on("uncaughtExceptionMonitor", monitor);
-      const stopErrors = agent.ctx.on("agent/error", ({ error }) => { errors.push(error); });
-      let injections = 0;
-      const send = label => agent.followup(createUserMessage({ content: [{ type: "text", text: `host-boundary-microtask:${failure}:${label}` }], source: { kind: "user" } }));
-      try {
-        send("initial"); await agent.whenIdle();
-        const first = agent.session.snapshotEvents().findLast(event => event.type === "turn/end");
-        assert.equal(first?.data.reason.kind, "completed", JSON.stringify(first));
-        assert.equal(agent.status, "idle");
-        if (failure === "select") agent.model.select = function (selection) {
-          if (selection.provider === "local" && selection.model === "configured-model") {
-            injections++; throw new Error("Injected configured-selection failure");
-          }
-          return select.call(this, selection);
-        };
-        else agent.session.commit = function (event, ...rest) {
-          if (event.type === "plugin:dsmm/model-selection") {
-            injections++; throw new Error("Injected model-selection association failure");
-          }
-          return commit.call(this, event, ...rest);
-        };
-        agent.model.select({ provider: "local", model: "native-model" });
-        await new Promise(resolve => queueMicrotask(resolve));
-        assert.equal(injections, 1, "the real restoration microtask must reach the precise injected failure");
-        agent.model.select = select; agent.session.commit = commit;
-        send("denied"); await agent.whenIdle();
-        const terminal = agent.session.snapshotEvents().findLast(event => event.type === "turn/end");
-        assert.ok(terminal.seq > first.seq);
-        record({ type: "microtask-failure", failure, sessionId: agent.id, injections, uncaught: uncaught.length,
-          terminalCode: terminal.data.reason.error?.code, errorCodes: errors.map(error => error.code) });
-        assert.equal(terminal.data.reason.kind, "error", JSON.stringify(terminal));
-        assert.equal(typeof terminal.data.reason.error.code, "string");
-        assert.ok(errors.some(error => error.code === "UNAUTHORIZED"), JSON.stringify(errors.map(error => ({ name: error.name, code: error.code }))));
-        assert.equal(uncaught.length, 0);
-        return `host-boundary-microtask-${failure}-complete`;
-      } finally {
-        agent.model.select = select; agent.session.commit = commit;
-        stopErrors();
-        try { await handle.dispose(); } finally { process.off("uncaughtExceptionMonitor", monitor); }
-      }
-    }
-  }));
 }
 
 function ScopedProbe(ctx) {

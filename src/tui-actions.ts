@@ -1,4 +1,6 @@
-import type { DshCommandInvocation, DshCommandResult } from "./dsh-types.js";
+import type { DshAgent, DshCommandInvocation, DshCommandResult, DshLlmRuntime, DshModelSelection } from "./dsh-types.js";
+import { symbols } from "@deepseek-ai/cordis";
+import { hostModelSelection, latestModelSelectionSeq } from "./role-routing.js";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { createDsmmStatusSnapshot, formatDsmmStatus } from "./status.js";
 import { handleDsmmStatusCommand, parseDeepworkCommandInput } from "./commands.js";
@@ -203,6 +205,7 @@ async function manageGlobal(deps: DsmmTuiActionDependencies, authority: DsmmTuiA
 }
 
 async function manageProfiles(deps: DsmmTuiActionDependencies, invocation: DshCommandInvocation, authority: DsmmTuiActionAuthority): Promise<DshCommandResult> {
+  const choiceCursor = latestModelSelectionSeq(invocation.agent);
   const operation = await authority.select("Named profiles", [
     { id: "browse", label: "Browse", description: "Show saved profile IDs, diagnostics and revisions" },
     { id: "future", label: "Select future default", description: "Set or clear the default for new sessions" },
@@ -227,16 +230,70 @@ async function manageProfiles(deps: DsmmTuiActionDependencies, invocation: DshCo
       ...(revision === undefined ? {} : { expectedRevision: revision }) }, () => authority.assertCurrent());
     return success(`Future named-profile default is ${selected.selectedId ?? "deployment baseline"}; current sessions were not changed.${selected.refreshRequired ? " The commit succeeded, but refresh is required before another profile action." : ""}`);
   }
+  const chooseModel = id === null ? undefined : captureProfileModelChoice(invocation.agent, choiceCursor);
   const session = await deps.profiles.getSession(invocation.agent);
   authority.assertCurrent();
-  const message = `Apply ${id ?? "deployment baseline"} to live root session ${session.sessionId}; admission ${session.admissionEpoch}; selection revision ${session.selection.selectionRevision}${revision === undefined ? "" : `; profile revision ${revision}`}.`;
+  let useModel = false;
+  if (chooseModel !== undefined) {
+    const action = await authority.select(`Apply ${id} to this session`, [
+      { id: "apply-only", label: "Apply profile only", description: "Keep the current session model" },
+      { id: "apply-model", label: "Apply and use profile model", description: "Select the admitted profile’s model for this session" }
+    ]);
+    if (action === undefined) return error("Session profile action cancelled; no maintenance was started.");
+    useModel = action === "apply-model";
+  }
+  const modelNotice = useModel ? " Also select the admitted profile’s model for this session."
+    : chooseModel === undefined && id !== null ? " Keep the current model. Use /model to select a model on this Host." : " Keep the current model.";
+  const message = `Apply ${id ?? "deployment baseline"} to live root session ${session.sessionId}; admission ${session.admissionEpoch}; selection revision ${session.selection.selectionRevision}${revision === undefined ? "" : `; profile revision ${revision}`}.${modelNotice}`;
   if (await authority.confirm("Confirm session profile", message, "Apply") !== true) return error("Session profile action cancelled; no maintenance was started.");
   authority.assertCurrent();
   const selected = await deps.profiles.selectSession({ sessionId: session.sessionId, id,
     expectedSelectionRevision: session.selection.selectionRevision, expectedAdmissionEpoch: session.admissionEpoch,
     ...(revision === undefined ? {} : { expectedRevision: revision }) }, invocation.agent, authority.signal, () => authority.assertCurrent());
   const refreshRequired = selected.refreshRequired === true || selected.selection.refreshRequired === true;
-  return success(`Session ${selected.sessionId} now admits ${selected.admittedSelection?.selectedId ?? "deployment baseline"}; admission epoch ${selected.admissionEpoch}.${refreshRequired ? " The commit succeeded, but refresh is required before another profile action." : ""}`);
+  const applied = `Applied ${id ?? "deployment baseline"} to session ${session.sessionId}; admission epoch ${selected.admissionEpoch}.`;
+  if (refreshRequired) return success(`${applied} Refresh is required before another profile action.${useModel ? " The profile model was not selected." : ""}`);
+  if (!useModel || chooseModel === undefined) return success(`${applied}${id !== null && chooseModel === undefined ? " Use /model to change the session model." : ""}`);
+  if (selected.sessionId !== session.sessionId || selected.canSelectModel !== true || selected.profileModel === undefined) {
+    return success(`${applied} The profile model is unavailable; use /model to choose a session model.`);
+  }
+  try {
+    const outcome = await chooseModel(selected.profileModel, authority, selected.admissionEpoch);
+    return success(`${applied} ${outcome}`);
+  } catch {
+    return success(`${applied} Model selection was not confirmed; check /model.`);
+  }
+}
+
+function captureProfileModelChoice(agent: DshAgent, cursor: number) {
+  const selector = hostModelSelection(agent);
+  const llm = agent.ctx?.get?.<DshLlmRuntime>("llm");
+  if (selector === undefined || typeof llm?.resolveCallConfig !== "function" || (!agent.session.snapshotEvents && !agent.session.events)) return undefined;
+  const resolve = llm.resolveCallConfig.bind(llm);
+  const current = selector.current();
+  const before = current === undefined ? undefined : { ...current };
+  const llmOwner = Reflect.get(llm, symbols.original) ?? llm;
+  return async ({ provider, model, reasoningEffort }: DshModelSelection, authority: DsmmTuiActionAuthority, epoch: string): Promise<string> => {
+    const choiceUnchanged = () => {
+      authority.assertApplied(epoch);
+      const liveLlm = agent.ctx?.get?.<DshLlmRuntime>("llm");
+      if (hostModelSelection(agent) !== selector || !liveLlm || (Reflect.get(liveLlm, symbols.original) ?? liveLlm) !== llmOwner) {
+        throw new Error("The session model service changed.");
+      }
+      const now = selector.current();
+      return latestModelSelectionSeq(agent) === cursor && before?.provider === now?.provider && before?.model === now?.model && before?.reasoningEffort === now?.reasoningEffort;
+    };
+    const newerChoice = "Kept the newer session model choice.";
+    if (!choiceUnchanged()) return newerChoice;
+    const route = { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) };
+    const resolved = await resolve({ ...route }, authority.signal);
+    if (!choiceUnchanged()) return newerChoice;
+    if (resolved.provider !== provider || resolved.model !== model || (reasoningEffort !== undefined && resolved.reasoningEffort !== reasoningEffort)) {
+      return "The Host could not resolve the exact profile model and effort; use /model to choose a session model.";
+    }
+    selector.select(route);
+    return `Selected ${provider}/${model} for this session.`;
+  };
 }
 
 async function chooseProfile(authority: DsmmTuiActionAuthority, inventory: ProfileSnapshot): Promise<ProfileSummary | null | undefined> {

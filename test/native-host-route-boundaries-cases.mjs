@@ -19,13 +19,36 @@ function allRequests(result, model, temperature) {
   }
 }
 
+// The headless --session-id command selects its own default model on resume.
+// Drive AgentRegistry.resume in a fresh CLI process to test restoration without that new intent.
+async function resumeWithoutPicking(f, name, sessionId, steps, model, temperature) {
+  const prompt = `host-boundary-sdk-resume:${name}`;
+  const requests = [];
+  let driverCalls = 0;
+  f.handler = (body, res) => {
+    if (body.messages.some(message => message.role === "user" && message.content === prompt)) {
+      requests.push(body);
+      return requests.length < steps ? toolCall(res, body, "read", { file_path: "observed.txt" }) : complete(body, res);
+    }
+    return ++driverCalls === 1 ? toolCall(res, body, "host_boundary_resume", { sessionId, prompt }) : complete(body, res);
+  };
+  const result = await runCli(f, name);
+  successful(result);
+  const tool = result.events.find(event => event.type === "tool_result");
+  assert.equal(tool?.status, "completed", JSON.stringify(tool));
+  assert.ok(tool.result.includes(sessionId));
+  assert.equal(requests.length, steps, `expected ${steps} provider requests for the resumed root`);
+  allRequests({ requests }, model, temperature);
+  return requests;
+}
+
 await test("real isolated Host CLI route, owner, tools, child and recovery boundaries", {
   skip: entry === undefined ? "requires an explicit complete Host anchor (DSMM_TEST_DSH_ENTRY)" : false,
   timeout: 540_000
 }, async t => {
-  const f = await hostFixture(entry);
+  const f = await hostFixture(entry, { rootPreset: "dsmm-orchestrator" });
   try {
-    await t.test("configured first request and two-process cold restoration preserve the admitted route", async () => {
+    await t.test("configured global-default with no Apply or picker follows the deployment on cold resume", async () => {
       await configure(f, { settings: { roleRouting: roleRoute({ primary: { ...configured, temperature: 0.2 } }) } });
       f.handler = complete;
       const seed = await runCli(f, "configured-first");
@@ -34,16 +57,10 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
       assert.ok(seed.requests[0].tools.some(row => row.function.name.startsWith("dsmm_")));
       const sessionId = seed.events.find(event => event.type === "session").sessionId;
       assert.ok(sessionId);
-      f.handler = (body, res) => f.requests.length < 3
-        ? toolCall(res, body, "read", { file_path: "observed.txt" }) : complete(body, res);
-      const unchanged = await runCli(f, "cold-unchanged", ["--session-id", sessionId]);
-      successful(unchanged); allRequests(unchanged, "configured-model", 0.2);
-      assert.equal(unchanged.requests.length, 3);
-      assert.ok(unchanged.requests[0].messages.some(message => message.content === "host-boundary-complete"));
+      const unchanged = await resumeWithoutPicking(f, "cold-unchanged", sessionId, 3, "configured-model", 0.2);
+      assert.ok(unchanged[0].messages.some(message => message.content === "host-boundary-complete"));
       await configure(f, { settings: { roleRouting: roleRoute({ primary: { provider: "local", model: "fallback-model", temperature: 0.2 } }) } });
-      const changed = await runCli(f, "cold-changed", ["--session-id", sessionId]);
-      successful(changed); allRequests(changed, "fallback-model", 0.2);
-      assert.equal(changed.requests.length, 3);
+      await resumeWithoutPicking(f, "cold-changed", sessionId, 3, "fallback-model", 0.2);
     });
     await t.test("native policy retains the actual native model", async () => {
       await configure(f, { settings: { rootModelPolicy: "native" } }); f.handler = complete;
@@ -85,7 +102,7 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
       assert.ok(JSON.stringify(result.requests.at(-1).messages).includes("host-boundary-shell-ok"));
       allRequests(result, "configured-model");
     });
-    await t.test("preset-free CLI parent delegates using only its actual HTTP tool schema", async () => {
+    await t.test("CLI parent with the dispatcher preset delegates using only its actual HTTP tool schema", async () => {
       await configure(f);
       f.handler = (body, res) => {
         if (body.model === "child-model") return sse(res, body, { content: "host-boundary-child-result" });
@@ -102,7 +119,7 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
         }
         return complete(body, res);
       };
-      const result = await runCli(f, "preset-free-child"); successful(result);
+      const result = await runCli(f, "dispatcher-child"); successful(result);
       assert.ok(result.requests.some(body => body.model === "child-model"), "the real child must dispatch child-model HTTP");
       const tool = result.events.find(event => event.type === "tool_result");
       assert.equal(tool?.status, "completed", JSON.stringify(tool));
@@ -164,12 +181,13 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
       assert.equal(terminal?.reason?.kind, "error", "official CLI must report failed settlement");
       assert.equal(typeof terminal.reason.error.code, "string");
     });
-    await t.test("scoped public SDK idle picker, off/on and profile Apply bind the next real HTTP turn", async () => {
+    await t.test("Apply keeps the current model; explicit profile selection and the later picker reach HTTP and survive resume", async caseContext => {
       await configure(f, { lifecycle: true });
-      let outerRequests = 0;
+      let outerRequests = 0, pickerSteps = 0;
       const label = body => body.messages.findLast(message => message.role === "user" && typeof message.content === "string"
         && message.content.startsWith("host-boundary-lifecycle:"))?.content.slice("host-boundary-lifecycle:".length);
       f.handler = (body, res) => {
+        if (label(body) === "picker-next-turn" && ++pickerSteps === 1) return toolCall(res, body, "read", { file_path: "observed.txt" });
         if (label(body)) return complete(body, res);
         if (++outerRequests === 1) return toolCall(res, body, "host_boundary_lifecycle", {});
         return complete(body, res);
@@ -180,15 +198,19 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
       assert.ok(tool.result.includes("host-boundary-lifecycle-complete"), JSON.stringify({ tool,
         lifecycle: result.evidence.filter(row => row.type === "lifecycle") }));
       const requests = result.requests.filter(body => label(body));
-      if (result.evidence.some(row => row.type === "lifecycle-capability" && row.providerEnumeration === false)) {
-        assert.deepEqual(requests.map(label), ["initial", "picker-next-turn", "mode-off", "mode-on", "configuration-retained"]);
-        assert.deepEqual(requests.map(body => body.model), ["configured-model", "configured-model", "native-model", "configured-model", "configured-model"]);
-      } else {
-        assert.deepEqual(requests.map(label), ["initial", "picker-next-turn", "mode-off", "mode-on", "profile-applied"]);
-        assert.deepEqual(requests.map(body => body.model), ["configured-model", "configured-model", "native-model", "configured-model", "fallback-model"]);
-        assert.equal(requests.at(-1).temperature, 0.2);
+      const capability = result.evidence.find(row => row.type === "lifecycle-capability");
+      assert.ok(capability);
+      caseContext.diagnostic(`SDK root: canApplyOverlay=${capability.canApplyOverlay}, native model.select=${capability.fixedSelection}`);
+      assert.deepEqual(requests.map(body => [label(body), body.model]), [
+        ["initial", "configured-model"],
+        [capability.canApplyOverlay ? "profile-applied" : "configuration-retained", "configured-model"],
+        ["profile-model", "fallback-model"],
+        ["picker-next-turn", "child-model"], ["picker-next-turn", "child-model"],
+        ["mode-off", "child-model"], ["mode-on", "child-model"]
+      ]);
+      if (capability.canApplyOverlay) {
+        await resumeWithoutPicking(f, "applied-cold-resume", capability.sessionId, 2, "child-model");
       }
-      assert.deepEqual(result.evidence.filter(row => row.type === "lifecycle").map(row => row.label), requests.map(label));
     });
     await t.test("same-route downstream request controls preserve zero temperature and the output cap across a retry", async () => {
       await configure(f, { owner: "official", requestControls: true,
@@ -213,37 +235,6 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
       assert.equal(result.requests.length, 2);
       allRequests(result, "configured-model");
       assert.deepEqual(result.requests.map(body => body.temperature), [0.2, capability.fixedSelection ? 0.2 : 0.8]);
-    });
-    for (const failure of ["select", "association"]) await t.test(`configured-root ${failure} restoration microtask fails closed without another HTTP request`, async caseContext => {
-      await configure(f, { microtaskFailure: true });
-      let outerCalls = 0, fixedSelection;
-      const prefix = `host-boundary-microtask:${failure}:`;
-      const probe = body => body.messages.some(message => message.role === "user" && typeof message.content === "string" && message.content.startsWith(prefix));
-      f.handler = (body, res) => {
-        if (probe(body)) return complete(body, res);
-        if (++outerCalls === 1) {
-          fixedSelection = body.tools.some(row => row.function.name === "host_boundary_microtask_failure");
-          if (fixedSelection) return toolCall(res, body, "host_boundary_microtask_failure", { failure });
-        }
-        return complete(body, res);
-      };
-      const result = await runCli(f, `microtask-${failure}-failure`); successful(result);
-      const capability = result.evidence.find(row => row.type === "running");
-      assert.ok(capability);
-      assert.equal(fixedSelection, capability.fixedSelection);
-      if (!fixedSelection) { caseContext.skip("requires the public native model.select capability"); return; }
-      const tool = result.events.find(event => event.type === "tool_result");
-      assert.equal(tool?.status, "completed", JSON.stringify(tool));
-      assert.ok(tool.result.includes(`host-boundary-microtask-${failure}-complete`));
-      const requests = result.requests.filter(probe);
-      assert.equal(requests.length, 1, "only the successful initial turn may dispatch HTTP; the denied follow-up must dispatch zero");
-      assert.equal(requests[0].model, "configured-model");
-      const evidence = result.evidence.filter(row => row.type === "microtask-failure" && row.failure === failure);
-      assert.equal(evidence.length, 1);
-      assert.equal(evidence[0].injections, 1);
-      assert.equal(evidence[0].uncaught, 0);
-      assert.equal(typeof evidence[0].terminalCode, "string");
-      assert.ok(evidence[0].errorCodes.includes("UNAUTHORIZED"));
     });
     await t.test("fixed-selection capability bounds same-step fallback while legacy Host keeps fallback", async () => {
       await configure(f, { settings: { roleRouting: roleRoute({ strategy: "rate-limit-fallback", rateLimit: retryBounds,

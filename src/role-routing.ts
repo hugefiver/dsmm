@@ -1,14 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { LlmError } from "@deepseek-ai/dsh-llm";
-import type { AgentRequestFrame, DshAgent, DshAgentModel, DshContext, DshLlmCallConfig, DshLlmRuntime, DshSessionEvent } from "./dsh-types.js";
+import type { AgentRequestFrame, DshAgent, DshAgentModel, DshContext, DshLlmCallConfig, DshLlmRuntime, DshModelSelection, DshSessionEvent } from "./dsh-types.js";
 import { appendModelSelectionRecord, appendRolePolicyRecord, readModelSelectionRecord } from "./session-metadata.js";
 import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
 import { isCurrentRecoveryStep } from "./recovery-policy.js";
 import { childOwnedSessionEvents, sessionEvents } from "./session-scope.js";
 import { resolveRoleRuntimePolicy } from "./routing-policy.js";
-import type { DsmmModelRoute, DsmmSettings } from "./settings.js";
+import type { DsmmModelRoute, DsmmProfileAdmission, DsmmSettings } from "./settings.js";
 import type { DsmmRoleRuntimeState } from "./profile-types.js";
 import { canonicalModelRouteJson, normalizeModelRouteJson, sameModelRouteJson } from "./route-json.js";
 import { DsmmMissingProviderError, modelRouteFromHeader, modelRouteToCall } from "./role-llm.js";
@@ -16,7 +16,7 @@ import type { DsmmLlmRouteResolver } from "./role-llm.js";
 
 const admittedRecoveryRoutes = new WeakMap<AgentRequestFrame, DsmmModelRoute>();
 const routeLocks = new WeakMap<DshAgent, RoleRouteLock>();
-export interface RolePolicyState { readonly fields: unknown; readonly identity: string }
+interface RolePolicyState { readonly fields: { role: DsmmRoleId; epoch?: string }; readonly identity: string }
 const agentPolicies = new WeakMap<DshAgent, RolePolicyState>();
 export const DSMM_ROLE_POLICY_EVENT = "dsmm/role-policy";
 
@@ -33,6 +33,7 @@ export interface RoleRouteLock {
   switches: number;
   totalDelayMs: number;
   manualSelectionSeq?: number;
+  nativeBaseline?: DshModelSelection;
   effortSource?: "native" | "dsmm-config";
 }
 
@@ -223,21 +224,36 @@ export function pinRoleRoute(agent: DshAgent, identity: string, route: DsmmModel
 
 export function clearRoleRouteLock(agent: DshAgent): void { routeLocks.delete(agent); }
 export function currentRoleRouteLock(agent: DshAgent): RoleRouteLock | undefined { return routeLocks.get(agent); }
-export function currentRolePolicyState(agent: DshAgent): RolePolicyState | undefined { return agentPolicies.get(agent); }
-export function restoreRolePolicyAndLock(agent: DshAgent, installedPolicy: RolePolicyState, installedLock: RoleRouteLock,
-  previousPolicy: RolePolicyState | undefined, previousLock: RoleRouteLock | undefined): boolean {
-  if (agentPolicies.get(agent) !== installedPolicy || routeLocks.get(agent) !== installedLock) return false;
-  if (previousPolicy === undefined) agentPolicies.delete(agent); else agentPolicies.set(agent, previousPolicy);
-  if (previousLock === undefined) routeLocks.delete(agent); else routeLocks.set(agent, previousLock);
-  return true;
+
+export function usesConfiguredRootRoute(agent: DshAgent, settings: DsmmSettings, admission: DsmmProfileAdmission | undefined, role: DsmmRoleId | undefined, manual: NativeModelSelectionIntent | undefined): boolean {
+  return agent.session.header?.origin !== "subagent" && admission?.scope === "global-default" && admission.settings === settings
+    && settings.rootModelPolicy === "configured" && settings.modules.deepwork.enabled && role !== undefined && manual === undefined;
 }
 
-export function roleRouteRuntimeState(agent: DshAgent, settings: DsmmSettings, role: DsmmRoleId | undefined, epoch?: string): DsmmRoleRuntimeState {
+export function observedRootModel(agent: DshAgent, manual: NativeModelSelectionIntent | undefined): DsmmModelRoute | undefined {
+  const header = agent.session.requestHeader?.();
+  if (manual !== undefined && !sessionEvents(agent.session).some(event => event.type === "request/header" && Number(event.seq) > manual.seq)) return manual.route;
+  if (header !== undefined) {
+    const config = header.config;
+    if (typeof config?.provider !== "string" || typeof config.model !== "string") return undefined;
+    return { provider: config.provider, model: config.model,
+      ...(typeof config.reasoningEffort === "string" ? { reasoningEffort: config.reasoningEffort } : {}) };
+  }
+  const current = hostModelSelection(agent)?.current();
+  return current === undefined ? undefined : { ...current };
+}
+
+export function roleRouteRuntimeState(agent: DshAgent, settings: DsmmSettings, role: DsmmRoleId | undefined, admission?: DsmmProfileAdmission): DsmmRoleRuntimeState {
   const resolved = resolveRoleRuntimePolicy(settings, role);
-  const identity = liveRolePolicyIdentity(agent, settings, role, epoch);
-  const lock = identity === undefined ? undefined : roleRouteLock(agent, identity);
-  return { ...(role === undefined ? {} : { role }), strategy: agent.session.header?.origin === "subagent" || epoch !== undefined && settings.rootModelPolicy === "configured" && settings.modules.deepwork.enabled && role !== undefined ? resolved.strategy : "startup-lock", rateLimit: { ...resolved.rateLimit },
-    ...(lock === undefined ? {} : { route: { ...lock.route } }), retries: lock?.retries ?? 0,
+  const policy = agentPolicies.get(agent);
+  const current = policy !== undefined && policy.fields.role === role && policy.fields.epoch === admission?.epoch ? roleRouteLock(agent, policy.identity) : undefined;
+  const child = agent.session.header?.origin === "subagent";
+  const manual = child ? undefined : latestNativeModelSelection(agent);
+  const lock = !child && manual?.seq !== current?.manualSelectionSeq ? undefined : current;
+  const configured = usesConfiguredRootRoute(agent, settings, admission, role, manual);
+  const route = child || configured ? lock?.route : observedRootModel(agent, manual) ?? lock?.route;
+  return { ...(role === undefined ? {} : { role }), strategy: child || configured ? resolved.strategy : "startup-lock", rateLimit: { ...resolved.rateLimit },
+    ...(route === undefined ? {} : { route: { ...route } }), retries: lock?.retries ?? 0,
     rateLimitFailures: lock?.rateLimits ?? 0, switches: lock?.switches ?? 0, totalDelayMs: lock?.totalDelayMs ?? 0 };
 }
 
@@ -286,10 +302,20 @@ function readPolicyMarker(event: DshSessionEvent): { role: DsmmRoleId; policy: s
   return { role: data.role, policy: data.policy };
 }
 
+export function hasRecordedRolePolicy(agent: DshAgent): boolean {
+  const events = policyEvents({ agent });
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]!;
+    if (isPresetBoundary({ agent }, event)) return false;
+    if (event.type === DSMM_ROLE_POLICY_EVENT) return readPolicyMarker(event)?.policy != null;
+  }
+  return false;
+}
+
 /** Native custom events are model-hidden log facts, retained across surface compaction. */
-export async function establishRolePolicy(frame: AgentRequestFrame, settings: DsmmSettings, role: DsmmRoleId | undefined, _ctx?: DshContext, epoch?: string): Promise<string | undefined> {
+export async function establishRolePolicy(frame: AgentRequestFrame, settings: DsmmSettings, role: DsmmRoleId | undefined, _ctx?: DshContext, epoch?: string, ownsRoute?: boolean): Promise<string | undefined> {
   const identity = liveRolePolicyIdentity(frame.agent, settings, role, epoch);
-  const declared = role !== undefined && (Object.keys(settings.roleRouting[role] ?? {}).length > 0 || settings.runtimeRecovery.fallbackRoutes.length > 0);
+  const declared = ownsRoute ?? (role !== undefined && (Object.keys(settings.roleRouting[role] ?? {}).length > 0 || settings.runtimeRecovery.fallbackRoutes.length > 0));
   if (frame.signal.aborted) return identity;
   let latest: ReturnType<typeof readPolicyMarker>;
   const events = policyEvents(frame);
