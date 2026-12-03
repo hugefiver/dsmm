@@ -43,6 +43,10 @@ Before building or changing a screen, record the brief in `DESIGN.md` beside the
 - **Required content**: every required input, datum, label, action, and piece of copy. Subtraction must preserve all of it.
 - **State table** for any state or flow change: use `references/perfection/state-and-flow.md` to record every reachable state, what decides it, what the user sees, the next action, requests that run, and what must not show. Include request-target binding, re-entry, and keep/clear behavior where applicable.
 
+For a familiar interaction, you can reference a specific screen or flow in a released product, such as filtering the issue list on GitHub. Name the product and screen, identify the behavior worth carrying over, and adapt it to your own interface. Don't copy the reference product's logos, branded illustrations, or other brand assets.
+
+When showing your own product in a landing page or other promotional graphic, use a screenshot of the actual running product in the state you're describing. You can crop or frame it without changing what it shows. Don't use generated or redrawn UI as a product screenshot.
+
 ## Ruleset 1 — design (`references/design/`)
 
 The reference library has one architecture file, 12 taste skills (Layer A — *how to execute*), one composable interaction-mechanics reference, and 70 brand design systems (Layer B — *what it should look like*). Most non-trivial tasks load **one Layer A + one Layer B**; add the interaction reference when the surface needs it. `README.md` carries the full routing flow, stacking rules, anti-patterns, and the mandatory browser-based Design QA phase; `_INDEX.md` catalogs all 84 files with mood-to-brand mappings — read it whenever routing is not obvious from the tables below.

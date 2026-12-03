@@ -78,6 +78,11 @@ export interface RolePluginRow {
   disabled?: boolean;
 }
 
+export const dispatcherGoalRows: readonly RolePluginRow[] = [
+  { id: "command-goal", name: "@deepseek-ai/dsh-command-goal" },
+  { id: "tool-goal", name: "@deepseek-ai/dsh-tool-goal" }
+];
+
 const longDevelopmentRoles: readonly DsmmRoleId[] = ["dsmm-coding", "dsmm-frontend", "dsmm-deep", "dsmm-complex", "dsmm-cross-cutting"];
 
 // Deployment-owned guidance from DSH rc.2's public standard preset, not a new
@@ -95,7 +100,7 @@ Make the plan decision-complete: state the goal and success criteria; group impl
 When ready, call exit_plan_mode with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that assistant response: it presents the plan for approval, and implementation begins only in a later step after approval. Do not paste the final plan as a plain reply or ask "should I proceed?" through prose or ask_user_question. If review rejects it, incorporate the feedback and present again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not proceed with implementation.`;
 
 /** Standing native capabilities; session routes, skills and callable delegation are admission-owned. */
-export function rolePluginRows(role: DsmmRoleDefinition, _skills: readonly DsmmSkillName[] = DSMM_SKILL_NAMES, _enabledRoles: readonly DsmmRoleId[] = defaultEnabledRoleIds, _roleRouting: DsmmRoleRouting = {}): RolePluginRow[] {
+export function rolePluginRows(role: DsmmRoleDefinition, _skills: readonly DsmmSkillName[] = DSMM_SKILL_NAMES, _enabledRoles: readonly DsmmRoleId[] = defaultEnabledRoleIds, _roleRouting: DsmmRoleRouting = {}, goalRows: readonly RolePluginRow[] = dispatcherGoalRows): RolePluginRow[] {
   const rows: RolePluginRow[] = [
     { id: "persona", name: "@deepseek-ai/dsh-persona", config: { prefix: role.persona } },
     { id: "agent-instructions", name: "@deepseek-ai/dsh-agent-instructions", config: { maxBytes: 65536 } },
@@ -112,6 +117,7 @@ export function rolePluginRows(role: DsmmRoleDefinition, _skills: readonly DsmmS
   }
   const root = isRootRole(role);
   const longDevelopment = longDevelopmentRoles.includes(role.id);
+  if (role.id === DSMM_DISPATCHER_ROLE) rows.push(...goalRows);
   if (root) {
     rows.push({ id: "planning", name: "cordis:group", group: true, isolate: { planMode: true }, config: [
       { id: "plan-mode", name: "@deepseek-ai/dsh-plan-mode", config: { section: nativePlanSection } }

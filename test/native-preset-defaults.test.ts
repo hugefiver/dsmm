@@ -132,6 +132,44 @@ test("first real DW compositions expose scoped native compact/plan/interaction w
   } finally { await f.dispose(); }
 });
 
+test("dispatcher inherits Host-wide Goal without a standard declaration or a second registration", async () => {
+  const sdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? import.meta.url);
+  const web = createRequire(sdk.resolve("@deepseek-ai/dsh-web-app/package.json"));
+  const command = web.resolve("@deepseek-ai/dsh-command-goal");
+  const f = await nativeRoutingFixture({}, { nativeFs: true, async beforeDsmm(ctx) {
+    const service = await nativeFixturePlugin("@deepseek-ai/dsh-goal", command);
+    await ctx.plugin(service.default, { defaultMaxGoalRounds: 17 }).await();
+    await ctx.plugin(await nativeFixturePlugin(web.resolve("@deepseek-ai/dsh-tool-goal")), {}).await();
+    ctx.plugin(await nativeFixturePlugin(command));
+  } });
+  try {
+    const root = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const commands = f.ctx.get("commands") as NativeCommands;
+    assert.equal(commands.list(root).filter(row => row.name === "goal").length, 1);
+    assert.equal((await commands.execute(root, "/goal Verify the dispatcher", [], new AbortController().signal))?.result.kind, "success");
+    let step = 0;
+    f.adapter.streamChunks = async function* () {
+      if (step++ === 0) {
+        const id = ToolCallId("read-inherited-goal");
+        yield { type: "block-start", index: 0, blockType: "tool-call" };
+        yield { type: "block-end", index: 0, block: { type: "tool-call", id, name: "get_goal", arguments: "{}" } };
+        yield { type: "finish", reason: { kind: "tool-calls" } };
+      } else {
+        yield { type: "block-start", index: 0, blockType: "text" };
+        yield { type: "block-end", index: 0, block: { type: "text", text: "Done" } };
+        yield { type: "finish", reason: { kind: "stop" } };
+      }
+    };
+    await runFixtureTurn(root);
+    const result = root.session.snapshotEvents().find(row => row.type === "tool/result" && row.data.message.toolCallId === "read-inherited-goal");
+    assert.ok(result?.type === "tool/result" && !result.data.message.isError);
+    const content = result.data.message.content[0];
+    assert.equal(content.type, "text");
+    const { goal } = JSON.parse(content.text);
+    assert.deepEqual([goal.objective, goal.maxGoalRounds], ["Verify the dispatcher", 17]);
+  } finally { await f.dispose(); }
+});
+
 test("globally disabled DW module adds no role presets or standard capability groups", async () => {
   const f = await nativeRoutingFixture({}, { nativePresets: true, spawn: false, async beforeDsmm(ctx) {
     const profile = ctx.get("profileContext") as { home: string };

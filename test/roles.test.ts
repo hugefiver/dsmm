@@ -135,6 +135,8 @@ test("native standard capabilities use role-sized groups without widening delega
     assert.equal(compaction !== undefined, long, role.id);
     assert.equal(rows.some((row) => row.id === "tool-ask-user"), long, role.id);
     assert.equal(rows.some((row) => row.id === "tool-todo"), long && role.id !== "dsmm-planner", role.id);
+    assert.deepEqual(rows.filter(row => row.id.endsWith("-goal")).map(row => row.name), role.id === "dsmm-orchestrator"
+      ? ["@deepseek-ai/dsh-command-goal", "@deepseek-ai/dsh-tool-goal"] : [], role.id);
     assert.equal(rows.some((row) => row.id === "tool-pwsh"), role.access !== "read-only", role.id);
     if (planning) {
       assert.equal(planning.group, true);

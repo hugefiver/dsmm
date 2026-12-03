@@ -2,17 +2,33 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 
-from .jsonio import as_map, dumps, iter_jsonl
+from .jsonio import as_map, dumps, iter_jsonl, read_jsonl_window
 from .scanners import DEFAULT_PLATFORMS, scan
 from .timeparse import date_bound, parse_stamp
 from .transcript import user_text
 from .types import Json, JsonMap, Options, Session
 
 
+@dataclass(frozen=True, slots=True)
+class _PathRead:
+    path: Path
+    direction: str
+    max_bytes: int
+
+
 def main() -> int:
-    command, opts, rest = _parse()
+    parsed = _parse()
+    if isinstance(parsed, _PathRead):
+        try:
+            _emit(read_jsonl_window(parsed.path, parsed.direction, parsed.max_bytes))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(str(exc)) from exc
+        return 0
+
+    command, opts, rest = parsed
     sessions = sorted(scan(opts.platforms, opts.roots, opts.workers), key=lambda item: item.created_at or "", reverse=True)
     if command == "list":
         _emit(_list_payload(_filter(sessions, opts), sessions, opts.limit, include_subagents=opts.include_subagents))
@@ -29,7 +45,7 @@ def main() -> int:
     raise SystemExit(f"unknown command: {command}")
 
 
-def _parse() -> tuple[str, Options, list[str]]:
+def _parse() -> tuple[str, Options, list[str]] | _PathRead:
     import sys
 
     args = sys.argv[1:]
@@ -37,7 +53,8 @@ def _parse() -> tuple[str, Options, list[str]]:
         usage = (
             "Usage: find-agent-sessions.py list|find|search|read|get [query|ids...] [--query TEXT ...] "
             "[--platform NAME ...] [--root PATH] [--from DATE] [--to DATE] [--cwd TEXT] "
-            "[--model TEXT] [--limit N] [--workers N] [--include-subagents]"
+            "[--model TEXT] [--limit N] [--workers N] [--include-subagents]\n"
+            "       find-agent-sessions.py read|get --path FILE.jsonl [--from head|tail] [--max-bytes B]"
         )
         print(usage)
         raise SystemExit(0)
@@ -53,11 +70,24 @@ def _parse() -> tuple[str, Options, list[str]]:
     limit = 20
     workers = _default_workers()
     include_subagents = False
+    path_arg = byte_limit = None
+    used_flags: set[str] = set()
+    value_flags = {"--path", "--max-bytes", "--root", "--query", "--platform", "--from", "--to", "--cwd", "--model", "--limit", "--workers"}
     rest: list[str] = []
     index = 0
     while index < len(args):
         arg = args[index]
-        if arg == "--root":
+        if arg in value_flags and (index + 1 == len(args) or args[index + 1] in {"--path", "--max-bytes"}):
+            raise SystemExit(f"{arg} requires a value")
+        if arg in {"--path", "--max-bytes"}:
+            if args[index + 1].startswith("--"):
+                raise SystemExit(f"{arg} requires a value")
+            if arg == "--path":
+                path_arg = args[index + 1]
+            else:
+                byte_limit = args[index + 1]
+            index += 2
+        elif arg == "--root":
             roots.append(Path(args[index + 1]).expanduser())
             index += 2
         elif arg == "--query":
@@ -93,6 +123,27 @@ def _parse() -> tuple[str, Options, list[str]]:
         else:
             rest.append(arg)
             index += 1
+            continue
+        used_flags.add(arg)
+
+    if path_arg is not None:
+        if command != "get":
+            raise SystemExit("--path is only supported with read/get")
+        if rest or used_flags - {"--path", "--from", "--max-bytes"}:
+            raise SystemExit("--path cannot be combined with session IDs or scan options")
+        direction = "tail" if date_from is None else date_from
+        if direction not in {"head", "tail"}:
+            raise SystemExit("--from must be head or tail with --path")
+        try:
+            max_bytes = 32768 if byte_limit is None else int(byte_limit)
+        except ValueError as exc:
+            raise SystemExit("--max-bytes must be an integer from 1 to 1048576") from exc
+        if not 1 <= max_bytes <= 1048576:
+            raise SystemExit("--max-bytes must be an integer from 1 to 1048576")
+        return _PathRead(Path(path_arg).expanduser(), direction, max_bytes)
+    if byte_limit is not None:
+        raise SystemExit("--max-bytes requires --path")
+
     selected_platforms = frozenset(platforms) if platforms else DEFAULT_PLATFORMS
     return command, Options(selected_platforms, tuple(roots), tuple(queries), date_from, date_to, cwd, model, limit, workers, include_subagents), rest
 

@@ -41,6 +41,14 @@ base Deepwork prompt, run `pnpm run generate:roles`. CI uses
 `pnpm run check:roles` and fails if `agent-presets/` or `prompts/deepwork.md` is
 stale. Generated assets are package resources, not an alternate source of truth.
 
+### Orchestrator and the Host standard preset
+
+The [dispatcher mirror](../src/roles.ts) lists `command-goal` and `tool-goal`. At dispatcher admission, [Goal composition](../src/preset-registry.ts) uses the current Host `goals` service. Host-wide command and tool registrations remain inherited. For Web, the native registry identifies the active Goal modules in `standard`, including modules in groups, and supplies their resolution bases. Each needs one unambiguous declaration with literal settings. Multiple retained `standard` revisions, duplicate declarations of the same Goal module, isolated or intercepted Goal realms, and expression-valued Goal settings cannot be matched to resolved configuration through the registry; DSMM leaves the affected capability unmounted. Existing roots keep their admission. The Host owns the Goal service and round driver. Use `test:integration -- native-goal` with the target Host to exercise session isolation, active child permissions and hosts with Goal disabled.
+
+On Host target updates, compare the [native `standard` preset](https://cdn.jsdelivr.net/npm/@deepseek-ai/dsh-web-app@0.2.2-rc.5/presets/standard.patch.yml) with Orchestrator for new rows and changed settings, including time context, scheduling, presentation and Office. Preserve Host enablement, DSMM's permission-wrapped tools and admitted delegation. Use `standard` as the comparison base even when the selected default is Orchestrator.
+
+### Prompt and skill composition
+
 Active Deepwork uses one DSMM-maintained source for model-neutral execution guidance: `prompts/source/shared/working-principles.md`. [Prompt assembly](../src/prompts.ts) inserts it after `general` for ordinary presets, or after role activation and before `default` for DW roles. Both paths then select [family calibration](model-routing.md#model-family-prompt-calibration) from the current route. A nonempty `overrideSection` replaces the common section, leaving applicable family calibration intact. With Deepwork off, neither section is injected.
 
 - **Ordinary native preset:** active Deepwork supplies [general guidance](../prompts/source/deepwork/general.md), shell safety, lazy skills and behavior guidance for the selected model. GPT and Codex use the same [behavioral calibration](../prompts/source/deepwork/gpt.md) as DW roles; keep role and workflow instructions outside that resource. The neutral opening omits the stock model announcement. The native persona, model, effort and delegation authority stay in place; activating Deepwork does not grant a DSMM role or its planner/critic tools.
@@ -60,8 +68,9 @@ are outside this registration boundary.
 
 The invocation projection in the system prompt omits provider/model identifiers.
 Actual request routes and native UI observations retain their original metadata.
-Runtime lifecycle guidance observes native tree support and actual `list_agents` /
-`wait_agent` definitions. Same-tree messaging preserves the sender; interruption
+The shared [working principles](../prompts/source/shared/working-principles.md) give every active Deepwork agent the same coordination guidance: send a self-contained brief, use known identities and completion notifications, and skip `list_agents` for independent work. Report once at completion; send an interim message only for an immediate decision or a requested update. A final response need not repeat a delivered report.
+
+Runtime lifecycle guidance observes native tree support and the available controls. Same-tree messaging preserves the sender; interruption
 uses ancestor authority. Cold continuation keeps its durable creator identity and
 persisted own-session restriction ceiling while the verified live root owns the
 admission lifetime. Current selected-profile content and role routing apply at

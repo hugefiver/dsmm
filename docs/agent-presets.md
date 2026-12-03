@@ -20,6 +20,10 @@ Root admission is not configurable per role: the dispatcher is the only standing
 
 Standing Orchestrator/Builder compositions include native planning, compaction/pruning, question and todo rows. Planner includes planning, compaction/pruning and questions, but no todo writer. Coding/frontend/deep/complex/cross-cutting include compaction/pruning, questions and todo; other auxiliary roles add none of those rows. Native spawn can retain parent services, so this isn't a promise to strip every inherited row from short children. Effective filters and execution fences still decide access. Native `/plan` doesn't upgrade Planner permissions, and `/compact` remains a human native command.
 
+### Session goals
+
+On a Goal-capable Host, Orchestrator uses the native `/goal` command and `get_goal`, `create_goal` and `update_goal` tools. They use the same session goal; a second root has its own goal. Host-wide registrations are inherited. When the Host places Goal in the `standard` preset instead, a new Orchestrator root mounts its active native Goal modules with their deployment settings. Existing roots retain their admission. See [maintenance](maintenance.md#orchestrator-and-the-host-standard-preset) for declaration limits. A Host without Goal still creates Orchestrator normally. No child role declares Goal; a read-only child cannot change a goal during its turn.
+
 ## Delegation authority
 
 | Admitted identity | Permitted logical children, intersected with native authority |

@@ -58,7 +58,18 @@ If scope is broad (multi-month, many repos/platforms, or a vague "what happened 
 
 4. **Read details from search results before ad hoc digging.** Search results include `detail_hint`; run that `read <session-id> --platform <platform>` command to see the first user prompt, last user prompt, events, and child sessions together.
 
-5. **Verify by opening raw transcripts for claims.** The finder normalizes formats; the raw `path` remains the source of truth.
+5. **Verify claims against the raw transcript.** When you have the exact path to a `.jsonl` file, read a bounded slice without scanning session stores.
+
+## Read a JSONL File by Path
+
+```bash
+python3 scripts/find-agent-sessions.py read --path "/path/to/session.jsonl"
+python3 scripts/find-agent-sessions.py get --path "/path/to/session.jsonl" --from head --max-bytes 65536
+```
+
+`read` and `get` accept one explicit regular `.jsonl` file. Path mode defaults to `--from tail --max-bytes 32768`; `--max-bytes` accepts `1` to `1048576`. Do not combine `--path` with session IDs or scan options. Outside path mode, `--from` remains a date filter.
+
+The response includes `path`, `from`, `max_bytes`, `file_size`, `start_offset`, `end_offset`, `truncated`, and `events`. The offsets are zero-based byte positions for the selected complete-line span; `end_offset` is exclusive. `truncated` is true when the span omits bytes from the file. Each event is `{"byte": N, "record": {...}}`, where `byte` is the zero-based byte position of the source line's first byte and `record` is the decoded JSON object. Events stay in file order. Partial and malformed records are skipped; a complete final record does not need a trailing newline.
 
 ## Output Contract
 

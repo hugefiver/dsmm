@@ -23,6 +23,10 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
 5. **Test Data / Fixtures**: Stable, deterministic mock data. Avoid changing timestamps, random IDs, or volatile external network responses that create false diffs.
 6. **Scroll Position**: Top of page (`scrollTop = 0`), or precisely scrolled to the component under inspection.
 
+### Narrow containers and localized copy
+
+Test the affected component at the narrowest width it actually reaches in a supported layout. Measure the rendered component in context: a sidebar, dialog, or grid column can be narrower than the mobile viewport. Use realistic long labels, values, or messages in the target language in that same narrow layout. Check for clipping, unintended overflow or wrapping, and actions or content that become inaccessible. For before/after captures, keep the layout settings, locale, and test copy fixed. Record both measured widths if the change affects them.
+
 ### Baseline Discipline
 
 - **Capture Before Edits**: Always capture baseline screenshots or render state *before* editing project source.
@@ -157,7 +161,7 @@ Visual QA applies to non-interactive documents and data visualizations:
 
 When concluding visual verification, report:
 
-1. **Surfaces Tested**: Routes, components, and viewports tested (375 / 768 / 1280px).
+1. **Surfaces Tested**: Routes, components, viewports, narrowest rendered component widths, and locales tested with long copy.
 2. **Baseline Status**: Captured pre-change baseline / comparative before-after / baseline unavailable (disclosed).
 3. **States Verified**: Default, hover, focus, disabled, unknown, empty, loaded, saving, failed, and applicable held, switch, twice, and re-entry cases.
 4. **Request and Result Evidence**: Request counts and targets, persisted results, and keep/clear observations for applicable state transitions.

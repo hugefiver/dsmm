@@ -57,6 +57,9 @@ export const integrationSuites = Object.freeze({
     "native-runtime-bundle.test.ts",
     "native-session-resume-refresh.test.ts",
   ]),
+  "native-goal": Object.freeze([
+    "native-goal.test.ts",
+  ]),
   "native-teams": Object.freeze([
     "native-agent-teams.test.ts",
     "native-tree-collaboration.test.ts",

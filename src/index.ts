@@ -9,7 +9,7 @@ import { registerAgentSkills } from "./preset-skills.js";
 import { installAdmissionModelRoute, registerModelRouting } from "./model-routing.js";
 import { bindCoreLlmAdmission } from "./role-llm-runtime.js";
 import { registerHeadlessRoleTools, registerNativeSubagentControls } from "./role-subagents.js";
-import { registerRolePresets } from "./preset-registry.js";
+import { admitDispatcherGoal, registerRolePresets } from "./preset-registry.js";
 import { registerRoleProviders } from "./role-providers.js";
 import { DsmmRolePolicy } from "./role-policy.js";
 import { createProfileRuntime } from "./profile-runtime.js";
@@ -149,6 +149,7 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
     candidate.subagentRuntime = () => runtimeAdmissionView(ctx);
     registerAgentPromptScope(scope, controller, candidate, policy, agent as DshAgent);
     if (startup.settings.modules.deepwork.enabled) {
+      await admitDispatcherGoal(scope, agent);
       registerAgentSkills(scope, controller, candidate, agent as DshAgent, () => !nativeAdmission.isSelecting(agent));
       registerDeepworkPrompt(scope, controller, candidate, { section: startup.profile.section ?? startup.global.section }, agent as DshAgent);
     }

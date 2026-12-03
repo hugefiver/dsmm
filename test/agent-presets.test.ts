@@ -53,6 +53,8 @@ for (const toolTopology of ["per-role", "parameterized"] as const) {
       const roles = enabled.filter(id => DSMM_ROLES.find(row => row.id === id)!.kind === "role");
       const categories = enabled.filter(id => DSMM_ROLES.find(row => row.id === id)!.kind === "category");
       const tools = f.ctx.get("agentPresets")!.serviceFor(root, "tools") ?? root.ctx.tools, schemas = tools.schemas(root);
+      assert.equal(f.ctx.get("goals"), undefined);
+      assert.equal(schemas.some(row => ["get_goal", "create_goal", "update_goal"].includes(row.name)), false);
       const expectedNames = [...toolTopology === "per-role" ? roles.map(id => id.replace(/-/gu, "_")) : ["dsmm_role"], "dsmm_category"];
       assert.deepEqual(schemas.filter(row => row.name.startsWith("dsmm_")).map(row => row.name).sort(), expectedNames.sort());
       for (const [name, parameter, targets] of [

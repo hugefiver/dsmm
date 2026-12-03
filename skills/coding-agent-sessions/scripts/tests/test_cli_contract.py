@@ -12,10 +12,14 @@ import os
 import sqlite3
 import subprocess
 import sys
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from agent_sessions import cli
 from agent_sessions.jsonio import as_map, parse_json_text
 from agent_sessions.types import Json, JsonMap
 
@@ -88,7 +92,8 @@ def _fixture_root(tmp_path: Path) -> Path:
 
 
 def test_find_searches_all_platforms_and_explains_matches(tmp_path: Path) -> None:
-    payload = _run(_fixture_root(tmp_path), "find", "alpha", "--limit", "10")
+    root = _fixture_root(tmp_path)
+    payload = _run(root, "find", "alpha", "--limit", "10")
 
     results = _rows(payload, "results")
     platforms: set[str] = set()
@@ -104,6 +109,8 @@ def test_find_searches_all_platforms_and_explains_matches(tmp_path: Path) -> Non
         assert reasons[0]["platform"] == item["platform"]
         assert isinstance(reasons[0]["snippet"], str) and "alpha" in reasons[0]["snippet"].lower()
         assert item["detail_hint"] == f"python3 scripts/find-agent-sessions.py read {item['id']} --platform {item['platform']}"
+    recent = _run(root, "find", "alpha", "--platform", "codex", "--platform", "claude", "--from", "2026-06-01")
+    assert [item["platform"] for item in _rows(recent, "results")] == ["claude"]
 
 
 def test_platform_filter_narrows_find_results(tmp_path: Path) -> None:
@@ -115,7 +122,7 @@ def test_platform_filter_narrows_find_results(tmp_path: Path) -> None:
 
 
 def test_read_summarizes_first_and_last_user_prompts(tmp_path: Path) -> None:
-    payload = _run(_fixture_root(tmp_path), "read", "claude-beta", "--platform", "claude")
+    payload = _run(_fixture_root(tmp_path), "read", "claude-b", "--platform", "claude")
 
     result = _rows(payload, "results")[0]
     prompts = _map(result["prompts"])
@@ -124,3 +131,100 @@ def test_read_summarizes_first_and_last_user_prompts(tmp_path: Path) -> None:
     assert prompts["last_user_message"] == "alpha review notes"
     assert session["last_user_message"] == "alpha review notes"
     assert result["detail_hint"] == "python3 scripts/find-agent-sessions.py read claude-beta --platform claude"
+
+
+def _invoke_path_cli(*args: str) -> tuple[bool, str]:
+    stdout = StringIO()
+    with (
+        patch.object(sys, "argv", ["find-agent-sessions.py", *args]),
+        patch.object(cli, "scan", side_effect=AssertionError("path CLI must not scan")),
+        redirect_stdout(stdout),
+    ):
+        try:
+            assert cli.main() == 0
+        except SystemExit as exc:
+            assert exc.code not in (None, 0)
+            assert not stdout.getvalue()
+            return False, str(exc)
+    return True, stdout.getvalue()
+
+
+def test_read_path_reports_byte_ranges_for_complete_events(tmp_path: Path) -> None:
+    log = tmp_path / "synthetic session.jsonl"
+    first = '{"text":"汉🙂"}\r\n'.encode()
+    second = b'{"number":2}\n'
+    invalid = b'{"number":}\n{"text":"\xff"}\n'
+    last = b'{"number":3}'
+    content = first + second + invalid + last
+    _ = log.write_bytes(content)
+
+    ok, output = _invoke_path_cli("read", "--path", str(log), "--from", "head", "--max-bytes", str(len(first) + 3))
+    assert ok
+    head = _payload(output)
+    first_event = {"byte": 0, "record": {"text": "汉🙂"}}
+    second_event = {"byte": len(first), "record": {"number": 2}}
+    last_event = {"byte": len(first) + len(second) + len(invalid), "record": {"number": 3}}
+    assert head["events"] == [first_event]
+    assert (head["start_offset"], head["end_offset"], head["truncated"]) == (0, len(first), True)
+
+    tail_budget = len(content) - len(first)
+    ok, output = _invoke_path_cli("get", "--path", str(log), "--max-bytes", str(tail_budget))
+    assert ok
+    tail = _payload(output)
+    assert tail["events"] == [second_event, last_event]
+    assert (tail["start_offset"], tail["end_offset"], tail["truncated"]) == (len(first), len(content), True)
+
+    ok, output = _invoke_path_cli("read", "--path", str(log), "--max-bytes", str(tail_budget - 1))
+    assert ok
+    clipped = _payload(output)
+    assert clipped["events"] == [last_event]
+    assert clipped["start_offset"] == len(first) + len(second)
+
+    ok, output = _invoke_path_cli("read", "--path", str(log))
+    assert ok
+    full = _payload(output)
+    assert (full["path"], full["from"], full["max_bytes"], full["file_size"]) == (str(log), "tail", 32768, len(content))
+    assert (full["start_offset"], full["end_offset"], full["truncated"]) == (0, len(content), False)
+    assert full["events"] == [first_event, second_event, last_event]
+
+
+def test_read_path_drops_an_over_budget_record_at_either_end(tmp_path: Path) -> None:
+    log = tmp_path / "long.jsonl"
+    content = b'{"text":"' + b"x" * 40000 + b'"}'
+    _ = log.write_bytes(content)
+    for flags, offset in (((), len(content)), (("--from", "head", "--max-bytes", "1"), 0)):
+        ok, output = _invoke_path_cli("read", "--path", str(log), *flags)
+        assert ok
+        payload = _payload(output)
+        assert payload["events"] == []
+        assert (payload["start_offset"], payload["end_offset"], payload["truncated"]) == (offset, offset, True)
+
+
+def test_read_path_rejects_mixed_options_and_non_files(tmp_path: Path) -> None:
+    log = tmp_path / "synthetic.jsonl"
+    _ = log.write_bytes(b"{}\n")
+    direct = ("read", "--path", str(log))
+    wrong_extension = tmp_path / "synthetic.json"
+    _ = wrong_extension.write_bytes(b"{}\n")
+    directory = tmp_path / "directory.jsonl"
+    directory.mkdir()
+    invalid = [
+        ("list", "--path", str(log)),
+        ("read", "--path"),
+        ("read", "synthetic-id", "--max-bytes", "1"),
+        ("read", "--path", str(tmp_path / "missing.jsonl")),
+        ("read", "--path", str(directory)),
+        ("read", "--path", str(wrong_extension)),
+        (*direct, "synthetic-id"),
+        (*direct, "--root", str(tmp_path)),
+        ("read", "--root", "--path", str(log)),
+        (*direct, "--platform", "claude"),
+        (*direct, "--include-subagents"),
+        (*direct, "--from", "7d"),
+        (*direct, "--max-bytes", "0"),
+        (*direct, "--max-bytes", "1048577"),
+        (*direct, "--max-bytes", "invalid"),
+    ]
+    for args in invalid:
+        ok, output = _invoke_path_cli(*args)
+        assert not ok and output, args

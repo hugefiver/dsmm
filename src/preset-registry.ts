@@ -1,9 +1,12 @@
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { nativeIsOwnedBy } from "./native-ownership.js";
 import type { DshContext } from "./dsh-types.js";
 import { Context as NativeContext, getTraceable } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
-import { DSMM_ROLES, DSMM_ROLE_IDS, rolePluginRows } from "./roles.js";
-import type { DsmmRoleId } from "./roles.js";
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import { dispatcherGoalRows, DSMM_DISPATCHER_ROLE, DSMM_ROLES, DSMM_ROLE_IDS, rolePluginRows } from "./roles.js";
+import type { DsmmRoleId, RolePluginRow } from "./roles.js";
 import { enabledSkillNames } from "./skills.js";
 import type { DsmmSettings } from "./settings.js";
 import { isRootRoleEnabled } from "./settings.js";
@@ -40,6 +43,50 @@ interface NativeAgentRegistry {
   isOwnedBy?(childId: string, parent: NativeAgent): boolean;
 }
 
+const goalMounts = new WeakMap<Context, Array<() => void | Promise<void>>>();
+
+function goalDeclarations(rows: RolePluginRow[], name: string, shared = true): (RolePluginRow | undefined)[] {
+  return rows.flatMap(row => {
+    const hostRealm = shared && !row.isolate && !("intercept" in row);
+    if (row.group && Array.isArray(row.config)) return goalDeclarations(row.config, name, hostRealm);
+    return row.name === name ? [hostRealm ? row : undefined] : [];
+  });
+}
+
+/** Capture the two effective Host capabilities when this root joins its composition. */
+export async function admitDispatcherGoal(ctx: Context, agent: Agent): Promise<void> {
+  const registry = ctx.get("agentPresets"), existing = goalMounts.get(ctx);
+  if (agent.session.header.origin === "subagent" || registry?.composedPreset(agent.ctx) !== DSMM_DISPATCHER_ROLE) {
+    if (existing) { goalMounts.delete(ctx); await Promise.all(existing.map(dispose => dispose())); }
+    return;
+  }
+  if (existing) return;
+  const mounted: Array<() => void | Promise<void>> = [];
+  goalMounts.set(ctx, mounted);
+  if (!ctx.get("goals")) return;
+  const revisions = registry.inspectCompositions().filter(row => row.id === "standard");
+  if (revisions.length !== 1) return;
+  const standard = [...ctx.get("loader")!.entries()].find(entry => entry.options.name === "@deepseek-ai/dsh-agent-preset" && entry.fiber?.config?.id === "standard");
+  if (standard?.fiber?.state !== 2) return;
+  for (const { name } of dispatcherGoalRows) {
+    const active = revisions[0].modules.filter(module => module.moduleName === name);
+    if (active.length !== 1 || !active[0].baseUrl) continue;
+    const declared = goalDeclarations(standard.fiber.config.plugins, name);
+    if (declared.length !== 1 || !declared[0]) continue;
+    const config = declared[0].config;
+    if (Array.isArray(config) || config && ("__jsExpr" in config || Object.values(config).some(value => typeof value === "object"))) continue;
+    let entry: string;
+    try { entry = createRequire(active[0].baseUrl).resolve(name); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") continue;
+      throw error;
+    }
+    const fiber = ctx.plugin(await import(pathToFileURL(entry).href), config);
+    mounted.push(() => fiber.dispose());
+    await fiber.await();
+  }
+}
+
 /**
  * Declare the selectable dispatcher composition to DSH 0.2's native registry;
  * directories are not discovery inputs. `roleIdentity` reports the admitted
@@ -68,7 +115,7 @@ export function registerRolePresets(ctx: DshContext, getSettings: () => DsmmSett
           order: role.order,
           // Profiles do not replace standing native compositions. Child routes
           // are admitted by the role provider from the parent's fixed snapshot.
-          plugins: rolePluginRows(role, enabledSkillNames(settings), DSMM_ROLE_IDS.filter((id) => settings.modules.deepwork.enabled && settings.roles[id]))
+          plugins: rolePluginRows(role, enabledSkillNames(settings), DSMM_ROLE_IDS.filter((id) => settings.modules.deepwork.enabled && settings.roles[id]), settings.roleRouting, [])
         }));
       }
 
