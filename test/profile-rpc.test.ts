@@ -124,6 +124,16 @@ function gate() {
   const promise = new Promise<void>(resolve => { release = resolve; });
   return { promise, release };
 }
+// Pause inside the real store lock without replacing any native authority,
+// lock acquisition, commit or Gateway permission decision.
+function pauseInStoreLock(f: Awaited<ReturnType<typeof fixture>>, entered: ReturnType<typeof gate>, release: ReturnType<typeof gate>) {
+  type LockedOperation = (assertLock: () => void) => unknown;
+  const locked = Reflect.get(f.store, "locked").bind(f.store) as (operation: LockedOperation) => Promise<unknown>;
+  Reflect.set(f.store, "locked", (operation: LockedOperation) => locked(async assertLock => {
+    assertLock(); await readFile(join(f.store.profileDir, ".lock")); entered.release(); await release.promise;
+    return operation(assertLock);
+  }));
+}
 
 test("strict codecs reject authority, path, malformed revision, and unsupported result fields", () => {
   for (const descriptor of TYPERT_REMOTE.descriptors) {
@@ -142,6 +152,14 @@ test("strict codecs reject authority, path, malformed revision, and unsupported 
   if (result.mode !== "strict") assert.fail("strict result required");
   assert.throws(() => result.create().parse({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent", credentials: {} }));
   assert.throws(() => result.create().parse({ profiles: [{ id: "example", revision: false }], selectedId: null, appliedRevision: null, selectionRevision: "absent" }));
+  const committed = TYPERT_REMOTE.descriptors.find(item => item.service === "dsmmProfiles" && item.method === "save")!.result;
+  if (committed.mode !== "strict") assert.fail("strict committed result required");
+  const refresh = { id: "example", content: "{}", revision: "unavailable", refreshRequired: true };
+  assert.deepEqual(committed.create().parse(refresh), refresh);
+  assert.throws(() => committed.create().parse({ ...refresh, refreshRequired: false }));
+  const session = TYPERT_REMOTE.descriptors.find(item => item.service === "dsmmProfiles" && item.method === "selectSession")!.parameters.find(row => row.name === "request")!.codec;
+  if (session.mode !== "strict") assert.fail("strict session request required");
+  assert.throws(() => session.create().parse({ sessionId: "session", id: null, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "stat-v1-1-2" }));
 });
 
 test("production profile injection owns live native RPC children and withdraws services/codecs", async () => {
@@ -158,7 +176,7 @@ test("production profile injection owns live native RPC children and withdraws s
     for (const name of ["dsmmProfiles", "dsmmConfig"]) {
       const service = ctx.get(name); assert.ok(service);
       const original = Reflect.get(service, Cordis.symbols.original) ?? service;
-      assert.ok(owned(original.ctx.fiber)); assert.equal(original.ctx.fiber.state, 2);
+      assert.ok(owned(original.ctx.fiber));
     }
     const peer = new NativeConnection.Peer(ctx, { principal: { kind: "owner" } });
     const snapshot = await ctx.typertGateway.invoke({ namespace: "dsmmProfiles", method: "describe", args: {}, peer });
@@ -230,16 +248,7 @@ test("Gateway save rechecks caller, connection owner and Host lifetime on both s
         return await save(request, authority);
       } finally { backendSettled.release(); }
     };
-    if (phase === "after-lock") {
-      // Pause inside the real store lock without replacing any native
-      // authority, lock acquisition, commit or Gateway permission decision.
-      type LockedOperation = (assertLock: () => void) => unknown;
-      const locked = Reflect.get(f.store, "locked").bind(f.store) as (operation: LockedOperation) => Promise<unknown>;
-      Reflect.set(f.store, "locked", (operation: LockedOperation) => locked(async assertLock => {
-        assertLock(); await readFile(join(f.store.profileDir, ".lock")); entered.release(); await release.promise;
-        return operation(assertLock);
-      }));
-    }
+    if (phase === "after-lock") pauseInStoreLock(f, entered, release);
     try {
       const pending = f.gateway.invoke({ namespace: "dsmmProfiles", method: "save", peer: operator, signal: abort.signal, args: { request: { id: "blocked", content: '{"version":1,"id":"blocked","settings":{}}', expectedRevision: null } } });
       const rejected = assert.rejects(pending, error => change === "request" ? remoteErrorOf(error)?.code === "gateway/cancelled" : refused(change === "host" ? "disposed" : ["peer", "connection", "service"].includes(change) ? "cancelled" : "not-owned")(error));
@@ -292,14 +301,7 @@ test("Gateway default selection fences cancellation and operator retirement whil
         return await select(...args);
       } finally { settled.release(); }
     });
-    if (phase === "after-lock") {
-      type LockedOperation = (assertLock: () => void) => unknown;
-      const locked = Reflect.get(f.store, "locked").bind(f.store) as (operation: LockedOperation) => Promise<unknown>;
-      Reflect.set(f.store, "locked", (operation: LockedOperation) => locked(async assertLock => {
-        assertLock(); await readFile(join(f.store.profileDir, ".lock")); entered.release(); await release.promise;
-        return operation(assertLock);
-      }));
-    }
+    if (phase === "after-lock") pauseInStoreLock(f, entered, release);
     try {
       const pending = f.gateway.invoke({ namespace: "dsmmProfiles", method: "select", peer: f.peer, signal: abort.signal,
         args: { request: { id: null, expectedSelectionRevision: before.selectionRevision } } });

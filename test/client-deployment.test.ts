@@ -55,7 +55,7 @@ function fixture() {
   return { remote, writes, mutateNative, get: () => snapshot, change: (patch: Partial<DeploymentEditorSnapshot>) => { snapshot = { ...snapshot, ...patch }; }, intercept: (callback: () => Promise<void>) => { intercept = callback; } };
 }
 
-const currentClient = await build({ entryPoints: [fileURLToPath(new URL("../src/client/index.ts", import.meta.url))], bundle: true, write: false, platform: "browser", format: "cjs", target: "es2022", external: ["react", "react/jsx-runtime", "@deepseek-ai/dsh-client-ui-primitives"] });
+const currentClient = await build({ entryPoints: [fileURLToPath(new URL("../src/client/index.ts", import.meta.url))], bundle: true, write: false, platform: "browser", format: "cjs", target: "es2022", external: ["react", "react/jsx-runtime", "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-api-gateway/client"] });
 async function compiledNativePage(remote: DsmmConfigRemote) {
   const require = createRequire(import.meta.url);
   const refs: Array<{ current: unknown }> = []; let refIndex = 0;
@@ -63,6 +63,7 @@ async function compiledNativePage(remote: DsmmConfigRemote) {
   runInThisContext(`(function(require,module,exports){${currentClient.outputFiles[0].text}\n})`)((id: string) => {
     if (id === "react") return { ...require(id), useEffect() {}, useId: () => "deployment-fixture", useRef: (current: unknown) => refs[refIndex++] ?? (refs[refIndex - 1] = { current }), useMemo: (factory: () => unknown) => factory(), useState: (value: unknown) => [value, () => {}], useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get() };
     if (id === "@deepseek-ai/dsh-client-ui-primitives") return { Button: (props: Record<string, unknown>) => createElement("button", props), Input: (props: Record<string, unknown>) => createElement("input", props) };
+    if (id === "@deepseek-ai/dsh-api-gateway/client") return require(id);
     assert.equal(id, "react/jsx-runtime"); return require(id);
   }, module, module.exports);
   let component!: (props: DeploymentPageProps) => unknown, core!: DeploymentController;
@@ -299,83 +300,55 @@ test("Global native editor preserves sparse untouched fields, bytes CAS and save
   assert.equal(controller.getSnapshot().saved, true, "a mounted valid field must not erase successful live feedback"); controller.dispose();
 });
 
-test("schema-driven root model policy selector saves explicit values and clears back to native defaults", async () => {
-  const f = fixture(), page = await compiledNativePage(f.remote);
-  try {
-    page.open(deploymentEn["module:routes"]);
-    const select = () => {
-      const field = elements(page.tree()).find(node => node.props["data-field"] === "rootModelPolicy");
-      assert.ok(field);
-      const control = elements(field).find(node => node.type === "select"); assert.ok(control); return control;
-    };
-    assert.deepEqual(elements(select()).filter(node => node.type === "option").map(node => node.props.value), ["inherit", '"native"', '"configured"']);
-    assert.equal(select().props.value, "inherit");
-    (select().props.onChange as (event: unknown) => void)({ currentTarget: { value: '"configured"' } });
-    await page.workspace.save();
-    assert.equal(resolveDeployment(f.get().global, f.get().profile).rootModelPolicy, "configured");
-    await page.core.refresh();
-    assert.equal(select().props.value, '"configured"');
-    (select().props.onChange as (event: unknown) => void)({ currentTarget: { value: "inherit" } });
-    await page.workspace.save();
-    assert.equal(Object.hasOwn(f.get().global, "rootModelPolicy"), false);
-    assert.equal(resolveDeployment(f.get().global, f.get().profile).rootModelPolicy, "native");
-    assert.equal(f.writes.length, 2);
-  } finally { page.dispose(); }
-});
-
-test("schema-driven force background selector saves independently and clears to the default", async () => {
-  const f = fixture(), page = await compiledNativePage(f.remote);
-  try {
-    page.open(deploymentEn["module:workflow"]);
-    const control = () => {
-      const field = elements(page.tree()).find(node => node.props["data-field"] === "subagents.forceBackground");
-      assert.ok(field);
-      const select = elements(field).find(node => node.type === "select"); assert.ok(select); return select;
-    };
-    assert.deepEqual(elements(control()).filter(node => node.type === "option").map(node => node.props.value), ["inherit", "true", "false"]);
-    (control().props.onChange as (event: unknown) => void)({ currentTarget: { value: "true" } });
-    await page.workspace.save();
-    const settings = resolveDeployment(f.get().global, f.get().profile);
-    assert.equal(settings.subagents.forceBackground, true);
-    assert.equal(settings.subagents.enableRunInBackground, false);
-    assert.deepEqual(f.get().global.subagents, { forceBackground: true });
-    await page.core.refresh();
-    assert.equal(control().props.value, "true");
-    (control().props.onChange as (event: unknown) => void)({ currentTarget: { value: "inherit" } });
-    await page.workspace.save();
-    assert.equal(resolveDeployment(f.get().global, f.get().profile).subagents.forceBackground, false);
-    assert.equal(f.writes.length, 2);
-  } finally { page.dispose(); }
-});
-
-test("schema-driven Git scope selector saves and reloads Global values and restores defaults", async () => {
-  const f = fixture(), page = await compiledNativePage(f.remote);
-  const path = ["guards", "gitWriteScope"];
-  try {
-    page.open(deploymentEn["module:permissions"]);
-    const select = () => {
-      const field = elements(page.tree()).find(node => node.props["data-field"] === path.join("."));
-      assert.ok(field);
-      const control = elements(field).find(node => node.type === "select"); assert.ok(control); return control;
-    };
-    assert.deepEqual(elements(select()).filter(node => node.type === "option").map(node => node.props.value), ["inherit", '"all-writes"', '"high-risk"']);
-    assert.deepEqual(elements(select()).filter(node => node.type === "option").map(text), [
-      `${deploymentEn.useDefaults} · ${deploymentEn.gitWriteAllWrites}`, deploymentEn.gitWriteAllWrites, deploymentEn.gitWriteHighRisk,
-    ]);
-    assert.equal(select().props.value, "inherit");
-    (select().props.onChange as (event: unknown) => void)({ currentTarget: { value: '"high-risk"' } });
-    await page.workspace.save();
-    assert.equal(page.core.getSnapshot().saved, true);
-    assert.equal(resolveDeployment(f.get().global, f.get().profile).guards.gitWriteScope, "high-risk");
-    await page.core.refresh();
-    assert.equal(select().props.value, '"high-risk"');
-    (select().props.onChange as (event: unknown) => void)({ currentTarget: { value: "inherit" } });
-    await page.workspace.save();
-    assert.equal(select().props.value, "inherit");
-    assert.equal(resolveDeployment(f.get().global, f.get().profile).guards.gitWriteScope, "all-writes");
-    assert.equal(f.writes.length, 2);
-    assert.deepEqual(f.get().global.workflow, { reviewCap: 3 });
-  } finally { page.dispose(); }
+test("schema-driven Global selectors save explicit values and clear back to inherited defaults", async () => {
+  const resolved = (f: ReturnType<typeof fixture>) => resolveDeployment(f.get().global, f.get().profile);
+  for (const row of [
+    { module: "module:routes", field: "rootModelPolicy", options: ["inherit", '"native"', '"configured"'], set: '"configured"',
+      saved: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).rootModelPolicy, "configured"),
+      cleared: (f: ReturnType<typeof fixture>) => {
+        assert.equal(Object.hasOwn(f.get().global, "rootModelPolicy"), false);
+        assert.equal(resolved(f).rootModelPolicy, "native");
+      } },
+    { module: "module:workflow", field: "subagents.forceBackground", options: ["inherit", "true", "false"], set: "true",
+      saved: (f: ReturnType<typeof fixture>) => {
+        assert.equal(resolved(f).subagents.forceBackground, true);
+        assert.equal(resolved(f).subagents.enableRunInBackground, false);
+        assert.deepEqual(f.get().global.subagents, { forceBackground: true });
+      },
+      cleared: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).subagents.forceBackground, false) },
+    { module: "module:permissions", field: "guards.gitWriteScope", options: ["inherit", '"all-writes"', '"high-risk"'], set: '"high-risk"',
+      labels: [`${deploymentEn.useDefaults} · ${deploymentEn.gitWriteAllWrites}`, deploymentEn.gitWriteAllWrites, deploymentEn.gitWriteHighRisk],
+      saved: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).guards.gitWriteScope, "high-risk"),
+      cleared: (f: ReturnType<typeof fixture>) => {
+        assert.equal(resolved(f).guards.gitWriteScope, "all-writes");
+        assert.deepEqual(f.get().global.workflow, { reviewCap: 3 });
+      } }
+  ] as const) {
+    const f = fixture(), page = await compiledNativePage(f.remote);
+    try {
+      page.open(deploymentEn[row.module]);
+      const select = () => {
+        const field = elements(page.tree()).find(node => node.props["data-field"] === row.field);
+        assert.ok(field);
+        const control = elements(field).find(node => node.type === "select"); assert.ok(control); return control;
+      };
+      const change = (value: string) => (select().props.onChange as (event: unknown) => void)({ currentTarget: { value } });
+      assert.deepEqual(elements(select()).filter(node => node.type === "option").map(node => node.props.value), row.options);
+      if (row.labels) assert.deepEqual(elements(select()).filter(node => node.type === "option").map(text), row.labels);
+      assert.equal(select().props.value, "inherit");
+      change(row.set);
+      await page.workspace.save();
+      assert.equal(page.core.getSnapshot().saved, true);
+      row.saved(f);
+      await page.core.refresh();
+      assert.equal(select().props.value, row.set);
+      change("inherit");
+      await page.workspace.save();
+      assert.equal(select().props.value, "inherit");
+      row.cleared(f);
+      assert.equal(f.writes.length, 2);
+    } finally { page.dispose(); }
+  }
 });
 
 test("native profile Git scope saves sparse overrides, restores Global inheritance and refuses readonly writes", async () => {

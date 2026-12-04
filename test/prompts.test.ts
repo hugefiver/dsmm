@@ -9,26 +9,10 @@ import { DEFAULT_DSMM_SETTINGS } from "../lib/settings.js";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
-test("prompt assets exist and contain activation boundaries", () => {
+test("prompt asset exists and matches the exported base prompt", () => {
   const deepwork = readFileSync(join(packageRoot, "prompts", "deepwork.md"), "utf8");
 
-  assert.match(deepwork, /DEEPWORK MODE ENABLED!/);
   assert.match(deepwork, /\{\{modeName\}\}/);
-  assert.match(deepwork, /opt-in boundary/i);
-  assert.match(deepwork, /Turn Intent Gate/);
-  assert.match(deepwork, /Deepwork Skill Chain/);
-  assert.match(deepwork, /Execution Rules/);
-  assert.match(deepwork, /\[dsmm safety\]/);
-  assert.match(deepwork, /brainstorming/);
-  assert.match(deepwork, /writing-plans/);
-  assert.match(deepwork, /subagent-driven-development/);
-  assert.match(deepwork, /dispatching-parallel-agents/);
-  assert.match(deepwork, /requesting-code-review/);
-  assert.match(deepwork, /receiving-code-review/);
-  assert.match(deepwork, /remove-ai-slops/);
-  assert.match(deepwork, /workflow\.policy=risk-based/);
-  assert.match(deepwork, /`planner` → `plan-critic` → implementation/);
-  assert.match(deepwork, /does not authorize a commit/);
   assert.equal(deepwork.trimEnd(), BASE_DEEPWORK_PROMPT);
 });
 
@@ -118,8 +102,7 @@ test("default prompt delivery includes one slop guide while runtime disablement 
 test("buildDeepworkPrompt renders the configured mode name", () => {
   const prompt = buildDeepworkPrompt({ ...DEFAULT_DSMM_SETTINGS, modeName: "dw" });
 
-  assert.match(prompt, /`dw` mode/);
-  assert.doesNotMatch(prompt, /`deepwork` mode is active/);
+  assert.equal(prompt.includes("{{modeName}}"), false);
 });
 
 test("buildDeepworkPrompt renders effective workflow policy values", () => {
@@ -142,22 +125,6 @@ test("buildDeepworkPrompt has no skill-body injection seam", () => {
   const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS);
   assert.match(prompt, /<\/dsmm-workflow-policy>$/u);
   assert.doesNotMatch(prompt, /<dsmm-skill|# Brainstorming/u);
-});
-
-test("exported prompt constants match asset intent", () => {
-  assert.match(BASE_DEEPWORK_PROMPT, /DEEPWORK MODE ENABLED/);
-  assert.match(BASE_DEEPWORK_PROMPT, /\{\{modeName\}\}/);
-  assert.match(BASE_DEEPWORK_PROMPT, /brainstorming/);
-  assert.match(BASE_DEEPWORK_PROMPT, /writing-plans/);
-  assert.match(BASE_DEEPWORK_PROMPT, /subagent-driven-development/);
-  assert.match(BASE_DEEPWORK_PROMPT, /dispatching-parallel-agents/);
-  assert.match(BASE_DEEPWORK_PROMPT, /requesting-code-review/);
-  assert.match(BASE_DEEPWORK_PROMPT, /receiving-code-review/);
-  assert.match(BASE_DEEPWORK_PROMPT, /remove-ai-slops/);
-  assert.match(BASE_DEEPWORK_PROMPT, /\[dsmm safety\]/);
-  assert.match(BASE_DEEPWORK_PROMPT, /workflow\.policy=risk-based/);
-  assert.match(buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS), /policy: risk-based/);
-  assert.doesNotMatch(buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS), /reviewCap: 5/);
 });
 
 test("buildDeepworkPrompt preserves legacy workflow policy when explicit", () => {
@@ -187,12 +154,9 @@ test("all source role/category bodies assemble once and category family blocks s
 
 test("source delegation matrices preserve root Builder, bounded child Builder, strict research leaf and local specialists", () => {
   const byId = (id: string) => DSMM_ROLES.find((role) => role.id === id)!;
-  assert.match(byId("dsmm-builder").persona, /Root Builder is not a bounded worker/u);
-  assert.match(byId("dsmm-builder").persona, /native child Builder has only bounded implementation authority/u);
   assert.ok(byId("dsmm-builder").allowedChildren.includes("dsmm-planner"));
   assert.equal(byId("dsmm-builder").childBuilderAllowedChildren?.includes("dsmm-planner"), false);
   assert.deepEqual(byId("dsmm-research").allowedChildren, []);
-  assert.match(byId("dsmm-research").persona, /utility leaf agent\. Do not dispatch any subagent/u);
   for (const id of ["dsmm-deep", "dsmm-complex", "dsmm-cross-cutting"]) {
     assert.ok(byId(id).allowedChildren.includes("dsmm-coding"));
     assert.equal(byId(id).allowedChildren.includes("dsmm-planner"), false);

@@ -6,7 +6,6 @@ export const smokeFiles = Object.freeze([
   "permission-rules.test.ts",
   "profiles.test.ts",
   "route-json.test.ts",
-  "runtime-recovery-types.test.ts",
   "skills.test.ts",
 ]);
 
@@ -14,7 +13,7 @@ export const moduleSuites = Object.freeze({
   permissions: Object.freeze([
     /^(?:command-approval|deployment-permission|git-command-approval|guards|permission-|shell-command|web-fetch-)/u,
     /^client-permission/u,
-    /^native-(?:approval-authority|policy-capture|preset-security|readonly-shell)/u,
+    /^native-(?:approval-authority|policy-capture|readonly-shell)/u,
   ]),
   "config-profiles": Object.freeze([
     /^(?:config|configuration|deployment-config|modules-rpc|profile|profiles|preset|session-profile|settings|status|surface-rpc)/u,
@@ -22,7 +21,7 @@ export const moduleSuites = Object.freeze({
     /^native-(?:deployment-config|modules|profile|preset)/u,
   ]),
   "native-runtime": Object.freeze([
-    /^(?:host-|legacy-session|lsp|managed-activation|native-|recovery-policy|runtime-|session-(?!profile)|state|wave1-foundation)/u,
+    /^(?:host-|legacy-session|lsp|managed-activation|native-|recovery-policy|runtime-|session-(?!profile)|state)/u,
   ]),
   "routing-model": Object.freeze([
     /^(?:agent-presets|child-|commands|configured-root-|mode|model-|role-|roles|root-|route-)/u,

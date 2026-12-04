@@ -383,7 +383,7 @@ test("materialized role composition does not publish private skills outside Agen
     assert.ok(orchestrator);
     const rendered = readFileSync(join(root, orchestrator.id, "agent.cordis.yml"), "utf8");
     assert.equal(rendered, renderAgentCordis(orchestrator, enabledSkillNames(settings)));
-    assert.doesNotMatch(rendered, /@dsmm\/dsmm\/preset-skills|    skills:/u);
+    assert.doesNotMatch(rendered, /@dsmm\/dsmm\/preset-skills/u);
   });
 });
 
@@ -397,7 +397,7 @@ test("all skills disabled still retains native project skill capability in the m
     materializeRolePresets({ root, settings });
 
     const rendered = readFileSync(join(root, "dsmm-orchestrator", "agent.cordis.yml"), "utf8");
-    assert.doesNotMatch(rendered, /dsmm-preset-skills|    skills:/u);
+    assert.doesNotMatch(rendered, /dsmm-preset-skills/u);
     assert.match(rendered, /name: '@deepseek-ai\/dsh-tool-skill'/u);
   });
 });

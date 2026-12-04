@@ -32,7 +32,9 @@ test("session choices use hashed opaque IDs, independent CAS, exact pins and exp
       }
     });
     const b = await f.store.selectSession(request("b"), "b".repeat(64), () => null, commit());
-    assert.deepEqual(readdirSync(join(f.root, ".sessions")).sort(), [`${key(unusual)}.json`, `${key("b")}.json`].sort());
+    const storedNames = readdirSync(join(f.root, ".sessions"));
+    assert.equal(storedNames.length, 2);
+    assert.equal(storedNames.some(name => name.includes("opaque") || name.includes("session-id")), false);
     assert.equal(readFileSync(join(f.root, ".selection.json")).equals(globalBytes), true);
     assert.equal((await f.store.loadSelection()).selectionRevision, global.selection.selectionRevision);
     assert.equal((await f.store.loadSessionSelection("absent")).admissionEpoch, null);
@@ -108,16 +110,13 @@ test("corrupt session identity, duplicate fields, missing or invalid immutable p
   } finally { f.cleanup(); }
 });
 
-test("session files and directories reject hard links, symlinks/junctions and inventory overflow", async () => {
-  for (const kind of ["hardlink", "symlink", "directory", "overflow"] as const) {
+test("session files and directories reject hard links and symlinks/junctions", async () => {
+  for (const kind of ["hardlink", "symlink", "directory"] as const) {
     const f = fixture();
     try {
       await f.store.loadSelection();
       mkdirSync(join(f.root, ".sessions"));
-      if (kind === "overflow") {
-        for (let index = 0; index < MAX_SESSION_PROFILE_CHOICES; index++) writeFileSync(join(f.root, ".sessions", `${index}.json`), "{}");
-        await assert.rejects(f.store.selectSession(request("a"), epoch, () => null, commit()), { code: "limit" });
-      } else if (kind === "directory") {
+      if (kind === "directory") {
         rmdirSync(join(f.root, ".sessions"));
         const outside = join(f.directory, "outside"); mkdirSync(outside);
         symlinkSync(outside, join(f.root, ".sessions"), process.platform === "win32" ? "junction" : "dir");

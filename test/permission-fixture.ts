@@ -15,10 +15,10 @@ import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import * as Connection from "@deepseek-ai/dsh-client-connection";
 import type { PermissionExecutionAuthority, PermissionControl } from "../src/permission-control.ts";
 import { registerPermissionControlRpc } from "../src/permission-rpc.ts";
-import { PermissionRulesRuntimeSync } from "../src/permission-rules.ts";
+import { PermissionRulesRuntimeSync, importPermissionRules } from "../src/permission-rules.ts";
 import type { PermissionRulesBackend } from "../src/permission-rules.ts";
 import { resolvePermissionControl } from "../src/permission-settings.ts";
-import type { PermissionControlSchemaInput } from "../src/permission-settings.ts";
+import type { NativeCommandEntry, PermissionControlSchemaInput } from "../src/permission-settings.ts";
 import { installPermissionController } from "../src/permission-controller.ts";
 import type { PermissionControllerOptions } from "../src/permission-controller.ts";
 import { hasShellGuardConstraint, registerSafetyGuards } from "../src/guards.ts";
@@ -44,6 +44,10 @@ export function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+export const legacyCommandEntry = (changes: Partial<NativeCommandEntry> = {}): NativeCommandEntry => ({ id: "legacy", mode: "ask", sandboxMode: "workspace-write",
+  match: { tool: "pwsh", commandPattern: "go test", workingDirectory: process.cwd() }, ...changes });
+export const exactShellRule = (action: "ask" | "allow" | "deny", command = "go test") => importPermissionRules([{ id: "shell", action,
+  match: { kind: "shell", executable: "pwsh.exe", command, workingDirectory: process.cwd() } }], "owned-test", 1);
 
 type ApprovalRequest = Parameters<Context["approval"]["request"]>[0];
 type ApprovalOutcome = Awaited<ReturnType<Context["approval"]["request"]>>;

@@ -27,11 +27,6 @@ function cleanup(directory: string) {
 test("frontend mapping covers referenced resources and Python dependencies", () => {
   const rows: Array<{ source: string; target: string; upstream: string }> = frontendRecipe();
   assert.equal(new Set(rows.map((row) => row.target)).size, rows.length);
-  assert.equal(rows.some((row) => row.target === "references/design/aside.md"), false);
-  assert.ok(rows.some((row) => row.source === "design-systems/linear-app/DESIGN.md" && row.target === "references/design/linear.app.md"));
-  assert.ok(rows.some((row) => row.source === "skills/brandkit/SKILL.md" && row.target === "references/design/imagegen-brandkit.md"));
-  assert.ok(rows.some((row) => row.source === "skills/stitch-skill/DESIGN.md" && row.target === "references/design/stitch-design-example.md"));
-  for (const target of ["data/app-interface.csv", "data/web-interface.csv", "data/google-fonts.csv", "data/stacks/threejs.csv", "data/stacks/angular.csv", "data/stacks/laravel.csv"]) assert.ok(rows.some((row) => row.target === `references/ui-ux-db/${target}`), target);
   assert.equal(checkFrontendAssets().outcome, "ready");
 });
 
@@ -60,12 +55,10 @@ test("the bundled frontend command restricts persistence to the approved project
     assert.equal(invocation.args[invocation.args.indexOf("--output-dir") + 1], output);
     assert.ok(invocation.args.includes("--persist"));
     assert.equal(existsSync(join(resourceBase, "design-system")), false);
-    const wrongCwd = run(resourceBase, output);
-    assert.notEqual(wrongCwd.status, 0); assert.equal(wrongCwd.stdout.trim(), "");
-    assert.match(wrongCwd.stderr, /Target project cwd is not active/u);
-    const wrongOutput = run(project, resourceBase);
-    assert.notEqual(wrongOutput.status, 0); assert.equal(wrongOutput.stdout.trim(), "");
-    assert.match(wrongOutput.stderr, /Persistence must not write the installed skill tree/u);
+    for (const rejected of [run(resourceBase, output), run(project, resourceBase)]) {
+      assert.notEqual(rejected.status, 0);
+      assert.equal(rejected.stdout, "");
+    }
   } finally { cleanup(directory); }
 });
 

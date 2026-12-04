@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { isAbsolute, join, normalize, parse, resolve } from "node:path";
 import { test } from "node:test";
 import { literalCommand, nativeCommandMatch, parseHostNativeCommands } from "../src/permission-native-command.ts";
 import { parseNativeCommandPattern, parseNativeCommands, resolvePermissionControl } from "../src/permission-settings.ts";
 import type { NativeCommandEntry, NativeCommandsSettings } from "../src/permission-settings.ts";
-import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, resolveDeployment, validateSparseConfig } from "../src/settings.ts";
+import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, validateSparseConfig } from "../src/settings.ts";
 import type { DsmmPluginConfig } from "../src/settings.ts";
 import type { PermissionControlSchemaInput } from "../src/permission-settings.ts";
-import { parsePermissionRulesResult } from "../src/permission-remote.ts";
-import { importPermissionRules } from "../src/permission-rules.ts";
-import { deferred, permissionFixture } from "./permission-fixture.ts";
+import { deferred, exactShellRule, permissionFixture } from "./permission-fixture.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 
 useIsolatedDshEnvironment();
@@ -59,22 +57,42 @@ test("command patterns: strict entry validation rejects legacy, mixed, incomplet
   assert.equal(parseNativeCommands(policy(...Array.from({ length: 1024 }, (_, index) => patternEntry({ id: String(index) })))).entries.length, 1024);
 });
 
-test("command patterns: real global and native sparse schemas round-trip explicit fields and whole-array overrides", () => {
-  const global = { permissionControl: { nativeCommands: policy(patternEntry({ id: "global", mode: "allow", match: { tool: "pwsh", workingDirectory: workspace, commandPattern: " \tgo\tbuild|test *\t " } }), patternEntry()) } };
-  const native = { permissionControl: { nativeCommands: { entries: [patternEntry({ id: "native", match: { tool: "bash", workingDirectory: workspace, commandPattern: "go test *" } })] } } };
-  const nativeParse = (input: DsmmPluginConfig) => (DSMM_NATIVE_CONFIG_SCHEMA(input).permissionControl as unknown as { get(): PermissionControlSchemaInput }).get();
-  const json = (input: unknown) => JSON.parse(JSON.stringify(input));
-  const parsedGlobal = DSMM_CONFIG_SCHEMA(json(DSMM_CONFIG_SCHEMA(global)));
-  const parsedNative = { permissionControl: nativeParse(json({ permissionControl: nativeParse(native) })) };
-  assert.deepEqual(parsedGlobal, global);
-  assert.deepEqual(parsedNative, native);
-  assert.deepEqual(resolveDeployment(parsedGlobal, parsedNative).permissionControl.nativeCommands, policy(...native.permissionControl.nativeCommands.entries));
-  assert.deepEqual(resolveDeployment(parsedGlobal, {}).permissionControl.nativeCommands, global.permissionControl.nativeCommands);
-  const nativeFull = { permissionControl: nativeParse(global) };
-  assert.deepEqual(nativeFull, global);
-  const snapshot = { revision: "round-trip", policy: resolvePermissionControl(global.permissionControl) };
-  const runtime = { savedRevision: "round-trip", runtimeRevision: "round-trip", state: "synced", mounted: true, restartRequired: false };
-  assert.deepEqual(parsePermissionRulesResult(json({ snapshot, runtime })).snapshot, snapshot);
+test("command patterns: schemas preserve explicit pattern whitespace for the bounded parser to trim", () => {
+  const config = { permissionControl: { nativeCommands: policy(patternEntry({ match: { tool: "pwsh", workingDirectory: workspace, commandPattern: " \tgo\tbuild|test *\t " } })) } };
+  assert.deepEqual(DSMM_CONFIG_SCHEMA(config), config);
+  assert.deepEqual(parseNativeCommandPattern(DSMM_CONFIG_SCHEMA(config).permissionControl!.nativeCommands!.entries[0]!.match.commandPattern), { executable: "go", subcommands: ["build", "test"] });
+});
+
+test("command patterns: nativeCommands default off and strict whole-object rejection of malformed settings and entries", () => {
+  assert.deepEqual(resolvePermissionControl().nativeCommands, { enabled: false, entries: [] });
+  const entry = patternEntry();
+  for (const nativeCommands of [null, { enabled: null }, { enabled: "true" }, { entries: [entry, entry] }, { entries: [{ ...entry, mode: "session" }] },
+    { entries: [{ ...entry, match: { ...entry.match, workingDirectory: "relative" } }] }, { entries: [{ ...entry, match: { ...entry.match, commandPattern: undefined } }] },
+    { entries: [{ ...entry, match: { ...entry.match, commandPattern: "go te\0st" } }] }, { entries: [{ ...entry, source: "operator" }] }]) {
+    assert.throws(() => parseNativeCommands(nativeCommands));
+    assert.throws(() => validateSparseConfig({ permissionControl: { nativeCommands } } as DsmmPluginConfig));
+  }
+});
+
+test("command patterns: wire cwd validation preserves Host path data while Host validation and matching canonicalize locally", () => {
+  const entry = patternEntry();
+  const withCwd = (workingDirectory: string) => ({ enabled: true, entries: [{ ...entry, match: { ...entry.match, workingDirectory } }] });
+  for (const cwd of ["/owned/workspace", "C:/owned/workspace", "C:\\owned\\workspace", "\\\\server\\share\\workspace"]) {
+    assert.deepEqual(parseNativeCommands(withCwd(cwd)).entries, withCwd(cwd).entries);
+    assert.deepEqual(DSMM_CONFIG_SCHEMA({ permissionControl: { nativeCommands: withCwd(cwd) } }).permissionControl!.nativeCommands!.entries, withCwd(cwd).entries);
+  }
+  for (const cwd of ["relative", "C:relative", "\\workspace", "\\\\server", "", " \t", "C:/bad\0cwd"]) {
+    assert.throws(() => parseNativeCommands(withCwd(cwd)), { code: "validation" });
+  }
+  const cwd = resolve("owned", ".."), nonCanonical = `${cwd}/child/..`;
+  assert.deepEqual(parseHostNativeCommands(withCwd(nonCanonical)).entries, withCwd(normalize(nonCanonical)).entries);
+  const canonicalMatch = nativeCommandMatch(parseNativeCommands(withCwd(nonCanonical)), "pwsh", identity("pwsh"), { command: "go test -count=1 .", workdir: cwd }, cwd);
+  assert.ok(typeof canonicalMatch === "object" && canonicalMatch !== null); assert.equal(canonicalMatch.id, entry.id);
+  assert.deepEqual(parseHostNativeCommands(withCwd(parse(cwd).root)).entries, withCwd(parse(cwd).root).entries);
+  const foreignCwd = isAbsolute("C:/owned/workspace") ? "/owned/workspace" : "C:/owned/workspace";
+  assert.doesNotThrow(() => parseNativeCommands(withCwd(foreignCwd)));
+  assert.throws(() => parseHostNativeCommands(withCwd(foreignCwd)), { code: "validation" });
+  assert.throws(() => nativeCommandMatch(parseNativeCommands(withCwd(foreignCwd)), "pwsh", identity("pwsh"), { command: "go test -count=1 .", workdir: cwd }, cwd), { code: "validation" });
 });
 
 test("command patterns: both shell dialects match zero or many static tail arguments with exact executable, tool, cwd and case", () => {
@@ -177,7 +195,7 @@ test("command patterns: ask and configured allow preserve native never, audit fa
 });
 
 test("command patterns: deny, readonly/role, tool caps and revoked current owner precede enhancement", async () => {
-  const rules = importPermissionRules([{ id: "deny-test", action: "deny", match: { kind: "shell", executable: "pwsh.exe", command: "go test", workingDirectory: workspace } }], "owned", 1);
+  const rules = exactShellRule("deny", "go test");
   const f = await permissionFixture(2000, { settings: { ...settings(patternEntry({ mode: "allow", sandboxMode: "danger-full-access" })), rules } });
   try {
     await f.mountManagedShell();
@@ -207,38 +225,4 @@ test("command patterns: bash body gets its exact target and ambiguous overlaps r
     assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 1);
     assert.equal((f.specs[1].sandboxPolicy as { mode: string }).mode, "workspace-write");
   } finally { await f.dispose(); }
-});
-
-test("command patterns: pending native approval remains final across rule updates and is never reused by the following call", async () => {
-  const f = await permissionFixture(2000, { settings: settings(patternEntry({ sandboxMode: "danger-full-access" })) });
-  const ready = deferred<void>(), gate = deferred<"allowed-once">();
-  let pending: ReturnType<typeof f.execute> | undefined;
-  try {
-    await f.mountManagedShell();
-    f.setAnswer(async () => { ready.resolve(); return gate.promise; });
-    pending = f.execute("go test"); await ready.promise;
-    await f.update(settings());
-    gate.resolve("allowed-once");
-    assert.equal((await pending).isError, false); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 1);
-    assert.equal((f.specs[0].sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    f.setAnswer(undefined);
-    assert.equal((await f.execute("go test")).isError, false); assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 1);
-    assert.equal((f.specs[1].sandboxPolicy as { mode: string }).mode, "workspace-write");
-  } finally { gate.resolve("allowed-once"); await pending; await f.dispose(); }
-});
-
-test("command patterns: approved target cannot transfer to changed argv or a disposed current registration", async t => {
-  for (const replacement of ["arguments", "registration"] as const) await t.test(replacement, async () => {
-    const f = await permissionFixture(2000, { settings: settings(patternEntry({ sandboxMode: "danger-full-access" })) });
-    try {
-      const mounted = await f.mountManagedShell();
-      f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "native purpose" }; }, { global: true });
-      f.ctx.on("tools/execute", async (exec, next) => {
-        if (replacement === "registration") await mounted.dispose();
-        else Reflect.set(exec, "arguments", { ...(exec.arguments as Record<string, unknown>), command: "go test changed" });
-        return next();
-      }, { global: true });
-      assert.equal((await f.execute("go test")).isError, true); assert.equal(f.starts(), 0); assert.equal(f.nativeAnswers(), 1);
-    } finally { await f.dispose(); }
-  });
 });

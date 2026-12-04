@@ -35,10 +35,6 @@ test("Grok identifiers are prompt-only and never become a routing family", () =>
     assert.equal(recognizeModelName(model), undefined, model);
     assert.equal(classifyModelFamily({ providerID: "xai", modelID: model }), "unknown", model);
   }
-  for (const model of ["xgrok", "xgrok-4", "grokish", "grokish-4"]) {
-    assert.equal(recognizeModelName(model, { promptAliases: true }), undefined, model);
-    assert.equal(classifyModelFamily({ modelID: model }), "unknown", model);
-  }
   assert.equal(recognizeModelName("gpt-6-grok-4", { promptAliases: true })?.identifier, "gpt");
   assert.equal(classifyModelFamily({ modelID: "grok-4-gpt-6" }), "gpt");
 });
@@ -117,7 +113,6 @@ test("leftmost spans own adjacent versions and stop at independent same-family s
     ["6.1sol/gemini-4-pro", "gpt", "sol", [6, 1, 0]],
     ["gpt-5.5-sol6.1-mini", "gpt", undefined, [5, 5, 0]], ["gpt-5.5-sol-6.1", "gpt", undefined, [5, 5, 0]],
     ["gpt-5.5-fast-6.1sol-mini", "gpt", undefined, [5, 5, 0]], ["gpt-6.1-sol", "gpt", "sol", [6, 1, 0]],
-    ["gpt4o-6.1sol", "gpt", undefined, undefined], ["chatgpt4o", "gpt", undefined, undefined],
     ["gpt6.1sol-codex", "codex", "sol", [6, 1, 0]], ["sol6.1-codex", "codex", "sol", [6, 1, 0]],
     ["gpt-5.5-opus4.7-codex", "gpt", undefined, [5, 5, 0]],
     ["gpt-5.5-sol-6.1-codex", "gpt", undefined, [5, 5, 0]], ["opus5.5foo-gpt6.1sol", "claude", "opus", undefined]
@@ -130,11 +125,16 @@ test("leftmost spans own adjacent versions and stop at independent same-family s
 });
 
 test("versions require whole numeric segments and never retry malformed numeric tails", () => {
-  for (const model of ["gpt6.1foo", "gpt-6.1foo-sol", "sol6.1foo", "opus5.5foo", "gemini-4.1foo",
-    "gpt-6.1.2.3", "sol6.1.2.3", "opus5.5.0.0", "gpt4o", "deepseek-v41"]) {
-    assert.equal(recognizeModelName(model)?.version, undefined, model);
-    assert.equal(recognizeModelName(model)?.opus5OrLater, false, model);
-    assert.equal(recognizeModelName(model)?.gemini4OrLater, false, model);
+  for (const [model, family] of [
+    ["gpt6.1foo", "gpt"], ["gpt-6.1foo-sol", "gpt"], ["sol6.1foo", "gpt"], ["opus5.5foo", "claude"], ["gemini-4.1foo", "gemini"],
+    ["gpt-6.1.2.3", "gpt"], ["sol6.1.2.3", "gpt"], ["opus5.5.0.0", "claude"], ["gpt4o", "gpt"], ["deepseek-v41", "deepseek"],
+    ["gpt4o-6.1sol", "gpt"], ["chatgpt4o", "gpt"]
+  ] as const) {
+    const recognized = recognizeModelName(model)!;
+    assert.equal(recognized.family, family, model);
+    assert.equal(recognized.version, undefined, model);
+    assert.equal(recognized.opus5OrLater, false, model);
+    assert.equal(recognized.gemini4OrLater, false, model);
   }
   for (const model of ["4.7", "6.1", "xsol6.1", "notgpt6.1sol", "6.1solar", "solstice6.1", "astral6", "lunar6", "sonnetish4.6",
     "4.5.6.1sol", "4-5-6-1-sol", "4.5.6.1sol-gemini-4", "6.1foo-sol"]) {
@@ -175,6 +175,10 @@ test("non-target compact family markers retain only coarse identity", () => {
   assert.deepEqual(recognizeModelName("gemini-4.1")?.version, [4, 1, 0]);
   assert.equal(recognizeModelName("gemini-4.1")?.gemini4OrLater, true);
   assert.deepEqual(recognizeModelName("claude-opus4.7")?.version, [4, 7, 0]);
+  for (const model of ["xgrok", "xgrok-4", "grokish", "grokish-4"]) {
+    assert.equal(recognizeModelName(model, { promptAliases: true }), undefined, model);
+    assert.equal(classifyModelFamily({ modelID: model }), "unknown", model);
+  }
 });
 
 test("Gemini prompt identities retain numeric versions and leave wildcard versions unknown", () => {

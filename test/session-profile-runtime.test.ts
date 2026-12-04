@@ -200,10 +200,12 @@ test("successful idle publication clears command memory only for its exact subtr
       assert.equal(failed, true);
     } finally { fault.mock.restore(); }
     await probe(root); assert.equal(asks, 2, "failed selection must retain valid memory");
+    const bodiesBeforeSwitch = bodies;
     const saved = await runtime.save({ id: "memory-b", content: profile("memory-b", "memory-b"), expectedRevision: null });
     await runtime.selectSession(await request(runtime, root, saved.id, saved.revision), structural(root));
-    await probe(root); assert.equal(asks, 3);
-    await probe(other); assert.equal(asks, 3); assert.equal(bodies, 10);
+    await probe(root); assert.equal(asks, 3); assert.ok(bodies > bodiesBeforeSwitch);
+    const bodiesAfterRoot = bodies;
+    await probe(other); assert.equal(asks, 3); assert.ok(bodies > bodiesAfterRoot);
   } finally { await f.dispose(); }
 });
 
@@ -522,23 +524,6 @@ test("blank selection cannot cross a native preset reservation, cancelled reques
   });
 });
 
-test("a tool executing outside a turn still occupies the blank capability until its real result", async () => {
-  const entered = gate(), blocked = gate();
-  const f = await nativeRoutingFixture({}, { fixtureTools: [{ name: "blank_busy_tool", description: "Isolated pending execution", parameters: {},
-    output: { schema: { type: "string" }, render: () => [{ type: "text", text: "done" }] },
-    async execute() { entered.release(); await blocked.promise; return "done"; },
-  }] });
-  try {
-    const runtime = runtimeOf(f), agent = await f.create({ agentPreset: "standard" }), choice = await request(runtime, agent, null);
-    const execution = agent.ctx.tools.execute({ agent, name: "blank_busy_tool", arguments: {}, callId: ToolCallId("blank-busy-tool"), signal: new AbortController().signal });
-    await entered.promise;
-    assert.equal(agent.status, "idle");
-    await assert.rejects(runtime.selectSession(choice, structural(agent)), { code: "busy" });
-    blocked.release(); assert.equal((await execution).isError, false);
-    assert.equal((await runtime.selectSession(choice, structural(agent))).scope, "deployment-baseline");
-  } finally { blocked.release(); await f.dispose(); }
-});
-
 test("native pre-execute occupancy begins before the admission await and survives downstream failure until result", async () => {
   const blocked = gate();
   const f = await nativeRoutingFixture();
@@ -559,22 +544,32 @@ test("native pre-execute occupancy begins before the admission await and survive
   } finally { blocked.release(); await f.dispose(); }
 });
 
-test("tool occupancy covers the awaited admission guard and native pre-execute before a real result", async () => {
-  const f = await nativeRoutingFixture();
-  const entered = gate(), blocked = gate();
-  let guard: ReturnType<typeof mock.method> | undefined;
-  try {
-    const runtime = runtimeOf(f), agent = await f.create({ agentPreset: "standard" }), choice = await request(runtime, agent, null);
-    const owner = f.ctx.dsmmNativeAdmission, ensure = owner.ensure.bind(owner);
-    guard = mock.method(owner, "ensure", async (actor: Agent) => { if (actor === agent) { entered.release(); await blocked.promise; } return ensure(actor); });
-    const execution = agent.ctx.tools.execute({ agent, name: "read", arguments: {}, callId: ToolCallId("pending-native-admission"), signal: new AbortController().signal });
-    await entered.promise;
-    assert.equal(owner.blankReason(agent), "busy");
-    await assert.rejects(runtime.selectSession(choice, structural(agent)), { code: "busy" });
-    blocked.release(); assert.equal((await execution).isError, false);
-    guard.mock.restore(); guard = undefined;
-    assert.equal((await runtime.selectSession(choice, structural(agent))).scope, "deployment-baseline");
-  } finally { blocked.release(); guard?.mock.restore(); await f.dispose(); }
+test("tool occupancy covers out-of-turn execution and awaited admission guard before a real result", async t => {
+  for (const phase of ["out-of-turn", "admission-guard"] as const) await t.test(phase, async () => {
+    const entered = gate(), blocked = gate();
+    const f = await nativeRoutingFixture({}, phase === "out-of-turn" ? { fixtureTools: [{
+      name: "blank_busy_tool", description: "Isolated pending execution", parameters: {},
+      output: { schema: { type: "string" }, render: () => [{ type: "text", text: "done" }] },
+      async execute() { entered.release(); await blocked.promise; return "done"; },
+    }] } : undefined);
+    let guard: ReturnType<typeof mock.method> | undefined;
+    try {
+      const runtime = runtimeOf(f), agent = await f.create({ agentPreset: "standard" }), choice = await request(runtime, agent, null);
+      const owner = f.ctx.dsmmNativeAdmission;
+      if (phase === "admission-guard") {
+        const ensure = owner.ensure.bind(owner);
+        guard = mock.method(owner, "ensure", async (actor: Agent) => { if (actor === agent) { entered.release(); await blocked.promise; } return ensure(actor); });
+      }
+      const execution = agent.ctx.tools.execute({ agent, name: phase === "out-of-turn" ? "blank_busy_tool" : "read", arguments: {}, callId: ToolCallId(`pending-${phase}`), signal: new AbortController().signal });
+      await entered.promise;
+      if (phase === "out-of-turn") assert.equal(agent.status, "idle");
+      else assert.equal(owner.blankReason(agent), "busy");
+      await assert.rejects(runtime.selectSession(choice, structural(agent)), { code: "busy" });
+      blocked.release(); assert.equal((await execution).isError, false);
+      guard?.mock.restore(); guard = undefined;
+      assert.equal((await runtime.selectSession(choice, structural(agent))).scope, "deployment-baseline");
+    } finally { blocked.release(); guard?.mock.restore(); await f.dispose(); }
+  });
 });
 
 test("resident child maintenance preserves captured admission and ceilings and releases queued input after publication or rollback", async t => {
@@ -625,27 +620,43 @@ test("resident child maintenance preserves captured admission and ceilings and r
   });
 });
 
-test("running, open-turn and separately reserved resident descendants refuse a root switch", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: true });
-  const entered = gate(), blocked = gate();
+test("running, open-turn, grandchild and separately reserved resident descendants refuse a root switch", async () => {
+  const f = await nativeRoutingFixture({ defaultActive: true }, { nativePermissionSettings: true });
+  const blocked = gate();
   try {
     const runtime = runtimeOf(f), parent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const child = await residentChild(f, parent), choice = await request(runtime, parent, null);
     const maintenance = child.runMaintenance(() => blocked.promise);
     await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "maintenance" });
     blocked.release(); await maintenance;
-    f.adapter.beforeStream = async options => { if (options.sessionId === child.id) { entered.release(); await blockedRunning.promise; } };
-    const blockedRunning = gate();
+    const childEntered = gate(), childBlocked = gate();
+    f.adapter.beforeStream = async options => { if (options.sessionId === child.id) { childEntered.release(); await childBlocked.promise; } };
     try {
-      const turn = runFixtureTurn(child); await entered.promise;
+      const turn = runFixtureTurn(child); await childEntered.promise;
       await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "busy" });
-      blockedRunning.release(); await turn;
-    } finally { blockedRunning.release(); f.adapter.beforeStream = undefined; }
+      childBlocked.release(); await turn;
+    } finally { childBlocked.release(); f.adapter.beforeStream = undefined; }
     child.session.append("turn/start", { turn: 100 });
     await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "busy" });
     child.session.append("turn/end", { turn: 100, reason: { kind: "completed" } });
     assert.equal((await runtime.selectSession(choice, structural(parent))).scope, "deployment-baseline");
     await f.releaseAuxiliary(child);
+
+    const standardRoot = await f.create({ agentPreset: "standard" });
+    const stdChild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: standardRoot.id }, undefined, { parentAgent: standardRoot });
+    const grandchild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: stdChild.id }, undefined, { parentAgent: stdChild });
+    const childCapture = runtime.admission(structural(stdChild)), grandchildCapture = runtime.admission(structural(grandchild));
+    const stdChoice = await request(runtime, standardRoot, null);
+    const grandEntered = gate(), grandBlocked = gate();
+    f.adapter.beforeStream = async options => { if (options.sessionId === grandchild.id) { grandEntered.release(); await grandBlocked.promise; } };
+    try {
+      const running = runFixtureTurn(grandchild); await grandEntered.promise;
+      await assert.rejects(runtime.selectSession(stdChoice, structural(standardRoot)), { code: "busy" });
+      grandBlocked.release(); await running;
+    } finally { grandBlocked.release(); f.adapter.beforeStream = undefined; }
+    await runtime.selectSession(stdChoice, structural(standardRoot));
+    assert.equal(runtime.admission(structural(stdChild)), childCapture);
+    assert.equal(runtime.admission(structural(grandchild)), grandchildCapture);
   } finally { blocked.release(); await f.dispose(); }
 });
 
@@ -687,25 +698,6 @@ test("an idle resident descendant with a parked inbox after parent interrupt doe
     await runFixtureTurn(root);
     assert.match(JSON.stringify(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.messages), /capturedLocale\\":\\"ja/u);
   } finally { f.adapter.beforeStream = undefined; await f.dispose(); }
-});
-
-test("a running grandchild blocks the root while completed resident descendants keep their own captures", async () => {
-  const f = await nativeRoutingFixture({}, { nativePermissionSettings: true });
-  const entered = gate(), blocked = gate();
-  try {
-    const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" });
-    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: root.id }, undefined, { parentAgent: root });
-    const grandchild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: child.id }, undefined, { parentAgent: child });
-    const childCapture = runtime.admission(structural(child)), grandchildCapture = runtime.admission(structural(grandchild));
-    const choice = await request(runtime, root, null);
-    f.adapter.beforeStream = async options => { if (options.sessionId === grandchild.id) { entered.release(); await blocked.promise; } };
-    const running = runFixtureTurn(grandchild); await entered.promise;
-    await assert.rejects(runtime.selectSession(choice, structural(root)), { code: "busy" });
-    blocked.release(); await running; f.adapter.beforeStream = undefined;
-    await runtime.selectSession(choice, structural(root));
-    assert.equal(runtime.admission(structural(child)), childCapture);
-    assert.equal(runtime.admission(structural(grandchild)), grandchildCapture);
-  } finally { blocked.release(); await f.dispose(); }
 });
 
 test("native services without provider enumeration switch idle roots to B and baseline for subsequent requests", async t => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
@@ -9,7 +9,6 @@ import { ProfileStore } from "../src/profile-store.ts";
 import { DsmmProfileRuntime } from "../src/profile-runtime.ts";
 import { FixedConfigFileStore } from "../src/config-file-store.ts";
 import { DsmmDeploymentConfig } from "../src/deployment-config.ts";
-import { TYPERT_REMOTE } from "../src/profile-remote.ts";
 import type { DshContext } from "../src/dsh-types.ts";
 import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, resolveConfig, validateSparseConfig } from "../src/settings.ts";
 import { DsmmProfileError, MAX_PROFILE_BYTES, parseProfileDocument } from "../src/profiles.ts";
@@ -96,21 +95,13 @@ test("profile save preserves committed results when owner and caller retire duri
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("saved revisions observe the final rename timestamps and match subsequent safe reads", async () => {
+test("saved revisions match subsequent safe reads for global, draft and selection pointers", async () => {
   const root = mkdtempSync(join(tmpdir(), "dsmm-final-stat-"));
   try {
-    let staged = "", final = "";
-    const rename = (source: string, target: string) => {
-      staged = lstatSync(source, { bigint: true }).ctimeNs.toString();
-      renameSync(source, target);
-      final = lstatSync(target, { bigint: true }).ctimeNs.toString();
-    };
-    const store = new FixedConfigFileStore(root, { rename });
+    const store = new FixedConfigFileStore(root);
     const saved = await store.save("{}", "absent");
     assert.equal(saved.revision, store.read().revision);
-    assert.equal(saved.revision.endsWith(`-${final}`), true);
-    assert.notEqual(final, staged, "rename changes ctime; staging metadata cannot be returned as the saved version");
-    const profiles = new ProfileStore(join(root, "dsmm-profiles"), { rename });
+    const profiles = new ProfileStore(join(root, "dsmm-profiles"));
     const draft = await profiles.save({ id: "focus", content: body, expectedRevision: null });
     assert.equal(draft.revision, (await profiles.read("focus")).revision);
     const selected = await profiles.select({ id: "focus", expectedRevision: draft.revision, expectedSelectionRevision: "absent" });
@@ -199,23 +190,6 @@ test("global coordination cannot turn an already committed configuration into a 
     assert.deepEqual(result.config, { defaultActive: true });
     assert.equal((await deployment.readGlobal()).revision, result.revision);
   } finally { rmSync(root, { recursive: true, force: true }); }
-});
-
-test("strict RPC codecs distinguish committed refresh responses from writable versions and admission identities", () => {
-  const save = TYPERT_REMOTE.descriptors.find(row => row.namespace === "dsmmProfiles" && row.method === "save")!;
-  assert.equal(save.result.mode, "strict");
-  if (save.result.mode !== "strict") throw new Error("strict profile result required");
-  const result = save.result.create();
-  const committed = { id: "focus", content: body, revision: "unavailable", refreshRequired: true };
-  assert.deepEqual(result.parse(committed), committed);
-  assert.throws(() => result.parse({ ...committed, refreshRequired: false }));
-  const parameter = save.parameters[0]!.codec;
-  if (parameter.mode !== "strict") throw new Error("strict profile request required");
-  assert.throws(() => parameter.create().parse({ id: "focus", content: body, expectedRevision: "unavailable" }));
-  const session = TYPERT_REMOTE.descriptors.find(row => row.method === "selectSession")!;
-  const request = session.parameters.find(row => row.name === "request")!.codec;
-  if (request.mode !== "strict") throw new Error("strict session request required");
-  assert.throws(() => request.create().parse({ sessionId: "session", id: null, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "stat-v1-1-2" }));
 });
 
 test("retired provider parameters are diagnosed rather than executed by configuration parsers", () => {

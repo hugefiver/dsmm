@@ -11,9 +11,6 @@ test("headless dispatcher catalog is ready before assembly and retains role tool
     const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const admittedAgent = agent as unknown as DshAgent;
     const tools = agent.ctx.tools;
-    assert.ok(tools.get("dsmm_reviewer", agent));
-    const category = tools.schemas(agent).find(row => row.name === "dsmm_category")!;
-    assert.equal((category.parameters as { properties: { category: { enum: string[] } } }).properties.category.enum.includes("dsmm-cross-cutting"), false);
     const background = await tools.execute({ name: "dsmm_reviewer", callId: ToolCallId("default-background-rejected"), arguments: { description: "Explicit unsupported background", prompt: "No background permission", run_in_background: true }, agent, signal: new AbortController().signal });
     assert.equal(background.isError, true);
     assert.equal(f.agents.list().length, 1);

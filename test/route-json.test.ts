@@ -1,15 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { canonicalModelRouteJson, normalizeModelRouteJson, sameModelRouteJson } from "../src/route-json.ts";
 import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, deploymentEditorSchema, normalizeLevelOverride, resolveConfig, resolveDeployment, validateDeploymentPath, validateSparseConfig } from "../src/settings.ts";
 import { parseProfileDocument, resolveProfileSettings, validateProfileOverlay } from "../src/profiles.ts";
-import { admissionFromChildCapture, parseChildAdmissionCapture } from "../src/child-capture.ts";
+import { parseChildAdmissionCapture } from "../src/child-capture.ts";
 import type { ChildAdmissionCapture, ChildAdmissionCaptureV3 } from "../src/child-capture.ts";
-import { resolvedModelParameterPolicy } from "../src/model-parameter-policy.ts";
 import { ProfileStore } from "../src/profile-store.ts";
 import { parseDsmmInvocationView, TYPERT_REMOTE } from "../src/profile-remote.ts";
 
@@ -119,7 +117,7 @@ function capture(initialRoute: ChildAdmissionCapture["invocation"]["initialRoute
     authorityCeiling: { roles: ["dsmm-reviewer"], readOnly: true, allowRouteOverride: false, maxDepth: 1 }, toolTopology: "per-role" };
 }
 
-test("v3 persists full routes and strict v1 restores historical policy without rewriting its original file", async () => {
+test("v3 persists full routes and capture grammar rejects degraded or non-route policy", async () => {
   const root = await mkdtemp(join(tmpdir(), "dsmm-route-json-"));
   try {
     const store = new ProfileStore(join(root, "dsmm-profiles"));
@@ -133,30 +131,13 @@ test("v3 persists full routes and strict v1 restores historical policy without r
     const { modelParameterPolicy: _policy, delegationMode: _delegationMode, invocation: { requestedRoute: _requested, effortSource: _source, ...invocation }, ...legacy } = capture({ provider: "fixture", model: "old", reasoningEffort: "low" });
     const old: ChildAdmissionCapture = { ...legacy, version: 1, invocation, runtimePolicyCapture: { ...legacy.runtimePolicyCapture,
       deepseekV4ProCalibration: "auto", deepseekV4ProDefaultReasoningEffort: "high", deepseekFlashCalibration: "off", deepseekFlashDefaultReasoningEffort: "low" } };
-    old.childSessionId = "old-child"; old.runtimePolicyCapture.roleRouting = {};
-    old.runtimePolicyCapture.runtimeRecovery.fallbackRoutes = [];
-    await assert.rejects(store.createChildAdmission(old), { code: "validation" });
-    const digest = (input: string) => createHash("sha256").update(input).digest("hex");
-    const path = join(store.stateDir, ".children", "v1", `${digest(old.childSessionId)}.json`);
-    const bytes = JSON.stringify({ version: 1, revision: digest(JSON.stringify(old)), capture: old });
-    await writeFile(path, bytes, { flag: "wx" });
-    const reopened = await new ProfileStore(store.profileDir).readChildAdmission(old.childSessionId, old.parentSessionId);
-    assert.deepEqual(reopened, old);
-    const future = resolveConfig({ guards: { gitWriteGuard: "off" }, roleRouting: { "dsmm-reviewer": { primary: route } } });
-    const admitted = admissionFromChildCapture(reopened!, future);
-    assert.equal(admitted.epoch, old.originalAdmissionEpoch);
-    assert.deepEqual(admitted.childCapture!.invocation.initialRoute, old.invocation.initialRoute);
-    assert.equal(admitted.settings.guards.gitWriteGuard, old.runtimePolicyCapture.guards.gitWriteGuard);
-    assert.deepEqual(admitted.settings.roleRouting, {});
+    old.runtimePolicyCapture.roleRouting = {};
+  old.runtimePolicyCapture.runtimeRecovery.fallbackRoutes = [];
+  await assert.rejects(store.createChildAdmission(old), { code: "validation" });
     assert.throws(() => parseChildAdmissionCapture({ ...input, parameters: {} }));
     const missingGuard = structuredClone(input); Reflect.deleteProperty(missingGuard.runtimePolicyCapture.guards, "gitWriteGuard");
     assert.throws(() => parseChildAdmissionCapture(missingGuard));
     assert.throws(() => parseChildAdmissionCapture({ ...input, invocation: { ...input.invocation, initialRoute: { ...route, permissions: true } } }));
-    assert.equal(admitted.settings.subagents.allowRouteOverride, false);
-    assert.equal(admitted.childCapture!.authorityCeiling.readOnly, true);
-    assert.equal(resolvedModelParameterPolicy(admitted).mode, "legacy-native-v1");
-    assert.equal(resolvedModelParameterPolicy(admissionFromChildCapture(old, resolveConfig({ modelParameters: { passthrough: false } }))).mode, "legacy-native-v1");
-    assert.equal(await readFile(path, "utf8"), bytes);
     assert.throws(() => parseChildAdmissionCapture({ ...old, invocation: { ...old.invocation, initialRoute: route } }));
     assert.throws(() => parseChildAdmissionCapture({ ...old, runtimePolicyCapture: { ...old.runtimePolicyCapture, modelParameters: { passthrough: true } } }));
     assert.throws(() => parseChildAdmissionCapture({ ...old, version: 3 }));

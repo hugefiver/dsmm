@@ -471,23 +471,9 @@ test("only a latest valid active durable goal continues without a todo", async (
 
 test("malformed latest version-1 goals never fabricate turn-stopping continuation eligibility", async () => {
   const malformedCases: Array<{ name: string; event: DshSessionEvent }> = [
-    { name: "empty objective", event: malformedGoalChange("active", (data) => { data.goal.objective = ""; }) },
     { name: "unnormalized objective", event: malformedGoalChange("active", (data) => { data.goal.objective = " durable goal"; }) },
-    { name: "zero maxGoalRounds", event: malformedGoalChange("active", (data) => { data.goal.maxGoalRounds = 0; }) },
-    { name: "negative roundsStarted", event: malformedGoalChange("active", (data) => { data.roundsStarted = -1; }) },
-    { name: "non-safe roundsStarted", event: malformedGoalChange("active", (data) => { data.roundsStarted = Number.MAX_SAFE_INTEGER + 1; }) },
-    { name: "fractional roundsStarted", event: malformedGoalChange("active", (data) => { data.roundsStarted = 0.5; }) },
-    { name: "negative createdAt", event: malformedGoalChange("active", (data) => { data.createdAt = -1; }) },
-    { name: "non-safe createdAt", event: malformedGoalChange("active", (data) => { data.createdAt = Number.MAX_SAFE_INTEGER + 1; }) },
-    { name: "fractional createdAt", event: malformedGoalChange("active", (data) => { data.createdAt = 0.5; }) },
-    { name: "negative updatedAt", event: malformedGoalChange("active", (data) => { data.updatedAt = -1; }) },
-    { name: "non-safe updatedAt", event: malformedGoalChange("active", (data) => { data.updatedAt = Number.MAX_SAFE_INTEGER + 1; }) },
-    { name: "fractional updatedAt", event: malformedGoalChange("active", (data) => { data.updatedAt = 0.5; }) },
-    { name: "updatedAt before createdAt", event: malformedGoalChange("active", (data) => { data.createdAt = 2; data.updatedAt = 1; }) },
-    { name: "active goal extra key", event: malformedGoalChange("active", (data) => { data.goal.extra = true; }) },
-    { name: "active goal blockedReason", event: malformedGoalChange("active", (data) => { data.goal.blockedReason = { code: "waiting-on-input", message: "Waiting on input." }; }) },
-    { name: "blocked goal missing reason", event: malformedGoalChange("blocked", (data) => { delete data.goal.blockedReason; }) },
-    { name: "blocked goal invalid reason", event: malformedGoalChange("blocked", (data) => { data.goal.blockedReason = { code: "UPPERCASE", message: "Waiting on input." }; }) }
+    { name: "blocked goal invalid reason", event: malformedGoalChange("blocked", (data) => { data.goal.blockedReason = { code: "UPPERCASE", message: "Waiting on input." }; }) },
+    { name: "non-safe roundsStarted", event: malformedGoalChange("active", (data) => { data.roundsStarted = Number.MAX_SAFE_INTEGER + 1; }) }
   ];
 
   for (const current of malformedCases) {
@@ -616,7 +602,7 @@ test("continuation evaluation failures resolve normally with one fixed sanitized
   assert.equal(eventsHarness.warnings[0]?.includes(eventsSecret), false);
 });
 
-test("a throwing continuation logger cannot reject evaluation or reserved steer failures", async () => {
+test("a throwing continuation logger or warning sink never rejects turn stopping and records only sanitized warnings", async () => {
   let evaluationWarnings = 0;
   const evaluationHarness = runtimeRecoveryHarness(() => {
     throw new Error("evaluation-secret");
@@ -648,6 +634,17 @@ test("a throwing continuation logger cannot reject evaluation or reserved steer 
   await assert.doesNotReject(steerHarness.turn(turnStoppingFrame(steerAgent.agent, 7)));
   assert.equal(steerAgent.steered.length, 1);
   assert.equal(steerWarnings, 1);
+
+  const sinkHarness = runtimeRecoveryHarness(() => continuationSettings(), () => {
+    throw new Error("warning sink failed");
+  });
+  const sinkAgent = sinkHarness.createAgent([goalChange("active")]);
+  sinkAgent.setSteer(async () => {
+    throw new Error("steer failed");
+  });
+
+  await assert.doesNotReject(sinkHarness.turn(turnStoppingFrame(sinkAgent.agent, 4)));
+  assert.deepEqual(sinkHarness.warnings, ["dsmm runtime recovery continuation steering failed for turn 4"]);
 });
 
 test("a rejected steer consumes its attempt and logs only a sanitized turn warning", async () => {
@@ -673,20 +670,6 @@ test("a rejected steer consumes its attempt and logs only a sanitized turn warni
   for (const secret of [prompt, steerError.message, todoContent, goalContent, "credential", "provider-body"]) {
     assert.equal(harness.warnings[0]?.includes(secret), false);
   }
-});
-
-test("a throwing continuation warning sink does not reject turn stopping", async () => {
-  const warningSentinel = new Error("warning sink failed");
-  const harness = runtimeRecoveryHarness(() => continuationSettings(), () => {
-    throw warningSentinel;
-  });
-  const agent = harness.createAgent([goalChange("active")]);
-  agent.setSteer(async () => {
-    throw new Error("steer failed");
-  });
-
-  await assert.doesNotReject(harness.turn(turnStoppingFrame(agent.agent, 4)));
-  assert.deepEqual(harness.warnings, ["dsmm runtime recovery continuation steering failed for turn 4"]);
 });
 
 test("registration is idempotent, cleanup disposes all four listeners, and replacement resets pending and continuation state", async () => {

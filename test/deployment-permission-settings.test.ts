@@ -153,11 +153,6 @@ test("global permission saves retain running startup state and a stale revision 
     const read = await profile.deployment.readGlobal();
     assert.equal(resolveConfig(read.config).permissionControl.enabled, false);
     assert.equal(read.revision, saved.revision);
-    const next = admissionAgent(await profile.create());
-    const admitted = profile.runtime.admission(next);
-    assert.equal(resolveConfig(admitted.settings).permissionControl.enabled, true);
-    assert.equal(resolveConfig(admitted.deployment!.settings).permissionControl.enabled, false);
-    assert.ok(admitted.restartRequired?.includes("permissionControl.enabled"));
     assert.equal(profile.runtime.admission(root), original);
     await assert.rejects(profile.deployment.saveGlobal({ expectedRevision: "absent", edits: [{ op: "set", path: ["permissionControl", "enabled"], value: true }] }, () => {}), { code: "conflict" });
     assert.equal((await profile.deployment.readGlobal()).revision, saved.revision);

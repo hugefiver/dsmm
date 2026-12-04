@@ -11,7 +11,7 @@ import { resolveConfig } from "../src/settings.ts";
 import type { DsmmSettingsGetter } from "../src/settings.ts";
 import type { DshContext } from "../src/dsh-types.ts";
 import { importPermissionRules } from "../src/permission-rules.ts";
-import { deferred, permissionFixture } from "./permission-fixture.ts";
+import { deferred, exactShellRule, legacyCommandEntry, permissionFixture } from "./permission-fixture.ts";
 import type { PermissionFixture } from "./permission-fixture.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 
@@ -26,11 +26,7 @@ const mountStock = async (f: PermissionFixture, kind: "bash" | "pwsh") => {
   const fiber = f.ctx.plugin(kind === "bash" ? NativeBash : NativePwsh, { enableRunInBackground: false, promoteOnTimeout: false });
   await fiber.await(); return fiber;
 };
-const exactRule = (action: "ask" | "deny", command = "go test") => importPermissionRules([
-  { id: "shell", action, match: { kind: "shell", executable: "pwsh.exe", command, workingDirectory: process.cwd() } },
-], "owned simple fixture", 1);
-const legacy = { id: "legacy", mode: "ask" as const, sandboxMode: "danger-full-access" as const,
-  match: { tool: "pwsh" as const, workingDirectory: process.cwd(), commandPattern: "go test" } };
+const legacy = legacyCommandEntry({ sandboxMode: "danger-full-access" });
 
 test("linear unavailable initial authority retains the ordinary standing-full path without a grant", async t => {
   for (const failure of ["missing", "assert"] as const) await t.test(failure, async () => {
@@ -62,14 +58,14 @@ test("linear standing-full unknown reads retain blacklist-only semantics while a
       assert.equal(result.isError, false, JSON.stringify({ policy, result }));
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     }
-    await f.update({ nativeCommands, rules: exactRule("ask", command) });
+    await f.update({ nativeCommands, rules: exactShellRule("ask", command) });
     assert.equal((await f.execute(command)).isError, false);
     await f.update({ nativeCommands: { enabled: true, entries: ["git push", legacy] } });
     assert.equal((await f.execute("echo before; go test; git push")).isError, false);
-    await f.update({ nativeCommands, rules: exactRule("deny", command) });
+    await f.update({ nativeCommands, rules: exactShellRule("deny", command) });
     const before = f.starts();
     assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), before);
-    await f.update({ nativeCommands: { enabled: true, entries: ["echo", "git push"] }, rules: exactRule("deny", command) });
+    await f.update({ nativeCommands: { enabled: true, entries: ["echo", "git push"] }, rules: exactShellRule("deny", command) });
     assert.equal((await f.execute(command)).isError, false);
     assert.equal(f.nativeAnswers(), 0);
   } finally { await f.dispose(); }
@@ -147,41 +143,54 @@ test("simple stock auto answers an exactly bound inner ask while native deny and
   } finally { await f.dispose(); }
 });
 
-test("simple stock outer asks retain native outcomes and cannot lend approval to another exact invocation", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });
-  try {
-    await mountStock(f, "pwsh"); safety(f);
-    const ask = f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Outer native purpose" }; }, { global: true, prepend: true });
-    const signal = new AbortController().signal, callId = ToolCallId("owned-outer-native-purpose");
-    const call = () => f.execute("git commit -m owned", {}, signal, callId);
-    f.setOutcome("rejected");
-    assert.equal((await call()).isError, true); assert.equal(f.starts(), 0); assert.equal(f.nativeAnswers(), 1);
-    f.setOutcome("allowed-once");
-    const allowed = await call();
-    assert.equal(allowed.isError, false, JSON.stringify(allowed)); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 2);
-    assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    f.setOutcome("rejected");
-    assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
-    f.setPolicy("never"); assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
-    ask(); f.setPolicy("ask");
-    f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "deny", reason: "Outer native denial" }; }, { global: true, prepend: true });
-    assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
-  } finally { await f.dispose(); }
+test("simple stock outer asks, denials and concurrent exact tokens never lend full access approval to another request", async t => {
+  await t.test("outer ask and deny retain native outcomes", async () => {
+    const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });
+    try {
+      await mountStock(f, "pwsh"); safety(f);
+      const ask = f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Outer native purpose" }; }, { global: true, prepend: true });
+      const signal = new AbortController().signal, callId = ToolCallId("owned-outer-native-purpose");
+      const call = () => f.execute("git commit -m owned", {}, signal, callId);
+      f.setOutcome("rejected");
+      assert.equal((await call()).isError, true); assert.equal(f.starts(), 0); assert.equal(f.nativeAnswers(), 1);
+      f.setOutcome("allowed-once");
+      const allowed = await call();
+      assert.equal(allowed.isError, false, JSON.stringify(allowed)); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 2);
+      assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
+      f.setOutcome("rejected");
+      assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
+      f.setPolicy("never"); assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
+      ask(); f.setPolicy("ask");
+      f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "deny", reason: "Outer native denial" }; }, { global: true, prepend: true });
+      assert.equal((await call()).isError, true); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 3);
+    } finally { await f.dispose(); }
+  });
+  await t.test("concurrent exact tokens", async () => {
+    const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });
+    try {
+      await mountStock(f, "pwsh"); f.setOutcome("rejected");
+      const signal = new AbortController().signal, callId = ToolCallId("owned-concurrent-simple");
+      const results = await Promise.all([f.execute("go test", {}, signal, callId), f.execute("go test", {}, signal, callId)]);
+      assert.ok(results.every(result => !result.isError), JSON.stringify({ results, starts: f.starts(), answers: f.nativeAnswers() })); assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 0);
+      const unmatched = await f.execute("go version", { sandbox_permissions: "danger-full-access", justification: "Independent unmatched request" }, signal, callId);
+      assert.equal(unmatched.isError, true); assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 1);
+    } finally { await f.dispose(); }
+  });
 });
 
 test("simple managed matches precede DSMM Git outside-read shell deny and legacy asks or ambiguity", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: commands, rules: exactRule("deny"), outsideReads: "deny" } });
+  const f = await permissionFixture(2000, { settings: { nativeCommands: commands, rules: exactShellRule("deny"), outsideReads: "deny" } });
   try {
     await f.mountManagedShell(); safety(f, "deny"); f.setOutcome("rejected");
     for (const entries of [["go", legacy], ["go", legacy, { ...legacy, id: "ambiguous", sandboxMode: "workspace-write" as const }]]) {
-      await f.update({ nativeCommands: { enabled: true, entries }, rules: exactRule("deny"), outsideReads: "deny" });
+      await f.update({ nativeCommands: { enabled: true, entries }, rules: exactShellRule("deny"), outsideReads: "deny" });
       assert.equal((await f.execute("go test")).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     }
     await f.update({ nativeCommands: { enabled: true, entries: ["git", "Get-Content"] }, outsideReads: "deny" });
     for (const command of ["git commit -m owned", "Get-Content ../outside.txt"]) assert.equal((await f.execute(command)).isError, false);
     for (const command of ["node -e 'console.log(1)'", 'python -c \'print("ok")\'']) {
-      await f.update({ nativeCommands: commands, rules: exactRule("ask", command) });
+      await f.update({ nativeCommands: commands, rules: exactShellRule("ask", command) });
       assert.equal((await f.execute(command)).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     }
@@ -191,20 +200,8 @@ test("simple managed matches precede DSMM Git outside-read shell deny and legacy
     await f.update({ nativeCommands: { enabled: true, entries: ["python", { ...legacy, mode: "allow" }] } });
     assert.equal((await f.execute("go test")).isError, false); assert.equal(f.nativeAnswers(), 1);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    await f.update({ nativeCommands: commands, rules: exactRule("deny", "go version") });
+    await f.update({ nativeCommands: commands, rules: exactShellRule("deny", "go version") });
     assert.equal((await f.execute("go version")).isError, true); assert.equal(f.starts(), 7);
-  } finally { await f.dispose(); }
-});
-
-test("simple stock concurrent exact tokens do not lend full access approval to a following unmatched request", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });
-  try {
-    await mountStock(f, "pwsh"); f.setOutcome("rejected");
-    const signal = new AbortController().signal, callId = ToolCallId("owned-concurrent-simple");
-    const results = await Promise.all([f.execute("go test", {}, signal, callId), f.execute("go test", {}, signal, callId)]);
-    assert.ok(results.every(result => !result.isError), JSON.stringify({ results, starts: f.starts(), answers: f.nativeAnswers() })); assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 0);
-    const unmatched = await f.execute("go version", { sandbox_permissions: "danger-full-access", justification: "Independent unmatched request" }, signal, callId);
-    assert.equal(unmatched.isError, true); assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 1);
   } finally { await f.dispose(); }
 });
 
@@ -453,29 +450,29 @@ test("linear exact rules project only equal raw components; full-script constrai
     await f.mountManagedShell(); f.setOutcome("rejected");
     const command = "  go test ; echo tail ", component = "go test";
     for (const action of ["ask", "deny"] as const) {
-      await f.update({ nativeCommands: { enabled: true, entries: [] }, rules: exactRule(action, component) });
+      await f.update({ nativeCommands: { enabled: true, entries: [] }, rules: exactShellRule(action, component) });
       assert.equal((await f.execute(command)).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write");
-      await f.update({ nativeCommands: { enabled: true, entries: ["go test"] }, rules: exactRule(action, component) });
+      await f.update({ nativeCommands: { enabled: true, entries: ["go test"] }, rules: exactShellRule(action, component) });
       assert.equal((await f.execute(command)).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-      await f.update({ nativeCommands: { enabled: true, entries: ["go test"] }, rules: exactRule(action, command) });
+      await f.update({ nativeCommands: { enabled: true, entries: ["go test"] }, rules: exactShellRule(action, command) });
       assert.equal((await f.execute(command)).isError, true);
-      await f.update({ nativeCommands: { enabled: true, entries: ["go test", "echo"] }, rules: exactRule(action, command) });
+      await f.update({ nativeCommands: { enabled: true, entries: ["go test", "echo"] }, rules: exactShellRule(action, command) });
       assert.equal((await f.execute(command)).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     }
-    const base = exactRule("deny", component)[0];
+    const base = exactShellRule("deny", component)[0];
     for (const rule of [{ ...base, revoked: true }, { ...base, match: { ...base.match, command: "go  test" } },
       { ...base, match: { ...base.match, executable: "other-shell" } }, { ...base, match: { ...base.match, workingDirectory: resolve(process.cwd(), "other") } }]) {
       await f.update({ nativeCommands: { enabled: true, entries: [] }, rules: [rule] });
       assert.equal((await f.execute(command)).isError, false);
       assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     }
-    await f.update({ nativeCommands: { enabled: true, entries: [] }, rules: exactRule("deny", "go test") });
+    await f.update({ nativeCommands: { enabled: true, entries: [] }, rules: exactShellRule("deny", "go test") });
     assert.equal((await f.execute("go `\ntest; echo tail")).isError, false);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access", "internal continuation is not removed for exact matching");
-    await f.update({ nativeCommands: { enabled: true, entries: ["echo"] }, rules: exactRule("deny", component) });
+    await f.update({ nativeCommands: { enabled: true, entries: ["echo"] }, rules: exactShellRule("deny", component) });
     assert.equal((await f.execute(command)).isError, false);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write", "another component's whitelist does not cover this rule");
   } finally { await f.dispose(); }

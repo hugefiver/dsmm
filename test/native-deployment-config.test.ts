@@ -125,20 +125,19 @@ test("rc.2 native SettingsForms persists sparse DSMM deployment without remounti
       assert.equal(Reflect.get(a.fiber.config, "workflow"), workflowRef);
       assert.equal(activeRef.get(), false);
       assert.equal(workflowRef.get().reviewCap, 2);
-      t.diagnostic(`native busy-save DSMM lifecycle=${JSON.stringify(a.lifecycle)}`);
       assert.equal(requestSignal.aborted, false, "native save must not abort a live AgentLoop request");
       assert.equal(oldRoot.status, "running");
       assert.equal(a.ctx.agents.get(oldRoot.id), oldRoot);
       assert.equal(a.runtime.admission(asDshAgent(oldRoot)), oldAdmission, "the complete old admission remains pinned");
-       assert.equal(oldAdmission.settings.workflow.reviewCap, 5);
-       assert.equal(oldAdmission.settings.skills.debugging, true);
-       assert.equal(oldAdmission.settings.runtimeRecovery.enabled, false);
+      assert.equal(oldAdmission.settings.workflow.reviewCap, 5);
+      assert.equal(oldAdmission.settings.skills.debugging, true);
+      assert.equal(oldAdmission.settings.runtimeRecovery.enabled, false);
       const persisted = a.persistedConfig();
       assert.equal(persisted.defaultActive, false);
       assert.equal(persisted.workflow?.reviewCap, 2);
-       assert.equal(persisted.roles?.["dsmm-planner"], true);
-       assert.equal(persisted.skills?.debugging, false);
-       assert.equal(persisted.runtimeRecovery?.enabled, true);
+      assert.equal(persisted.roles?.["dsmm-planner"], true);
+      assert.equal(persisted.skills?.debugging, false);
+      assert.equal(persisted.runtimeRecovery?.enabled, true);
       assert.notEqual(readFileSync(a.patchPath, "utf8"), originalPatchA, "ConfigEditor must write the native profile patch");
       assert.equal(readFileSync(b.patchPath, "utf8"), originalPatchB, "a native save must not patch another profile");
       assert.equal(readFileSync(globalPath, "utf8"), globalBytes, "profile save must not write the shared global base");
@@ -157,9 +156,9 @@ test("rc.2 native SettingsForms persists sparse DSMM deployment without remounti
     const newAdmission = a.runtime.admission(asDshAgent(newRoot));
     assert.notEqual(newAdmission.epoch, oldAdmission.epoch);
     assert.equal(newAdmission.settings.defaultActive, false);
-     assert.equal(newAdmission.settings.workflow.reviewCap, 2);
-     assert.equal(newAdmission.settings.skills.debugging, false);
-     assert.equal(newAdmission.settings.runtimeRecovery.enabled, true);
+    assert.equal(newAdmission.settings.workflow.reviewCap, 2);
+    assert.equal(newAdmission.settings.skills.debugging, false);
+    assert.equal(newAdmission.settings.runtimeRecovery.enabled, true);
     assert.equal(newAdmission.deployment?.profile.roles?.["dsmm-planner"], true);
     assert.equal(newAdmission.settings.roles["dsmm-planner"], false, "a desired role cannot conjure missing startup substrate");
     assert.deepEqual(newAdmission.restartRequired, ["roles.dsmm-planner"]);
@@ -195,7 +194,6 @@ test("rc.2 native SettingsForms persists sparse DSMM deployment without remounti
     assert.equal(a.runtime.admission(asDshAgent(newRoot)), newAdmission);
     assert.equal(readFileSync(globalPath, "utf8"), globalBytes);
     a.assertLive(); b.assertLive();
-    t.diagnostic(`rc.2 ConfigEditor/SettingsForms: fibers=${a.fiber.uid},${b.fiber.uid}; native revisions=${a.descriptor().revision},${b.descriptor().revision}; DSMM lifecycle A=${JSON.stringify(a.lifecycle)}, B=${JSON.stringify(b.lifecycle)}; busy request completed; old/new root admissions and unavailable child admission verified`);
     // Include's forced empty-pending update can emit the compatibility signal
     // without updating or disposing a fiber. Assert the actual lifetime seam.
     a.assertLive(); b.assertLive();

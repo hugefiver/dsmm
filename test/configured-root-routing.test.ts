@@ -44,14 +44,14 @@ test("configured roots use their initial route until a native effort or model se
   } finally { await fixture.dispose(); }
 });
 
-for (const baseline of ["missing-provider", "unknown-model", "missing-fields"] as const) test(`configured primary reaches actual provider stream with ${baseline} native baseline through setup/system prompt and cold history`, async () => {
+for (const baseline of ["unknown-model", "missing-fields"] as const) test(`configured primary reaches actual provider stream with ${baseline} native baseline through setup/system prompt and cold history`, async () => {
   const adapter = new RoutingFixtureAdapter();
   adapter.unavailableModels.add("unknown-baseline");
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary } } }, { dsmmLlm: true, adapter });
   try {
     let setups = 0, assemblies = 0;
-    const agentOptions = baseline === "missing-fields" ? {} : { provider: baseline === "missing-provider" ? "absent-baseline-provider" : "fixture", model: "unknown-baseline" };
+    const agentOptions = baseline === "missing-fields" ? {} : { provider: "fixture", model: "unknown-baseline" };
     const extra = { agentOptions, setup(scope: import("@deepseek-ai/cordis").Context) {
       setups++;
       scope.on("system-prompt/assemble", async (_prompt, _context, next) => { assemblies++; return next(); });

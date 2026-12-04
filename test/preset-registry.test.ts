@@ -4,36 +4,37 @@ import { registerRolePresets } from "../lib/preset-registry.js";
 import { DSMM_ROLES } from "../lib/roles.js";
 import type { RolePluginRow } from "../lib/roles.js";
 import { DEFAULT_DSMM_SETTINGS, isRootRoleEnabled, resolveConfig } from "../lib/settings.js";
+import type { DsmmSettings } from "../lib/settings.js";
 import type { DshContext } from "../lib/dsh-types.js";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { nativeRoutingFixture, headerRoutes, runFixtureTurn } from "./native-routing-fixture.ts";
 
-test("native DSH registration exposes only selectable compositions while delegated children keep role behavior", async () => {
-  const definitions: Array<{ id: string; name: string; plugins: RolePluginRow[] }> = [];
-  const registry = {
-    async register(definition: typeof definitions[number]) {
-      definitions.push(definition);
-      return async () => {};
-    },
-    composedPreset() { return undefined; }
-  };
+type PresetDefinition = { id: string; name?: string; plugins?: RolePluginRow[] };
+
+async function installRegistry(settings: DsmmSettings) {
+  const definitions: PresetDefinition[] = [];
   let installer: ((ctx: DshContext) => unknown) | undefined;
-  const root: DshContext = {
-    inject(dependencies, callback) {
-      assert.deepEqual(dependencies, ["agentPresets"]);
-      installer = callback;
-    }
-  };
-  registerRolePresets(root, () => DEFAULT_DSMM_SETTINGS);
+  registerRolePresets({ inject(dependencies, callback) { assert.deepEqual(dependencies, ["agentPresets"]); installer = callback; } }, () => settings);
   assert.ok(installer);
-  await installer({ get: (name) => (name === "agentPresets" ? registry : name === "agents" ? { list: () => [], get: () => undefined } : { guard: () => () => {} }) as never, on() {} });
+  await installer({
+    get: (name) => (name === "agentPresets" ? {
+      async register(definition: PresetDefinition) { definitions.push(definition); return async () => {}; },
+      composedPreset() { return undefined; }
+    } : name === "agents" ? { list: () => [], get: () => undefined } : { guard: () => () => {} }) as never,
+    on() {}
+  });
+  return definitions;
+}
+
+test("native DSH registration exposes only selectable compositions while delegated children keep role behavior", async () => {
+  const definitions = await installRegistry(DEFAULT_DSMM_SETTINGS);
 
   const enabledDefinitions = DSMM_ROLES.filter((role) => isRootRoleEnabled(DEFAULT_DSMM_SETTINGS, role.id));
   assert.deepEqual(definitions.map((item) => item.id), enabledDefinitions.map((role) => role.id));
   assert.deepEqual(definitions.map((item) => item.name), enabledDefinitions.map((role) => role.name));
   assert.equal(enabledDefinitions.length, 1);
-  const orchestrator = definitions.find((item) => item.id === "dsmm-orchestrator");
-  assert.ok(orchestrator);
+  const orchestrator = definitions.find((item) => item.id === "dsmm-orchestrator")!;
+  assert.ok(orchestrator.plugins);
   assert.equal(orchestrator.plugins.some((item) => item.name === "@dsmm/dsmm/permission-fs"), true);
   assert.equal("roots" in orchestrator, false);
   const f = await nativeRoutingFixture();
@@ -64,29 +65,6 @@ test("native DSH registration exposes only selectable compositions while delegat
       await runFixtureTurn(child);
     } finally { await f.releaseAuxiliary(child); }
   } finally { await f.dispose(); }
-});
-
-test("only the dispatcher registers as a selectable preset while delegation targets need none", async () => {
-  const definitions: Array<{ id: string; plugins?: Array<{ config?: { toolName?: string } }> }> = [];
-  let installer: ((ctx: DshContext) => unknown) | undefined;
-  const settings = resolveConfig({
-    roles: { "dsmm-orchestrator": true, "dsmm-planner": true, "dsmm-builder": true, "dsmm-oracle": false }
-  });
-  registerRolePresets({ inject(_deps, callback) { installer = callback; } }, () => settings);
-  assert.ok(installer);
-  await installer({
-    get: (name) => (name === "agentPresets" ? {
-      async register(definition: { id: string; plugins?: Array<{ config?: { toolName?: string } }> }) { definitions.push(definition); return async () => {}; },
-      composedPreset() { return undefined; }
-    } : name === "agents" ? { list: () => [], get: () => undefined } : undefined) as never,
-    on() {}
-  });
-  // Delegation targets share their parent's standing composition instead of
-  // owning registered presets, so the roster stays selectable-only.
-  assert.deepEqual(definitions.map((definition) => definition.id), ["dsmm-orchestrator"]);
-  // A disabled role contributes no callable tool row to the standing composition.
-  const orchestrator = definitions[0];
-  assert.equal(orchestrator.plugins?.some((item) => !Array.isArray(item.config) && (item.config?.toolName === "dsmm_builder" || item.config?.toolName === "dsmm_oracle")), false);
 });
 
 test("read-only restriction follows native blank preset switches without sticking to a write role", async () => {
@@ -136,20 +114,18 @@ test("read-only restriction follows native blank preset switches without stickin
   events.get("agent/disposed")?.({ agent });
 });
 
-test("native preset child inventory is profile-invariant and retains deployment disablement", async () => {
+test("native preset child inventory is profile-invariant, selectable-only and retains deployment disablement", async () => {
   const primary = { provider: "fixture", model: "review-primary", reasoningEffort: "max" };
   const settings = resolveConfig({ roles: { "dsmm-builder": false }, roleRouting: {
     "dsmm-reviewer": { primary }, "dsmm-builder": { primary: { provider: "fixture", model: "disabled-policy" } }
   } });
-  const definitions: Array<{ id: string; plugins: RolePluginRow[] }> = [];
-  let install: ((ctx: DshContext) => unknown) | undefined;
-  registerRolePresets({ inject(_deps, callback) { install = callback; } }, () => settings);
-  assert.ok(install);
-  await install({ get: (name) => (name === "agentPresets" ? {
-    async register(definition: typeof definitions[number]) { definitions.push(definition); return async () => {}; },
-    composedPreset() { return undefined; }
-  } : name === "agents" ? { list: () => [] } : undefined) as never, on() {} });
-  assert.equal(definitions.some((definition) => definition.id === "dsmm-builder"), false);
+  const definitions = await installRegistry(settings);
+  assert.deepEqual(definitions.map((definition) => definition.id), ["dsmm-orchestrator"]);
+  // Delegation targets share their parent's standing composition even when
+  // enabled, so they register no preset and no callable tool row.
+  const enabled = await installRegistry(resolveConfig({ roles: { "dsmm-orchestrator": true, "dsmm-planner": true, "dsmm-builder": true, "dsmm-oracle": false } }));
+  assert.deepEqual(enabled.map((definition) => definition.id), ["dsmm-orchestrator"]);
+  assert.equal(enabled[0]!.plugins?.some((item) => !Array.isArray(item.config) && (item.config?.toolName === "dsmm_builder" || item.config?.toolName === "dsmm_oracle")), false);
   for (const toolTopology of ["per-role", "parameterized"] as const) {
     const f = await nativeRoutingFixture({ roles: { "dsmm-builder": false, "dsmm-oracle": false },
       subagents: { toolTopology }, roleRouting: settings.roleRouting });

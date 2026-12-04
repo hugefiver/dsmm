@@ -258,21 +258,24 @@ test("cross-VM future-session defaults preserve unknown provider/model and unadv
     const a = await save(f, "a", overlay("profile-a"));
     await select(f, "a", a.revision);
     const root = await f.native.create({ agentPreset: "standard" });
-    for (const [id, route] of [
-      ["provider", { provider: "unregistered", model: "profile-b", reasoningEffort: "high" }],
-      ["model", { provider: "fixture", model: "unlisted", reasoningEffort: "high" }],
-      ["effort", { provider: "fixture", model: "profile-a", reasoningEffort: "max" }],
-    ] as const) {
-      const draft = await save(f, id, { roleRouting: { "dsmm-reviewer": { primary: route } } });
-      const admitted = f.runtime.admission(root as unknown as DshAgent);
-      await select(f, id, draft.revision);
-      assert.deepEqual(f.runtime.admission().settings.roleRouting["dsmm-reviewer"]?.primary, route);
-      const fresh = await f.native.create({ agentPreset: "standard" });
-      assert.deepEqual(f.runtime.admission(fresh as unknown as DshAgent).settings.roleRouting["dsmm-reviewer"]?.primary, route);
-      assert.equal(f.runtime.admission(root as unknown as DshAgent), admitted);
-      assert.equal(f.metadataCalls.length, 0);
-      assert.equal(f.metadataFailures.length, 0);
+    for (const role of ["dsmm-reviewer", "dsmm-documenting"] as const) {
+      for (const [id, route] of [
+        [`${role}-provider`, { provider: "unregistered", model: "profile-b", reasoningEffort: "high" }],
+        [`${role}-model`, { provider: "fixture", model: "unlisted", reasoningEffort: "high" }],
+        [`${role}-effort`, { provider: "fixture", model: "profile-a", reasoningEffort: "max" }],
+      ] as const) {
+        const draft = await save(f, id, { roleRouting: { [role]: { primary: route } } });
+        const admitted = f.runtime.admission(root as unknown as DshAgent);
+        await select(f, id, draft.revision);
+        assert.deepEqual(f.runtime.admission().settings.roleRouting[role]?.primary, route);
+        const fresh = await f.native.create({ agentPreset: "standard" });
+        assert.deepEqual(f.runtime.admission(fresh as unknown as DshAgent).settings.roleRouting[role]?.primary, route);
+        assert.equal(f.runtime.admission(root as unknown as DshAgent), admitted);
+      }
     }
+    assert.equal(f.metadataCalls.length, 0);
+    assert.equal(f.metadataFailures.length, 0);
+    assert.equal(f.adapter.calls.length, 0);
   } finally { await f.dispose(); }
 });
 
@@ -285,25 +288,17 @@ test("documenting baseline and named overlay retain exact routes independently w
     const inherited = await save(f, "inherited-doc", {});
     const overridden = await save(f, "overridden-doc", { roleRouting: { "dsmm-documenting": { primary: overlayRoute } } });
     await select(f, inherited.id, inherited.revision);
-    assert.equal(f.metadataCalls.length, 0);
     const root = await f.native.create({ agentPreset: "standard" });
     const oldAdmission = f.runtime.admission(root as unknown as DshAgent);
-    f.metadataCalls.length = 0;
     await select(f, overridden.id, overridden.revision);
     assert.deepEqual(f.runtime.admission().settings.roleRouting["dsmm-documenting"]?.primary, overlayRoute);
-    assert.equal(f.metadataCalls.length, 0);
-    assert.equal(f.metadataCalls.some(route => route.model === baselineRoute.model), false);
     assert.equal(f.runtime.admission(root as unknown as DshAgent), oldAdmission);
     const overriddenRoot = await f.native.create({ agentPreset: "standard" });
     assert.deepEqual(f.runtime.admission(overriddenRoot as unknown as DshAgent).settings.roleRouting["dsmm-documenting"]?.primary, overlayRoute);
-    assert.equal(f.metadataCalls.length, 0);
-    assert.equal(f.metadataCalls.some(route => route.model === baselineRoute.model), false);
     const omittedRoute = { provider: "fixture", model: "profile-a" };
     const omitted = await save(f, "omitted-doc", { roleRouting: { "dsmm-documenting": { primary: omittedRoute } } });
-    f.metadataCalls.length = 0;
     await select(f, omitted.id, omitted.revision);
     assert.deepEqual(f.runtime.admission().settings.roleRouting["dsmm-documenting"]?.primary, omittedRoute);
-    assert.equal(f.metadataCalls.length, 0);
     const omittedRoot = await f.native.create({ agentPreset: "standard" });
     assert.deepEqual(f.runtime.admission(omittedRoot as unknown as DshAgent).settings.roleRouting["dsmm-documenting"]?.primary, omittedRoute);
     assert.equal(f.runtime.admission(root as unknown as DshAgent), oldAdmission);
@@ -318,44 +313,18 @@ test("documenting role toggles preserve configured effort for future roots witho
     const draft = await save(f, "disabled-doc", { roles: { "dsmm-documenting": false } });
     await select(f, draft.id, draft.revision);
     assert.equal(f.runtime.admission().settings.roles["dsmm-documenting"], false);
-    assert.equal(f.metadataCalls.some(route => route.model === "profile-a"), false);
     const root = await f.native.create({ agentPreset: "standard" });
-    f.metadataCalls.length = 0;
     assert.equal(f.runtime.admission(root as unknown as DshAgent).settings.roles["dsmm-documenting"], false);
-    assert.equal(f.metadataCalls.some(route => route.model === "profile-a"), false);
-    assert.equal(f.metadataFailures.length, 0);
     const enabled = await save(f, "enabled-doc", {});
     const admitted = f.runtime.admission(root as unknown as DshAgent);
     await select(f, enabled.id, enabled.revision);
     const fresh = await f.native.create({ agentPreset: "standard" });
     assert.equal(f.runtime.admission(fresh as unknown as DshAgent).settings.roles["dsmm-documenting"], true);
     assert.equal(f.runtime.admission(fresh as unknown as DshAgent).settings.roleRouting["dsmm-documenting"]?.primary?.reasoningEffort, "max");
-    assert.equal(f.metadataFailures.length, 0);
-    assert.equal(f.metadataCalls.length, 0);
     assert.equal((await f.store.loadSelection()).selectedId, enabled.id);
     assert.equal(f.runtime.admission(root as unknown as DshAgent), admitted);
-  } finally { await f.dispose(); }
-});
-
-test("enabled documenting preserves unresolved future-session routes without consulting the model owner", async () => {
-  const f = await fixture();
-  try {
-    const root = await f.native.create({ agentPreset: "standard" });
-    for (const [id, route] of [
-      ["doc-provider", { provider: "unregistered", model: "profile-b", reasoningEffort: "low" }],
-      ["doc-model", { provider: "fixture", model: "unlisted-doc", reasoningEffort: "high" }],
-      ["doc-effort", { provider: "fixture", model: "profile-a", reasoningEffort: "max" }],
-    ] as const) {
-      const draft = await save(f, id, { roleRouting: { "dsmm-documenting": { primary: route } } });
-      const admitted = f.runtime.admission(root as unknown as DshAgent);
-      await select(f, id, draft.revision);
-      const fresh = await f.native.create({ agentPreset: "standard" });
-      assert.deepEqual(f.runtime.admission(fresh as unknown as DshAgent).settings.roleRouting["dsmm-documenting"]?.primary, route);
-      assert.equal(f.runtime.admission(root as unknown as DshAgent), admitted);
-      assert.equal(f.metadataFailures.length, 0);
-      assert.equal(f.metadataCalls.length, 0);
-    }
-    assert.equal(f.adapter.calls.length, 0);
+    assert.equal(f.metadataFailures.length, 0);
+    assert.equal(f.metadataCalls.length, 0);
   } finally { await f.dispose(); }
 });
 

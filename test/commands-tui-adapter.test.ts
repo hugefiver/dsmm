@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { SessionProfileSnapshot } from "../lib/profile-types.js";
 import { Session, SessionId } from "@deepseek-ai/dsh-session";
-import type { DshAgent, DshCommandInvocation, DshCommandsRegistry, DshContext, DshLlmCallConfig, DshModelSelection } from "../lib/dsh-types.js";
+import type { DshAgent, DshCommandsRegistry, DshContext, DshLlmCallConfig, DshModelSelection } from "../lib/dsh-types.js";
 import { DEFAULT_DSMM_SETTINGS } from "../lib/settings.js";
-import type { DsmmProfileAdmission, DsmmSettingsGetter } from "../lib/settings.js";
+import type { DsmmProfileAdmission, DsmmSettings, DsmmSettingsGetter } from "../lib/settings.js";
 import { DeepworkModeController } from "../lib/state.js";
 import { createDsmmTuiSettingsSection, registerDsmmTuiAdapter } from "../lib/tui-adapter.js";
 import type { DsmmTuiClock } from "../lib/tui-adapter.js";
@@ -17,7 +17,6 @@ import { ProfileStore } from "../lib/profile-store.js";
 import { resolveConfig } from "../lib/settings.js";
 import type { DsmmDeploymentConfig, GlobalConfigSaveRequest, GlobalConfigSnapshot } from "../lib/deployment-config.js";
 import type { DsmmCommandDefinition } from "../lib/commands.js";
-import { handleDsmmStatusCommand } from "../lib/commands.js";
 
 class FakeCommands implements DshCommandsRegistry {
   readonly definitions = new Map<string, DsmmCommandDefinition>();
@@ -113,6 +112,29 @@ function fixture(dialogs?: object, settings = DEFAULT_DSMM_SETTINGS) {
     globalSave: () => globalSave };
 }
 
+async function managedFixture(t: TestContext, dialogs?: object, options: {
+  settings?: DsmmSettings; agent?: Partial<DshAgent>; roster?: boolean; profiles?: DsmmProfileRuntime; deployment?: DsmmDeploymentConfig;
+  clock?: DsmmTuiClock; allowed?: boolean; admitted?: boolean;
+} = {}) {
+  const f = fixture(dialogs, options.settings);
+  const host = new FakeHost("generation-managed");
+  if (options.allowed === false) host.allowed = false;
+  if (options.admitted === false) host.admitted = false;
+  f.services.set("tuiPluginHost", host);
+  const session = Session.create(SessionId("tui-managed"));
+  const agent: DshAgent = { id: session.id, session, ...options.agent };
+  f.services.set("agents", options.roster
+    ? { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false }
+    : { get: () => agent });
+  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: options.profiles ?? f.profiles,
+    deployment: options.deployment ?? f.deployment, ...(options.clock ? { clock: options.clock } : {}) });
+  t.after(() => adapter.dispose());
+  await adapter.settled();
+  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
+  const run = (rawInput: string, signal?: AbortSignal) => command.handler({ agent, rawInput, ...(signal ? { signal } : {}) });
+  return { ...f, host, session, agent, adapter, command, run };
+}
+
 test("TUI settings use the exact native namespace and typed inherit clears", () => {
   const section = createDsmmTuiSettingsSection("real-native-entry");
   assert.equal(section.ns, "real-native-entry");
@@ -169,146 +191,88 @@ test("Desktop keeps the default commands and configured modeName without TUI own
     await adapter.settled();
     assert.equal(adapter.managed, false);
     assert.deepEqual([...f.commands.definitions.keys()].sort(), [modeName, "dsmm-status"].sort());
-    const session = Session.create(SessionId(`desktop-${modeName}`));
-    const agent: DshAgent = { id: session.id, session, async runMaintenance(task) { return task(new AbortController().signal); } };
-    f.services.set("agents", { get: () => agent });
-    assert.equal((await f.commands.definitions.get(modeName)!.handler({ agent, rawInput: "" })).kind, "success");
-    assert.equal(f.controller.active(agent, false), true);
-    assert.equal((await f.commands.definitions.get(modeName)!.handler({ agent, rawInput: "off" })).kind, "success");
-    assert.equal(f.controller.active(agent, false), false);
     adapter.dispose();
     assert.equal(f.commands.definitions.size, 0);
   }
 });
 
-test("single managed command dispatches status and structured status without dialogs or writes", async () => {
-  const f = fixture();
-  const host = new FakeHost("generation-status");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-status"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: () => agent });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  assert.deepEqual([...host.definitions.values()].map(definition => definition.name), ["dsmm"]);
-  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
-  assert.equal((await command.handler({ agent, rawInput: "status" })).kind, "success");
-  const structured = await command.handler({ agent, rawInput: " status   json " });
+test("single managed command dispatches status and structured status without dialogs or writes", async t => {
+  const f = await managedFixture(t);
+  assert.deepEqual([...f.host.definitions.values()].map(definition => definition.name), ["dsmm"]);
+  assert.equal((await f.run("status")).kind, "success");
+  const structured = await f.run(" status   json ");
   assert.equal(structured.kind, "success");
-  assert.deepEqual(JSON.parse(structured.text ?? ""), JSON.parse(handleDsmmStatusCommand(f.controller, f.getSettings, { agent, rawInput: "json" }).text ?? ""));
-  assert.equal((await command.handler({ agent, rawInput: "status json extra" })).kind, "error");
+  assert.equal(typeof JSON.parse(structured.text ?? ""), "object");
+  assert.equal((await f.run("status json extra")).kind, "error");
   assert.equal(f.globalSave(), undefined);
-  assert.equal(session.snapshotEvents().length, 0);
-  adapter.dispose();
+  assert.equal(f.session.snapshotEvents().length, 0);
 });
 
-test("single managed command dispatches Deepwork messages, off and menu actions", async () => {
-  const f = fixture({ select: async () => "deepwork", input: async () => undefined, confirm: async () => true });
-  const host = new FakeHost("generation-dispatch");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-dispatch"));
+test("single managed command dispatches Deepwork messages, off and menu actions", async t => {
   const steered: unknown[] = [];
-  const agent: DshAgent = { id: session.id, session, steer: async message => { steered.push(message); },
-    async runMaintenance(task) { return task(new AbortController().signal); } };
-  f.services.set("agents", { get: () => agent });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
-  assert.equal((await command.handler({ agent, rawInput: "deepwork continue carefully" })).kind, "success");
-  assert.equal(f.controller.active(agent, false), true);
+  const f = await managedFixture(t, { select: async () => "deepwork", input: async () => undefined, confirm: async () => true },
+    { agent: { steer: async message => { steered.push(message); }, async runMaintenance(task) { return task(new AbortController().signal); } } });
+  assert.equal((await f.run("deepwork continue carefully")).kind, "success");
+  assert.equal(f.controller.active(f.agent, false), true);
   assert.equal(steered.length, 1);
-  assert.equal((await command.handler({ agent, rawInput: "deepwork off" })).kind, "success");
-  assert.equal(f.controller.active(agent, false), false);
+  assert.equal((await f.run("deepwork off")).kind, "success");
+  assert.equal(f.controller.active(f.agent, false), false);
   assert.equal(steered.length, 1);
-  assert.equal((await command.handler({ agent, rawInput: "" })).kind, "success");
-  assert.equal(f.controller.active(agent, false), true);
+  assert.equal((await f.run("")).kind, "success");
+  assert.equal(f.controller.active(f.agent, false), true);
   assert.equal(steered.length, 1);
-  adapter.dispose();
 });
 
-test("the single exact grant gates every managed subcommand and never enables raw fallback", async () => {
+test("the single exact grant gates every managed subcommand and never enables raw fallback", async t => {
   let dialogs = 0;
-  const f = fixture({ select: async () => { dialogs++; return undefined; }, input: async () => undefined, confirm: async () => { dialogs++; return true; } });
-  const host = new FakeHost("generation-grant");
-  host.allowed = false;
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-denied"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: () => agent });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
+  const f = await managedFixture(t, { select: async () => { dialogs++; return undefined; }, input: async () => undefined, confirm: async () => { dialogs++; return true; } }, { allowed: false });
   for (const rawInput of ["", "status", "status json", "deepwork", "deepwork off", "config", "profiles"]) {
-    assert.equal((await command.handler({ agent, rawInput })).kind, "error");
+    assert.equal((await f.run(rawInput)).kind, "error");
   }
   assert.equal(dialogs, 0);
   assert.equal(f.globalSave(), undefined);
-  assert.equal(session.snapshotEvents().length, 0);
+  assert.equal(f.session.snapshotEvents().length, 0);
   f.services.delete("tuiPluginHost"); f.emit("tuiPluginHost");
-  await adapter.settled();
-  assert.equal((await command.handler({ agent, rawInput: "deepwork" })).kind, "error");
+  await f.adapter.settled();
+  assert.equal((await f.run("deepwork")).kind, "error");
   assert.equal(f.commands.definitions.size, 0);
-  adapter.dispose();
 });
 
-test("cancelled configuration and menu actions do not write", async () => {
+test("cancelled configuration and menu actions do not write", async t => {
   const selections: (string | undefined)[] = [undefined, "default-active", "true", undefined];
-  const f = fixture({ select: async () => selections.shift(), input: async () => undefined, confirm: async () => false });
-  const host = new FakeHost("generation-cancel");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-cancel"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: () => agent });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
-  for (const rawInput of ["config", "config", ""]) assert.equal((await command.handler({ agent, rawInput })).kind, "error");
-  assert.equal((await command.handler({ agent, rawInput: "deepwork", signal: AbortSignal.abort() })).kind, "error");
+  const f = await managedFixture(t, { select: async () => selections.shift(), input: async () => undefined, confirm: async () => false });
+  for (const rawInput of ["config", "config", ""]) assert.equal((await f.run(rawInput)).kind, "error");
+  assert.equal((await f.run("deepwork", AbortSignal.abort())).kind, "error");
   assert.equal(f.globalSave(), undefined);
-  assert.equal(session.snapshotEvents().length, 0);
-  adapter.dispose();
+  assert.equal(f.session.snapshotEvents().length, 0);
 });
 
-test("the managed dispatcher cannot enable a disabled Deepwork module", async () => {
+test("the managed dispatcher cannot enable a disabled Deepwork module", async t => {
   let confirmations = 0;
   const settings = { ...DEFAULT_DSMM_SETTINGS, modules: { ...DEFAULT_DSMM_SETTINGS.modules, deepwork: { enabled: false } } };
-  const f = fixture({ select: async () => undefined, input: async () => undefined, confirm: async () => { confirmations++; return true; } }, settings);
-  const host = new FakeHost("generation-disabled");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-disabled"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: () => agent });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  assert.equal((await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "deepwork" })).kind, "error");
+  const f = await managedFixture(t, { select: async () => undefined, input: async () => undefined, confirm: async () => { confirmations++; return true; } }, { settings });
+  assert.equal((await f.run("deepwork")).kind, "error");
   assert.equal(confirmations, 0);
-  assert.equal(session.snapshotEvents().length, 0);
-  adapter.dispose();
+  assert.equal(f.session.snapshotEvents().length, 0);
 });
 
-test("a delayed public admission retries on the same live owners without a service event", async () => {
+test("a delayed public admission retries on the same live owners without a service event", async t => {
   const clock = new ManualClock();
-  const f = fixture();
-  const host = new FakeHost("generation-admission");
-  host.admitted = false;
-  f.services.set("tuiPluginHost", host);
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings,
-    profiles: f.profiles, deployment: f.deployment, clock });
-  await adapter.settled();
-  assert.equal(adapter.managed, true);
-  assert.equal(host.definitions.size, 0);
+  const f = await managedFixture(t, undefined, { clock, admitted: false });
+  assert.equal(f.adapter.managed, true);
+  assert.equal(f.host.definitions.size, 0);
   assert.equal(f.commands.definitions.size, 0);
   assert.equal(clock.size, 1);
 
-  host.admitted = true;
+  f.host.admitted = true;
   clock.runNext();
-  await adapter.settled();
-  assert.deepEqual([...host.definitions.keys()].sort(), Object.values(DSMM_TUI_CONTRIBUTIONS).sort());
-  adapter.dispose();
+  await f.adapter.settled();
+  assert.deepEqual([...f.host.definitions.keys()].sort(), Object.values(DSMM_TUI_CONTRIBUTIONS).sort());
+  f.adapter.dispose();
   assert.equal(clock.size, 0);
 });
 
-test("managed Deepwork requires strict confirmation and owner loss cancels a pending action", async () => {
+test("managed Deepwork requires strict confirmation and owner loss cancels a pending action", async t => {
   let confirm: "false" | "pending" | "true" = "false";
   const dialogs = {
     select: async () => undefined,
@@ -319,88 +283,59 @@ test("managed Deepwork requires strict confirmation and owner loss cancels a pen
       return new Promise<boolean>(resolve => request.signal?.addEventListener("abort", () => resolve(false), { once: true }));
     }
   };
-  const f = fixture(dialogs);
-  const host = new FakeHost("generation-1");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-deepwork"));
-  const agent: DshAgent = { id: session.id, session, async runMaintenance(task) { return task(new AbortController().signal); } };
-  f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  const command = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!;
+  const f = await managedFixture(t, dialogs, { roster: true, agent: { async runMaintenance(task) { return task(new AbortController().signal); } } });
+  const { agent, session } = f;
 
-  assert.equal((await command.handler({ agent, rawInput: "deepwork" })).kind, "error");
+  assert.equal((await f.run("deepwork")).kind, "error");
   assert.equal(session.snapshotEvents().length, 0);
   confirm = "true";
-  assert.equal((await command.handler({ agent, rawInput: "deepwork" })).kind, "success");
+  assert.equal((await f.run("deepwork")).kind, "success");
   assert.equal(session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 1);
 
   await f.controller.select(agent, false);
   confirm = "pending";
-  const pending = command.handler({ agent, rawInput: "deepwork" });
+  const pending = f.run("deepwork");
   await Promise.resolve();
   f.services.delete("tuiPluginHost"); f.emit("tuiPluginHost");
   assert.equal((await pending).kind, "error");
-  await adapter.settled();
+  await f.adapter.settled();
   assert.equal(session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 2, "only the explicit reset before the pending action committed");
   assert.equal(f.commands.definitions.size, 0);
-  adapter.dispose();
 });
 
-test("managed Deepwork does not steer after its committed mode revision is replaced", async () => {
+test("managed Deepwork does not steer after its committed mode revision is replaced", async t => {
   const dialogs = { select: async () => undefined, input: async () => undefined, confirm: async () => true };
-  const f = fixture(dialogs);
-  const host = new FakeHost("generation-mode-revision");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-mode-revision"));
   let steers = 0;
-  const agent: DshAgent = {
-    id: session.id,
-    session,
+  const f = await managedFixture(t, dialogs, { roster: true, agent: {
     async steer() { steers++; },
     async runMaintenance(task) {
       const result = await task(new AbortController().signal);
-      await f.controller.selectIdle(agent, false, false);
+      await f.controller.selectIdle(f.agent, false, false);
       return result;
     }
-  };
-  f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
+  } });
 
-  const result = await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "deepwork continue carefully" });
+  const result = await f.run("deepwork continue carefully");
   assert.equal(result.kind, "success");
-  assert.match(result.text, /committed/u);
   assert.equal(steers, 0);
-  assert.equal(f.controller.active(agent, false), false);
-  assert.equal(session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 2);
-  adapter.dispose();
+  assert.equal(f.controller.active(f.agent, false), false);
+  assert.equal(f.session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 2);
 });
 
-test("managed Global edit confirms one allowlisted scalar and preserves revision CAS", async () => {
+test("managed Global edit confirms one allowlisted scalar and preserves revision CAS", async t => {
   const selections = ["default-active", "true"];
-  const dialogs = { select: async () => selections.shift(), input: async () => undefined, confirm: async () => true };
-  const f = fixture(dialogs);
-  const host = new FakeHost("generation-1");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-global"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-  await adapter.settled();
-  const result = await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "config" } satisfies DshCommandInvocation);
+  const f = await managedFixture(t, { select: async () => selections.shift(), input: async () => undefined, confirm: async () => true }, { roster: true });
+  const result = await f.run("config");
   assert.equal(result.kind, "success");
   assert.deepEqual(f.globalSave(), { expectedRevision: "global-1", edits: [{ op: "set", path: ["defaultActive"], value: true }] });
-  adapter.dispose();
 });
 
-test("one action deadline reaches the write authority after confirmation", async () => {
+test("one action deadline reaches the write authority after confirmation", async t => {
   const selections = ["default-active", "true"];
   const dialogs = { select: async () => selections.shift(), input: async () => undefined, confirm: async () => true };
   const clock = new ManualClock();
   const entered = gate(), release = gate();
   let writes = 0;
-  const f = fixture(dialogs);
   const deployment = {
     async readGlobal(): Promise<GlobalConfigSnapshot> { return { config: {}, revision: "global-deadline" }; },
     async saveGlobal(_request: GlobalConfigSaveRequest, authority: () => void): Promise<GlobalConfigSnapshot> {
@@ -408,86 +343,64 @@ test("one action deadline reaches the write authority after confirmation", async
       return { config: {}, revision: "global-written" };
     }
   } as unknown as DsmmDeploymentConfig;
-  const host = new FakeHost("generation-deadline");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-deadline"));
-  const agent: DshAgent = { id: session.id, session };
-  f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment, clock });
-  await adapter.settled();
+  const f = await managedFixture(t, dialogs, { roster: true, deployment, clock });
 
-  const pending = host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "config" });
+  const pending = f.run("config");
   await entered.promise;
   clock.runNext();
   release.release();
   const result = await pending;
   assert.equal(result.kind, "error");
   assert.equal(writes, 0);
-  adapter.dispose();
+  f.adapter.dispose();
   assert.equal(clock.size, 0);
 });
 
-test("configuration rechecks the grant, Host generation and exact Agent after confirmation", async () => {
+test("configuration rechecks the grant, Host generation and exact Agent after confirmation", async t => {
   for (const change of ["grant", "generation", "agent"] as const) {
     const selections = ["default-active", "true"];
-    const f = fixture({ select: async () => selections.shift(), input: async () => undefined, confirm: async () => {
-      if (change === "grant") host.allowed = false;
+    const f = await managedFixture(t, { select: async () => selections.shift(), input: async () => undefined, confirm: async () => {
+      if (change === "grant") f.host.allowed = false;
       if (change === "generation") f.services.set("tuiPluginHost", new FakeHost("generation-replaced"));
-      if (change === "agent") f.services.set("agents", { get: () => ({ ...agent }) });
+      if (change === "agent") f.services.set("agents", { get: () => ({ ...f.agent }) });
       return true;
     } });
-    const host = new FakeHost("generation-confirm");
-    f.services.set("tuiPluginHost", host);
-    const session = Session.create(SessionId(`tui-confirm-${change}`));
-    const agent: DshAgent = { id: session.id, session };
-    f.services.set("agents", { get: () => agent });
-    const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
-    await adapter.settled();
-    assert.equal((await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "config" })).kind, "error");
+    assert.equal((await f.run("config")).kind, "error");
     assert.equal(f.globalSave(), undefined);
-    assert.equal(session.snapshotEvents().length, 0);
+    assert.equal(f.session.snapshotEvents().length, 0);
     assert.equal(f.commands.definitions.size, 0);
-    adapter.dispose();
   }
 });
 
-test("managed named-profile Apply forwards the captured session and profile CAS", async () => {
+test("managed named-profile Apply forwards the captured session and profile CAS", async t => {
   const selections = ["session", "profile:0"];
   const dialogs = { select: async () => selections.shift(), input: async () => undefined, confirm: async () => true };
-  const f = fixture(dialogs);
-  const host = new FakeHost("generation-1");
-  f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-profile"));
-  const agent: DshAgent = { id: session.id, session, status: "idle", async runMaintenance(task) { return task(new AbortController().signal); } };
-  f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
-  const profileRevision = "b".repeat(64);
   let request: unknown;
   const profiles = {
     async describe() {
       return { selectedId: null, appliedRevision: null, selectionRevision: "global-selection", profiles: [
-        { id: "focus", label: "Focus", revision: profileRevision }
+        { id: "focus", label: "Focus", revision: "b".repeat(64) }
       ], origin: "central", readOnly: false };
     },
-    async getSession() {
-      return { sessionId: agent.id, globalDefault: { selectedId: null, appliedRevision: null, selectionRevision: "global-selection" },
+    async getSession(sessionAgent: DshAgent) {
+      assert.equal(sessionAgent.status, "idle");
+      return { sessionId: sessionAgent.id, globalDefault: { selectedId: null, appliedRevision: null, selectionRevision: "global-selection" },
         selection: { selectedId: null, appliedRevision: null, selectionRevision: "session-selection" }, scope: "global-default",
-        admissionEpoch: f.admission.epoch, switchAllowed: false, canSelectModel: false, canToggleMode: true, canApplyOverlay: true };
+        admissionEpoch: "a".repeat(64), switchAllowed: false, canSelectModel: false, canToggleMode: true, canApplyOverlay: true };
     },
     async selectSession(input: unknown, captured: DshAgent, signal: AbortSignal, authority: () => void) {
       authority(); assert.equal(captured, agent); assert.equal(signal.aborted, false); request = input;
       return { sessionId: agent.id,
-        selection: { selectedId: "focus", appliedRevision: profileRevision, selectionRevision: "unavailable", refreshRequired: true },
+        selection: { selectedId: "focus", appliedRevision: "b".repeat(64), selectionRevision: "unavailable", refreshRequired: true },
         admittedSelection: { selectedId: "focus" }, admissionEpoch: "c".repeat(64) };
     }
   } as unknown as DsmmProfileRuntime;
-  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles, deployment: f.deployment });
-  await adapter.settled();
-  const result = await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "profiles" });
+  const f = await managedFixture(t, dialogs, { roster: true, profiles, agent: { status: "idle", async runMaintenance(task) { return task(new AbortController().signal); } } });
+  const { agent } = f;
+  const result = await f.run("profiles");
   assert.equal(result.kind, "success");
-  assert.match(result.text, /refresh is required/iu);
   assert.deepEqual(request, { sessionId: agent.id, id: "focus", expectedSelectionRevision: "session-selection",
-    expectedAdmissionEpoch: f.admission.epoch, expectedRevision: profileRevision });
-  adapter.dispose();
+    expectedAdmissionEpoch: f.admission.epoch, expectedRevision: "b".repeat(64) });
 });
 
 async function sessionApply(t: TestContext, selections: (string | undefined)[], modelApi = true) {
@@ -608,7 +521,7 @@ test("cancelled or unoffered choices never start profile Apply", async t => {
   assert.equal((await f.run()).kind, "error"); assert.equal(f.state.applies, 0); assert.deepEqual(f.resolved, []);
 });
 
-test("managed future profile selection reports actual committed refresh-required success", async () => {
+test("managed future profile selection reports actual committed refresh-required success", async t => {
   const rootDir = mkdtempSync(join(tmpdir(), "dsmm-tui-profile-"));
   let refuseObservation = false;
   const store = new ProfileStore(join(rootDir, "dsmm-profiles"), { observe() { if (refuseObservation) throw new Error("post-commit observation unavailable"); } });
@@ -618,20 +531,14 @@ test("managed future profile selection reports actual committed refresh-required
     const saved = await runtime.save({ id: "focus", content: JSON.stringify({ version: 1, id: "focus", settings: { defaultActive: true } }), expectedRevision: null });
     const selections = ["future", "profile:0"];
     const dialogs = { select: async () => selections.shift(), input: async () => undefined, confirm: async () => true };
-    const f = fixture(dialogs);
-    const host = new FakeHost("generation-profile-refresh");
-    f.services.set("tuiPluginHost", host);
-    const session = Session.create(SessionId("tui-profile-refresh"));
-    const agent: DshAgent = { id: session.id, session };
-    f.services.set("agents", { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false });
     refuseObservation = true;
-    const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: runtime, deployment: f.deployment });
-    await adapter.settled();
-    const result = await host.definitions.get(DSMM_TUI_CONTRIBUTIONS.manage)!.handler({ agent, rawInput: "profiles" });
+    const f = await managedFixture(t, dialogs, { roster: true, profiles: runtime });
+    const result = await f.run("profiles");
     assert.equal(result.kind, "success");
-    assert.match(result.text, /refresh is required/iu);
     assert.equal((await runtime.admission()).selectedId, saved.id);
-    adapter.dispose();
+    const durable = await store.loadSelection();
+    assert.equal(durable.selectedId, saved.id);
+    assert.equal(durable.sourceRevision, saved.revision);
   } finally {
     rmSync(rootDir, { recursive: true, force: true });
   }

@@ -60,7 +60,7 @@ test("fixture Hosts isolate default preset roots without relocating shared profi
   }
 });
 
-test("A regression: actual Agent scope-only assembly resolves common without context.agent", async () => {
+test("Agent scope-only assembly resolves the common section without context.agent", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true });
   try {
     const agent = await f.create({ agentPreset: "standard" });
@@ -150,7 +150,7 @@ test("ordinary mode-off with unset locale falls back without an empty DSMM block
   } finally { await f.dispose(); }
 });
 
-test("A regression: ordinary active native request never assembles bundled skill bodies", async () => {
+test("ordinary active native request assembles the common section without bundled skill bodies", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true });
   try {
     const agent = await f.create({ agentPreset: "standard" });
@@ -298,7 +298,10 @@ async function providerFixture() {
   return { ...f, agent, view, provider, settings, reads: () => reads, holdRead(fn: (() => Promise<void>) | undefined) { beforeRead = fn; } };
 }
 
-for (const name of ["report-fidelity", "avoid-ai-slop"] as const) test(`${name} native catalog lists metadata and gets the packaged body on demand`, async () => {
+const bundledSkill = "avoid-ai-slop";
+
+test(`${bundledSkill} native catalog lists metadata and gets the packaged body on demand`, async () => {
+  const name = bundledSkill;
   const f = await providerFixture();
   try {
     const catalog = await f.ctx.skills.snapshot(f.view);
@@ -371,7 +374,8 @@ test("another isolated native registry cannot permanently poison cached bundled 
   } finally { barrier.release(); await f.dispose(); }
 });
 
-for (const name of ["brainstorming", "avoid-ai-slop"] as const) test(`${name} ancestor project winner add/remove/add beats Agent rank600; policy and resourceBase cannot be bypassed`, async () => {
+test(`${bundledSkill} ancestor project winner add/remove/add beats Agent rank600; policy and resourceBase cannot be bypassed`, async () => {
+  const name = bundledSkill;
   const f = await providerFixture();
   try {
     let project = false, invalidate!: () => void, lists = 0;
@@ -394,7 +398,8 @@ for (const name of ["brainstorming", "avoid-ai-slop"] as const) test(`${name} an
   } finally { await f.dispose(); }
 });
 
-for (const name of ["brainstorming", "avoid-ai-slop"] as const) test(`${name} preset-layer cwd-specific winner affects only its session; invocation-disabled project cannot use bundled fallback`, async () => {
+test(`${bundledSkill} preset-layer cwd-specific winner affects only its session; invocation-disabled project cannot use bundled fallback`, async () => {
+  const name = bundledSkill;
   const f = await nativeRoutingFixture({ roles: { ...noRoles, "dsmm-orchestrator": true }, defaultActive: true }, { nativePresets: true, spawn: false, managedRuntime: true });
   const sdk = createRequire(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-tool-skill"));
   try {

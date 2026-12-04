@@ -189,106 +189,67 @@ test("configured-root actual route stays unknown before a request and then follo
     { provider: "native", model: "unused-baseline", family: "unknown" });
 });
 
-test("status formatter renders the exact bounded Deepwork summary with DW role labels", () => {
-  const formatted = formatDsmmStatus(createFormatterFixture());
-
-  assert.equal(formatted, [
-    "Deepwork status",
-    "Mode: inactive (deepwork)",
-    "Scope: DW Reviewer preset",
-    "Workflow policy: risk-based",
-    "Route: deepseek-official/deepseek-v4-pro [deepseek]",
-    "Role policy: DW Reviewer; strategy=startup-lock; primary=inherit; fallbacks=global; retries=3; threshold=3; switches=2",
-    "Reasoning: current=high",
-    "Runtime recovery: enabled; applies=yes; fallbacks=2; max attempts=2",
-    "Idle continuation: disabled; max=3",
-    "Effective settings: use /dsmm-status json for the normalized snapshot"
-  ].join("\n"));
-  assert.equal(formatted.split("\n").length, 10);
-  assert.equal(formatted.endsWith("\n"), false);
-  for (const excluded of [
-    "DISTINCTIVE_IDLE_PROMPT",
-    "agent-preset/selected",
-    "stack=provider-error",
-    "failure-body",
-    "credential=secret-token",
-    "effectiveSettings",
-    "{\""
-  ]) {
-    assert.equal(formatted.includes(excluded), false, excluded);
+test("status formatter renders the exact bounded Deepwork summary for preset, inactive and generic scopes", () => {
+  const fixture = createFormatterFixture();
+  const rateLimit = { ...fixture.effectiveSettings.runtimePolicy.rateLimit };
+  const rows: Array<[Partial<DsmmStatusSnapshot>, string[]]> = [
+    [{}, [
+      "Deepwork status",
+      "Mode: inactive (deepwork)",
+      "Scope: DW Reviewer preset",
+      "Workflow policy: risk-based",
+      "Route: deepseek-official/deepseek-v4-pro [deepseek]",
+      "Role policy: DW Reviewer; strategy=startup-lock; primary=inherit; fallbacks=global; retries=3; threshold=3; switches=2",
+      "Reasoning: current=high",
+      "Runtime recovery: enabled; applies=yes; fallbacks=2; max attempts=2",
+      "Idle continuation: disabled; max=3",
+      "Effective settings: use /dsmm-status json for the normalized snapshot"
+    ]],
+    [{ mode: { name: "deepwork", active: false, dsmmPreset: false, inScope: false }, route: { family: "unknown" },
+      runtimeRecovery: { enabled: false, applies: false, fallbackRouteCount: 0, maxFallbackAttempts: 0, idleContinuation: { enabled: false, maxContinuations: 3 } },
+      rolePolicy: { applies: false, fallbackRoutes: [], fallbackSource: "disabled", strategy: "startup-lock", rateLimit } }, [
+      "Deepwork status",
+      "Mode: inactive (deepwork)",
+      "Scope: out of scope",
+      "Workflow policy: risk-based",
+      "Route: unavailable/unavailable [unknown]",
+      "Role policy: none; strategy=startup-lock; primary=inherit; fallbacks=disabled; retries=3; threshold=3; switches=2",
+      "Reasoning: current=provider default",
+      "Runtime recovery: disabled; applies=no; fallbacks=0; max attempts=0",
+      "Idle continuation: disabled; max=3",
+      "Effective settings: use /dsmm-status json for the normalized snapshot"
+    ]],
+    [{ mode: { name: "deepwork", active: true, dsmmPreset: false, inScope: true }, route: { provider: "openai", model: "gpt-5.6", family: "gpt" },
+      rolePolicy: { role: "dsmm-orchestrator", applies: false, fallbackRoutes: fixture.rolePolicy.fallbackRoutes, fallbackSource: "global", strategy: "startup-lock", rateLimit } }, [
+      "Deepwork status",
+      "Mode: active (deepwork)",
+      "Scope: active deepwork",
+      "Workflow policy: risk-based",
+      "Route: openai/gpt-5.6 [gpt]",
+      "Role policy: DW Orchestrator; strategy=startup-lock; primary=inherit; fallbacks=global; retries=3; threshold=3; switches=2",
+      "Reasoning: current=provider default",
+      "Runtime recovery: enabled; applies=yes; fallbacks=2; max attempts=2",
+      "Idle continuation: disabled; max=3",
+      "Effective settings: use /dsmm-status json for the normalized snapshot"
+    ]]
+  ];
+  for (const [row, expected] of rows) {
+    const formatted = formatDsmmStatus({ ...fixture, ...row });
+    assert.equal(formatted, expected.join("\n"));
+    assert.equal(formatted.split("\n").length, 10);
+    assert.equal(formatted.endsWith("\n"), false);
+    for (const excluded of [
+      "DISTINCTIVE_IDLE_PROMPT",
+      "agent-preset/selected",
+      "stack=provider-error",
+      "failure-body",
+      "credential=secret-token",
+      "effectiveSettings",
+      "{\""
+    ]) {
+      assert.equal(formatted.includes(excluded), false, excluded);
+    }
   }
-});
-
-test("status formatter uses unavailable and not-applicable labels for ordinary inactive sessions", () => {
-  const fixture = createFormatterFixture();
-  const formatted = formatDsmmStatus({
-    ...fixture,
-    mode: {
-      name: "deepwork",
-      active: false,
-      dsmmPreset: false,
-      inScope: false
-    },
-    route: {
-      family: "unknown"
-    },
-    runtimeRecovery: {
-      enabled: false,
-      applies: false,
-      fallbackRouteCount: 0,
-      maxFallbackAttempts: 0,
-      idleContinuation: {
-        enabled: false,
-        maxContinuations: 3
-      }
-    },
-    rolePolicy: { applies: false, fallbackRoutes: [], fallbackSource: "disabled", strategy: "startup-lock", rateLimit: { ...fixture.effectiveSettings.runtimePolicy.rateLimit } }
-  });
-
-  assert.equal(formatted, [
-    "Deepwork status",
-    "Mode: inactive (deepwork)",
-    "Scope: out of scope",
-    "Workflow policy: risk-based",
-    "Route: unavailable/unavailable [unknown]",
-    "Role policy: none; strategy=startup-lock; primary=inherit; fallbacks=disabled; retries=3; threshold=3; switches=2",
-    "Reasoning: current=provider default",
-    "Runtime recovery: disabled; applies=no; fallbacks=0; max attempts=0",
-    "Idle continuation: disabled; max=3",
-    "Effective settings: use /dsmm-status json for the normalized snapshot"
-  ].join("\n"));
-});
-
-test("status formatter identifies active generic deepwork from snapshot scope", () => {
-  const fixture = createFormatterFixture();
-  const formatted = formatDsmmStatus({
-    ...fixture,
-    mode: {
-      name: "deepwork",
-      active: true,
-      dsmmPreset: false,
-      inScope: true
-    },
-    route: {
-      provider: "openai",
-      model: "gpt-5.6",
-      family: "gpt"
-    },
-    rolePolicy: { role: "dsmm-orchestrator", applies: false, fallbackRoutes: fixture.rolePolicy.fallbackRoutes, fallbackSource: "global", strategy: "startup-lock", rateLimit: { ...fixture.effectiveSettings.runtimePolicy.rateLimit } }
-  });
-
-  assert.equal(formatted, [
-    "Deepwork status",
-    "Mode: active (deepwork)",
-    "Scope: active deepwork",
-    "Workflow policy: risk-based",
-    "Route: openai/gpt-5.6 [gpt]",
-    "Role policy: DW Orchestrator; strategy=startup-lock; primary=inherit; fallbacks=global; retries=3; threshold=3; switches=2",
-    "Reasoning: current=provider default",
-    "Runtime recovery: enabled; applies=yes; fallbacks=2; max attempts=2",
-    "Idle continuation: disabled; max=3",
-    "Effective settings: use /dsmm-status json for the normalized snapshot"
-  ].join("\n"));
 });
 
 test("status snapshot reports an inactive ordinary session without a route", () => {
@@ -304,52 +265,18 @@ test("status snapshot reports an inactive ordinary session without a route", () 
 
   const snapshot = createDsmmStatusSnapshot({ agent, settings, modeActive: false });
 
-  assert.deepEqual(snapshot, {
-    version: DSMM_STATUS_VERSION,
-    mode: {
-      name: "deepwork",
-      active: false,
-      dsmmPreset: false,
-      inScope: false
-    },
-    route: {
-      family: "unknown"
-    },
-    rolePolicy: { applies: false, fallbackRoutes: [], fallbackSource: "disabled", strategy: "startup-lock", rateLimit: { ...settings.runtimePolicy.rateLimit } },
-    runtimeRecovery: {
-      enabled: true,
-      applies: false,
-      fallbackRouteCount: 0,
-      maxFallbackAttempts: 4,
-      idleContinuation: {
-        enabled: true,
-        maxContinuations: 2
-      }
-    },
-    effectiveSettings: { ...settings, runtimeRecovery: { ...settings.runtimeRecovery, idleContinuation: { ...settings.runtimeRecovery.idleContinuation, prompt: "<configured>" } }, lsp: { ...settings.lsp, command: "<configured>", args: ["<configured>"] } }
-  });
+  assert.deepEqual(snapshot.mode, { name: "deepwork", active: false, dsmmPreset: false, inScope: false });
+  assert.deepEqual(snapshot.route, { family: "unknown" });
+  assert.deepEqual(snapshot.runtimeRecovery, { enabled: true, applies: false, fallbackRouteCount: 0, maxFallbackAttempts: 4, idleContinuation: { enabled: true, maxContinuations: 2 } });
+  assert.equal(snapshot.rolePolicy.applies, false);
+  assert.equal(snapshot.effectiveSettings.runtimeRecovery.idleContinuation.prompt, "<configured>");
+  assert.deepEqual([snapshot.effectiveSettings.lsp.command, snapshot.effectiveSettings.lsp.args], ["<configured>", ["<configured>"]]);
   assert.equal(appended(), 0);
 });
 
-test("status snapshot reports active generic deepwork with the observed model family", () => {
-  const { agent } = createAgent({ provider: "openai", model: "gpt-5.6" });
-  const snapshot = createDsmmStatusSnapshot({ agent, settings: DEFAULT_DSMM_SETTINGS, modeActive: true });
-
-  assert.deepEqual(snapshot.mode, {
-    name: "deepwork",
-    active: true,
-    dsmmPreset: false,
-    inScope: true
-  });
-  assert.deepEqual(snapshot.route, {
-    provider: "openai",
-    model: "gpt-5.6",
-    family: "gpt"
-  });
-});
-
-test("status classifies the complete observed model and leaves native route and effort intact", () => {
+test("status snapshot classifies the complete observed model and leaves native route and effort intact", () => {
   for (const [provider, model, family] of [
+    ["openai", "gpt-5.6", "gpt"],
     ["google", "auto-gpt/6.1/sol", "gpt"], ["codex", "gpt-5.6", "gpt"],
     ["gateway", "prefix-gpt-5.6-codex-fast", "codex"], ["anthropic", "group/glm-5.3-1m", "glm"],
     ["moonshot", "auto-gemini-4-pro", "gemini"], ["gateway", "claude-opus-5-gpt-6-codex", "claude"],
@@ -362,6 +289,7 @@ test("status classifies the complete observed model and leaves native route and 
     const route = Object.freeze({ provider, model, reasoningEffort: "low" });
     const { agent, appended } = createAgent({ provider: "openai", model: "gpt-5.6", requestHeader: () => ({ config: route }) });
     const snapshot = createDsmmStatusSnapshot({ agent, settings: DEFAULT_DSMM_SETTINGS, modeActive: true });
+    assert.deepEqual(snapshot.mode, { name: "deepwork", active: true, dsmmPreset: false, inScope: true });
     assert.deepEqual(snapshot.route, { provider, model, family, currentReasoningEffort: "low" });
     assert.deepEqual(route, { provider, model, reasoningEffort: "low" });
     assert.equal(appended(), 0);
@@ -515,23 +443,12 @@ test("effective settings are an exhaustive defensive copy with private paths and
   assert.equal(settings.lsp.command, "C:/PRIVATE_LSP_SENTINEL/private-server.exe", "runtime settings are not redacted in place");
   assert.deepEqual(settings.lsp.args, ["--config=C:/PRIVATE_LSP_SENTINEL/config.json", "PRIVATE_PARAMETER_SENTINEL"]);
   assert.notEqual(copy, settings);
-  assert.notEqual(copy.modelParameters, settings.modelParameters);
-  assert.notEqual(copy.skills, settings.skills);
-  assert.notEqual(copy.roles, settings.roles);
-  assert.notEqual(copy.presets, settings.presets);
-  assert.notEqual(copy.workflow, settings.workflow);
-  assert.notEqual(copy.guards, settings.guards);
-  assert.notEqual(copy.guards.toolOutputTruncation, settings.guards.toolOutputTruncation);
-  assert.notEqual(copy.guards.questionLabelHelper, settings.guards.questionLabelHelper);
-  assert.notEqual(copy.runtimeRecovery, settings.runtimeRecovery);
-  assert.notEqual(copy.runtimeRecovery.retryOnStatusCodes, settings.runtimeRecovery.retryOnStatusCodes);
-  assert.notEqual(copy.runtimeRecovery.retryOnCodes, settings.runtimeRecovery.retryOnCodes);
-  assert.notEqual(copy.runtimeRecovery.fallbackRoutes, settings.runtimeRecovery.fallbackRoutes);
-  assert.notEqual(copy.runtimeRecovery.fallbackRoutes[0], settings.runtimeRecovery.fallbackRoutes[0]);
-  assert.notEqual(copy.runtimeRecovery.idleContinuation, settings.runtimeRecovery.idleContinuation);
-  assert.notEqual(copy.lsp, settings.lsp);
-  assert.notEqual(copy.lsp.args, settings.lsp.args);
-  assert.notEqual(copy.lsp.env, settings.lsp.env);
+  for (const path of [["modelParameters"], ["skills"], ["roles"], ["presets"], ["workflow"], ["guards"], ["guards", "toolOutputTruncation"], ["guards", "questionLabelHelper"],
+    ["runtimeRecovery"], ["runtimeRecovery", "retryOnStatusCodes"], ["runtimeRecovery", "retryOnCodes"], ["runtimeRecovery", "fallbackRoutes"], ["runtimeRecovery", "fallbackRoutes", "0"],
+    ["runtimeRecovery", "idleContinuation"], ["lsp"], ["lsp", "args"], ["lsp", "env"]]) {
+    const at = (source: unknown) => path.reduce((value, key) => (value as Record<string, unknown>)[key], source);
+    assert.notEqual(at(copy), at(settings), path.join("."));
+  }
 
   settings.skills.brainstorming = true;
   settings.modelParameters.passthrough = true;
@@ -589,12 +506,11 @@ test("status copies independent role strategy, nested retry overrides and scoped
     assert.equal(snapshot.rolePolicy.fallbackSource, "role");
     assert.deepEqual(snapshot.admission, { profile: admission.profile, epoch: admission.epoch, scope: admission.scope });
     assert.notEqual(snapshot.admission!.profile, admission.profile);
-    assert.notEqual(snapshot.effectiveSettings.runtimePolicy, settings.runtimePolicy);
-    assert.notEqual(snapshot.effectiveSettings.runtimePolicy.rateLimit, settings.runtimePolicy.rateLimit);
-    assert.notEqual(snapshot.effectiveSettings.roleRouting["dsmm-reviewer"]!.rateLimit, settings.roleRouting["dsmm-reviewer"]!.rateLimit);
-    assert.notEqual(snapshot.rolePolicy.runtimeState, runtimeState);
-    assert.notEqual(snapshot.rolePolicy.runtimeState!.rateLimit, runtimeState.rateLimit);
-    assert.notEqual(snapshot.rolePolicy.runtimeState!.route, runtimeState.route);
+    const reviewerRate = snapshot.effectiveSettings.roleRouting["dsmm-reviewer"]!.rateLimit, state = snapshot.rolePolicy.runtimeState!;
+    for (const [copied, source] of [
+      [snapshot.effectiveSettings.runtimePolicy, settings.runtimePolicy], [snapshot.effectiveSettings.runtimePolicy.rateLimit, settings.runtimePolicy.rateLimit],
+      [reviewerRate, settings.roleRouting["dsmm-reviewer"]!.rateLimit], [state, runtimeState], [state.rateLimit, runtimeState.rateLimit], [state.route, runtimeState.route]
+    ] as const) assert.notEqual(copied, source);
     admission.profile.id = "changed";
     settings.runtimePolicy.rateLimit.maxRetries = 0;
     settings.roleRouting["dsmm-reviewer"]!.rateLimit!.maxRetries = 9;

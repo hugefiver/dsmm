@@ -32,13 +32,9 @@ import type { DsmmProfileRuntime } from "../src/profile-runtime.ts";
 import type { DshAgent } from "../src/dsh-types.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 import { mountPermissionHostCore, permissionHostProfile, waitForPermissionHost } from "./permission-host-fixture.ts";
+import { deferred } from "./permission-fixture.ts";
 
 useIsolatedDshEnvironment();
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>(fulfill => { resolve = fulfill; });
-  return { promise, resolve };
-}
 const sdk = createRequire(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-tools"));
 const { ApprovalService, setApprovalPolicy } = await import(pathToFileURL(sdk.resolve("@deepseek-ai/dsh-user-approval")).href);
 const { FileSystem, FsError } = await import(pathToFileURL(sdk.resolve("@deepseek-ai/dsh-fs")).href);

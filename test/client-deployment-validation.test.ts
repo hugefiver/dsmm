@@ -188,16 +188,21 @@ test("Global validation uses the effective native profile even without an owned 
   } finally { f.controller.dispose(); }
 });
 
-test("Sparse primary edits still require a complete effective route before saving", async () => {
-  for (const advanced of [false, true]) {
-    const f = fixture({}, {});
-    try {
-      await f.controller.refresh();
-      const routing = { "dsmm-reviewer": { primary: { provider: "fixture" } } };
-      if (advanced) advancedInput(f.controller, f.remote)(JSON.stringify(routing)); else f.controller.edit(["roleRouting"], routing);
-      await f.controller.save(); assert.equal(f.writes.length, 0); assert.equal(f.controller.getSnapshot().dirty, true);
-      if (advanced) assert.deepEqual(f.controller.getSnapshot().draft, {}); else assert.equal(f.controller.getSnapshot().issue, "validation");
-    } finally { f.controller.dispose(); }
+test("Sparse or malformed primary edits require a complete effective route before saving", async () => {
+  const native = { roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "review" } } } };
+  for (const [profile, primary] of [
+    [{}, { provider: "fixture" }], [native, { provider: "  " }], [native, { model: 42 }], [native, { headers: "route" }]
+  ] as const) {
+    for (const advanced of [false, true]) {
+      const f = fixture({}, structuredClone(profile) as Record<string, unknown>);
+      try {
+        await f.controller.refresh();
+        const routing = { "dsmm-reviewer": { primary } };
+        if (advanced) advancedInput(f.controller, f.remote)(JSON.stringify(routing)); else f.controller.edit(["roleRouting"], routing);
+        await f.controller.save(); assert.equal(f.writes.length, 0); assert.equal(f.controller.getSnapshot().dirty, true);
+        if (advanced) assert.deepEqual(f.controller.getSnapshot().draft, {}); else assert.equal(f.controller.getSnapshot().issue, "validation");
+      } finally { f.controller.dispose(); }
+    }
   }
 });
 
@@ -208,22 +213,6 @@ test("Global advanced inheritance removes only the explicit layer without materi
     assert.equal(f.controller.getSnapshot().saved, true); assert.deepEqual(f.controller.getSnapshot().draft, {});
     assert.deepEqual(f.writes, [{ expectedRevision: "g0", edits: [{ op: "unset", path: ["roleRouting"] }] }]);
   } finally { f.controller.dispose(); }
-});
-
-test("Native precedence cannot conceal malformed sparse editor grammar", async () => {
-  const native = { roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "review" } } } };
-  for (const primary of [{ provider: "  " }, { model: 42 }, { headers: "route" }]) {
-    for (const advanced of [false, true]) {
-      const f = fixture({}, native);
-      try {
-        await f.controller.refresh();
-        const routing = { "dsmm-reviewer": { primary } };
-        if (advanced) advancedInput(f.controller, f.remote)(JSON.stringify(routing)); else f.controller.edit(["roleRouting"], routing);
-        await f.controller.save(); assert.equal(f.writes.length, 0); assert.equal(f.controller.getSnapshot().dirty, true);
-        if (advanced) assert.deepEqual(f.controller.getSnapshot().draft, {}); else assert.equal(f.controller.getSnapshot().issue, "validation");
-      } finally { f.controller.dispose(); }
-    }
-  }
 });
 
 test("Global advanced validation applies native routes after the draft and keeps fallback arrays complete", async () => {

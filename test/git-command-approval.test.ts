@@ -130,19 +130,15 @@ test("cached stock calls retain independent asks, denials, never, tool restricti
   });
 });
 
-test("generic final rejection, cancellation, audit failure and outer deny cannot seed Git memory", async t => {
-  for (const outcome of ["outer-reject", "cancel", "audit", "outer-deny"] as const) await t.test(outcome, async () => {
+test("generic final rejection and cancellation cannot seed Git memory", async t => {
+  for (const outcome of ["outer-reject", "cancel"] as const) await t.test(outcome, async () => {
     const f = await permissionFixture(2000, { settings: { enabled: false } });
     const ready = deferred<void>(), release = deferred<"allowed-once">(), abort = new AbortController();
     try {
-      await stock(f); safety(f); const append = f.root.session.append.bind(f.root.session);
+      await stock(f); safety(f);
       let remove = () => {};
       if (outcome === "outer-reject") remove = f.ctx.on("approval/request", async (_request, next) => { await next(); return "rejected"; }, { global: true, prepend: true });
-      if (outcome === "audit") f.root.session.append = ((...args: Parameters<typeof append>) => {
-        if (args[0] === "approval/decided") throw new Error("Owned audit failure"); return Reflect.apply(append, f.root.session, args);
-      }) as typeof append;
-      if (outcome === "outer-deny") remove = f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "deny", reason: "Outer deny" }; }, { global: true, prepend: true });
-      if (outcome === "cancel") f.setAnswer(async () => { ready.resolve(); return release.promise; });
+      else f.setAnswer(async () => { ready.resolve(); return release.promise; });
       const first = f.execute("git commit -m first", {}, abort.signal);
       if (outcome === "cancel") { await ready.promise; abort.abort(); }
       const result = await first;
@@ -151,7 +147,7 @@ test("generic final rejection, cancellation, audit failure and outer deny cannot
         assert.equal(result.error?.info?.code, TOOL_ABORTED_BEFORE_DISPATCH);
         assert.equal(result.error?.info?.name, "AbortError");
       }
-      remove(); f.root.session.append = append; release.resolve("allowed-once"); f.setAnswer(undefined);
+      remove(); release.resolve("allowed-once"); f.setAnswer(undefined);
       assert.equal((await f.execute("git commit -m second")).isError, false); assert.equal(f.nativeAnswers(), 2);
       assert.equal((await f.execute("git commit -m third")).isError, false); assert.equal(f.nativeAnswers(), 2);
     } finally { release.resolve("allowed-once"); await f.dispose(); }

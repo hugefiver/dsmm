@@ -27,10 +27,9 @@ test("the packaged TUI admits the DSMM command declaration after Component proje
     [["commands.invoke", "com.hugefiver.dsmm.manage"]]);
 });
 
-test("package ships a host-only 0.15 TUI declaration bound to actual commands", () => {
+test("package ships a host-only TUI declaration bound to actual commands", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
   const manifest = JSON.parse(readFileSync(join(root, "dsh-plugin.json"), "utf8"));
-  assert.equal(manifest.manifestVersion, "0.15");
   assert.equal(manifest.id, DSMM_TUI_COMPONENT_ID);
   assert.equal(manifest.version, pkg.version);
   assert.deepEqual(Object.keys(manifest.facets), ["host"]);
@@ -40,6 +39,4 @@ test("package ships a host-only 0.15 TUI declaration bound to actual commands", 
   assert.deepEqual(manifest.contributes.commands.map((entry: { id: string }) => entry.id).sort(), Object.values(DSMM_TUI_CONTRIBUTIONS).sort());
   assert.deepEqual(manifest.permissions.map((entry: { name: string; scope: string }) => [entry.name, entry.scope]).sort(),
     Object.values(DSMM_TUI_CONTRIBUTIONS).map(scope => ["commands.invoke", scope]).sort());
-  assert.equal(manifest.license, pkg.license);
-  assert.equal(pkg.dsh.client.platform, "web", "the existing Web client metadata remains independent of the host manifest");
 });

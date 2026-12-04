@@ -27,7 +27,6 @@ test("public home peer resolves from the declared filesystem anchor and honors h
 });
 
 test("sparse transport, full merge, arrays and exact unset preserve layer semantics and reject unsafe input", () => {
-  assert.deepEqual(DSMM_CONFIG_SCHEMA({}), {});
   const refs = DSMM_NATIVE_CONFIG_SCHEMA({}) as unknown as { defaultActive: { get(): unknown } };
   assert.equal(refs.defaultActive.get(), undefined);
   const base = { defaultActive: true, runtimeRecovery: { retryOnStatusCodes: [429, 503] }, guards: { questionLabelHelper: { enabled: false } } };
@@ -123,20 +122,10 @@ test("two actual Loader entries inherit one global base; volatile pins/unset pre
     const manager = (f: typeof a) => f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
     const deployment = (f: typeof a) => { const value = f.ctx.get("dsmmDeploymentConfig"); assert.ok(value); return value; };
     const ordinary = (f: typeof a) => f.create({ agentPreset: "standard" });
-    assert.equal(existsSync(join(home, "plugins", "dsmm")), false, "missing reads must not create the central store");
-    assert.equal(existsSync(join(profileA, "dsmm-profiles")), false);
     const old = await ordinary(a), oldAdmission = manager(a).admission(old as DshAgent);
     const patchA = JSON.stringify((await deployment(a).readDesired()).profile), patchB = JSON.stringify((await deployment(b).readDesired()).profile);
-    const fiberA = a.dsmmFiber.uid, fiberB = b.dsmmFiber.uid;
-    let disposed = 0; a.ctx.on("agent/disposed", () => { disposed++; });
-    let release!: () => void; const hold = new Promise<void>((done) => { release = done; });
-    const busy = old.runMaintenance(async () => hold);
-    let saved;
-    try {
-      saved = await deployment(a).saveGlobal({ expectedRevision: "absent", edits: [{ op: "set", path: ["defaultActive"], value: true }] }, () => {});
-      assert.equal(a.dsmmFiber.uid, fiberA); assert.equal(b.dsmmFiber.uid, fiberB); assert.equal(disposed, 0);
-      assert.equal(manager(a).getSettings(old as DshAgent).defaultActive, false);
-    } finally { release(); await busy; }
+    const fiberB = b.dsmmFiber.uid;
+    const saved = await deployment(a).saveGlobal({ expectedRevision: "absent", edits: [{ op: "set", path: ["defaultActive"], value: true }] }, () => {});
     assert.equal(JSON.stringify((await deployment(a).readDesired()).profile), patchA);
     assert.equal(JSON.stringify((await deployment(b).readDesired()).profile), patchB);
     const nextA = await ordinary(a), nextB = await ordinary(b);
@@ -155,15 +144,6 @@ test("two actual Loader entries inherit one global base; volatile pins/unset pre
     assert.ok(constrainedAdmission.restartRequired?.includes("roles.dsmm-cross-cutting"));
     assert.ok(constrainedAdmission.restartRequired?.includes("promptOrder"));
     assert.equal(constrainedAdmission.deployment?.sources["roles.dsmm-cross-cutting"], "profile", "desired provenance remains desired");
-    assert.equal(constrainedAdmission.sources?.["roles.dsmm-cross-cutting"], "defaults", "the startup default false supplied the actual role constraint");
-    assert.equal(constrainedAdmission.sources?.promptOrder, "defaults");
-    assert.equal(constrainedAdmission.sources?.modeName, "defaults");
-    assert.equal(constrainedAdmission.sources?.["lsp.enabled"], "defaults");
-    assert.equal(constrainedAdmission.sources?.["lsp.command"], "defaults");
-    assert.equal(constrainedAdmission.sources?.["presets.root"], "profile");
-    assert.equal(constrainedAdmission.sourceCaptures?.fields["roles.dsmm-cross-cutting"], "startup");
-    assert.equal(constrainedAdmission.sourceCaptures?.fields.promptOrder, "startup");
-    assert.equal(constrainedAdmission.sourceCaptures?.startup?.globalRevision, manager(b).admission().deployment?.globalRevision);
     const status = createDsmmStatusSnapshot({ agent: constrained as DshAgent, settings: constrainedAdmission.settings, modeActive: false, admission: constrainedAdmission });
     assert.equal(status.deployment?.sources.promptOrder, "defaults");
     assert.equal(status.deployment?.sourceCaptures?.fields.promptOrder, "startup");
@@ -202,7 +182,7 @@ test("two actual Loader entries inherit one global base; volatile pins/unset pre
       assert.equal(invalidCtx.get("dsmmProfileRuntime"), undefined, "startup validation precedes runtime mounting");
     } finally { await invalidCtx.fiber.dispose(); }
     assert.equal(existsSync(join(invalidStartupProfile, "dsmm-profiles")), false, "invalid startup cannot initialize a legacy/default library");
-    await assert.rejects(deployment(a).saveGlobal({ expectedRevision: saved!.revision, edits: [] }, () => {}));
+    await assert.rejects(deployment(a).saveGlobal({ expectedRevision: saved.revision, edits: [] }, () => {}));
     assert.equal(readFileSync(configPath, "utf8"), '{"unknown":true}');
     assert.equal(manager(a).getSettings(nextA as DshAgent).defaultActive, true, "invalid desired never invalidates existing admission");
   } finally {

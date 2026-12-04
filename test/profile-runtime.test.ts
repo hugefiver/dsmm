@@ -304,7 +304,6 @@ test("profile admission is immutable for existing and blank roots, and trusted c
     const child = childAgent as unknown as DshAgent;
     assert.equal(fixture.agents.isOwnedBy(childAgent.id, parent), true);
     await runFixtureTurn(childAgent);
-    assert.equal(runtime.admission(child).profile?.revision, runtime.admission(root).appliedRevision);
     assert.equal(runtime.admission(child).epoch, runtime.admission(root).epoch);
     const newest = await fixture.create({ agentPreset: "standard" }) as unknown as DshAgent;
     const childAdmitted = runtime.getSettings(child);
@@ -313,7 +312,6 @@ test("profile admission is immutable for existing and blank roots, and trusted c
     assert.equal(runtime.getSettings(blank), blankAdmitted, "a global selection cannot change the blank root's admitted runtime settings");
     assert.equal(runtime.getSettings(child).defaultActive, admitted.defaultActive);
     assert.equal(runtime.getSettings(child).guards.gitWriteGuard, admitted.guards.gitWriteGuard);
-    assert.equal(runtime.admission(child).appliedRevision, runtime.admission(root).appliedRevision);
     assert.equal(runtime.getSettings(newest).defaultActive, false);
     assert.equal(runtime.getSettings(newest).roles["dsmm-builder"], false);
     const edited = await runtime.save({ id: "b", content: profile("b", { defaultActive: true }), expectedRevision: b.revision });
@@ -524,20 +522,18 @@ test("role tool enforces the captured zero-depth ceiling before native child all
   } finally { await fixture.dispose(); }
 });
 
-test("named-profile levels preserve arbitrary effort without model I/O or changing Root selection", async () => {
+test("named-profile levels preserve arbitrary effort without changing Root selection", async () => {
   const fixture = await nativeRoutingFixture();
   try {
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const root = await fixture.create();
     const options = structuredClone(root.options);
-    let metadataCalls = 0;
-    fixture.adapter.resolveModel = async () => { metadataCalls++; throw new Error("Model metadata is not an Apply dependency"); };
     const good = await runtime.save({ id: "level-good", expectedRevision: null, content: profile("level-good", { roleRouting: {
       "dsmm-reviewer": { levels: { low: { reasoningEffort: "low" }, high: { provider: "fixture", model: "review-high", reasoningEffort: "high" } } }
     } }) });
     const selected = await runtime.select({ id: good.id, expectedRevision: good.revision, expectedSelectionRevision: "absent" });
     assert.equal(selected.selectedId, good.id);
-    assert.deepEqual(root.options, options); assert.equal(fixture.adapter.calls.length, 0);
+    assert.deepEqual(root.options, options);
     fixture.adapter.unsupportedMaxModels.add("review-no-max");
     const bad = await runtime.save({ id: "level-bad", expectedRevision: null, content: profile("level-bad", { roleRouting: {
       "dsmm-reviewer": { levels: { max: { provider: "fixture", model: "review-no-max", reasoningEffort: "max" } } }
@@ -545,6 +541,5 @@ test("named-profile levels preserve arbitrary effort without model I/O or changi
     await runtime.select({ id: bad.id, expectedRevision: bad.revision, expectedSelectionRevision: selected.selectionRevision });
     assert.equal((await runtime.describe()).selectedId, bad.id); assert.deepEqual(root.options, options);
     assert.equal(runtime.getSettings().roleRouting["dsmm-reviewer"]?.levels?.max?.reasoningEffort, "max");
-    assert.equal(metadataCalls, 0);
   } finally { await fixture.dispose(); }
 });

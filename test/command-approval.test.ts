@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { join } from "node:path";
 import * as JsonlSessionPersistence from "@deepseek-ai/dsh-session-persistence-jsonl";
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
+import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { CommandApprovals } from "../src/command-approval.ts";
 import { importPermissionRules } from "../src/permission-rules.ts";
 import type { NativeCommandEntry } from "../src/permission-settings.ts";
@@ -173,32 +174,40 @@ test("memory never answers a later widening request", async () => {
   } finally { await f.dispose(); }
 });
 
-test("a replaced token cannot borrow another live managed call binding", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: nativeCommands(entry()) } });
-  const executions: Readonly<ToolExecution>[] = [], ready = deferred<void>(), release = deferred<"allowed-once">();
-  try {
-    await f.mountManagedShell();
-    f.ctx.on("tools/pre-execute", async (exec, next) => { executions.push(exec); return next(); }, { global: true, prepend: true });
-    f.setAnswer(async () => { if (f.nativeAnswers() === 2) ready.resolve(); return release.promise; });
-    const first = f.execute(command), second = f.execute("go test -count=2 ."); await ready.promise;
-    Reflect.set(executions[0], "token", executions[1].token); release.resolve("allowed-once");
-    assert.equal((await first).isError, true); assert.equal((await second).isError, false); assert.equal(f.starts(), 1);
-  } finally { release.resolve("allowed-once"); await f.dispose(); }
+test("a replaced token cannot borrow another live managed call binding before or after the guard", async t => {
+  for (const stage of ["pre-execute", "execute"] as const) await t.test(stage, async () => {
+    const f = await permissionFixture(2000, { settings: { nativeCommands: nativeCommands(entry()) } });
+    const executions: Readonly<ToolExecution>[] = [], ready = deferred<void>(), release = deferred<"allowed-once">();
+    const cached = stage === "execute";
+    const hold = async (exec: Readonly<ToolExecution>, next: () => Promise<unknown>) => {
+      executions.push(exec); if (cached && executions.length === 2) ready.resolve(); if (cached) await release.promise; return next();
+    };
+    try {
+      await f.mountManagedShell();
+      if (cached) {
+        assert.equal((await f.execute(command)).isError, false);
+        f.ctx.on("tools/execute", hold, { global: true });
+      } else {
+        f.ctx.on("tools/pre-execute", hold, { global: true, prepend: true });
+        f.setAnswer(async () => { if (f.nativeAnswers() === 2) ready.resolve(); return release.promise; });
+      }
+      const first = f.execute(command), second = f.execute("go test -count=2 ."); await ready.promise;
+      Reflect.set(executions[0], "token", executions[1].token); release.resolve("allowed-once");
+      assert.equal((await first).isError, true); assert.equal((await second).isError, false);
+      assert.equal(f.starts(), cached ? 2 : 1);
+      if (cached) assert.equal(f.nativeAnswers(), 1);
+    } finally { release.resolve("allowed-once"); await f.dispose(); }
+  });
 });
 
-test("cached managed invocations retain the original exec binding after the guard", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: nativeCommands(entry()) } });
-  const executions: Readonly<ToolExecution>[] = [], ready = deferred<void>(), release = deferred<void>();
+test("delegated native never is not answered by its Root's configured command allow", async () => {
+  const f = await permissionFixture(2000, { settings: { nativeCommands: nativeCommands({ ...entry(), mode: "allow", sandboxMode: "danger-full-access" }) } });
   try {
-    await f.mountManagedShell(); assert.equal((await f.execute(command)).isError, false);
-    f.ctx.on("tools/execute", async (exec, next) => {
-      executions.push(exec); if (executions.length === 2) ready.resolve(); await release.promise; return next();
-    }, { global: true });
-    const first = f.execute(command), second = f.execute("go test -count=2 ."); await ready.promise;
-    Reflect.set(executions[0], "token", executions[1].token); release.resolve();
-    assert.equal((await first).isError, true); assert.equal((await second).isError, false);
-    assert.equal(f.starts(), 2); assert.equal(f.nativeAnswers(), 1);
-  } finally { release.resolve(); await f.dispose(); }
+    await f.mountManagedShell(); const child = await f.create(f.root); f.setPolicy("never", child);
+    assert.equal((await f.execute(command, {}, undefined, ToolCallId("child-owned"), child)).isError, true);
+    assert.equal(f.starts(), 0); assert.equal(f.nativeAnswers(), 0);
+    assert.equal((await f.execute(command)).isError, false); assert.equal(f.starts(), 1);
+  } finally { await f.dispose(); }
 });
 
 test("generic guard-owned memory works without managed provenance and rejects changed cached-call identity", async () => {

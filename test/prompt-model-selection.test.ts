@@ -27,139 +27,107 @@ const { BASE_DEEPWORK_PROMPT, SOURCE_ROLE_CATALOG, buildDeepworkPrompt, promptMo
 hook.deregister();
 const { DEFAULT_DSMM_SETTINGS } = await import("../src/settings.ts");
 
-test("older and unknown Kimi generations retain the existing prompt calibration", () => {
-  const syntheticNames = ["kimi-latest", "kimi.future", "kimi_future"];
-  for (const model of ["kimi", "kimi-k2", "kimi-k2-thinking", "kimi-k2.5", "kimi-k2.6", "kimi-k2.7", "kimi-k27", "auto-kimi-k27", "kimi-k27-preview", "kimi-k27.1", "kimi-k2-8-preview",
-    "kimi-k3", "kimi-k3.0", "kimi-k3.0.9", "k3", "k3.0", "k3p0", "k3-k3.1", "k3.0/k3p1", "kimi-for-coding", "kimi-for-coding-highspeed", "k2-p5", "k2p6", "k2.p7", "k2-p8",
-    "not-kimi-k3", "kimi-provider/unrelated-model", "auto-k2p8", ...syntheticNames]) {
-    for (const fullId of [model, `moonshotai/${model.toUpperCase()}`]) {
-      assert.deepEqual(promptModelVariants("builder", fullId), ["kimi"], fullId);
-      assert.deepEqual(promptModelVariants("planner", fullId), ["planner", "kimi"], fullId);
-    }
-  }
-  for (const model of ["moonshotai/unrelated", "xkimi-k3", "kimish", "kimiko-latest", "k2-p70", "k2p80"]) {
-    assert.deepEqual(promptModelVariants("builder", model), [], model);
+const LAYERED_ROLES = ["dsmm-builder", "dsmm-orchestrator", "dsmm-planner", "dsmm-research"] as const;
+const P = (...additives: string[]) => ["planner", ...additives];
+const kimi = ["kimi"], kimi31 = ["kimi-k3-1"], gpt = ["gpt"], claude = ["claude"], gemini = ["gemini"],
+  gemini4 = ["gemini", "gemini-4"], codexGpt = ["codex", "gpt"], grok = ["grok"], deepseek = ["deepseek"],
+  swe2 = ["swe-2"], glm = ["glm"], none: readonly string[] = [];
+
+test("model identifiers select builder and planner variants from the leftmost family identifier", () => {
+  const rows: readonly (readonly [string, readonly string[], readonly string[]])[] = [
+    ["kimi", kimi, P("kimi")], ["kimi-k2", kimi, P("kimi")], ["kimi-k2.7", kimi, P("kimi")], ["kimi-k27.1", kimi, P("kimi")],
+    ["kimi-k3", kimi, P("kimi")], ["kimi-k3.0.9", kimi, P("kimi")], ["k3", kimi, P("kimi")], ["k3.0", kimi, P("kimi")],
+    ["k3p0", kimi, P("kimi")], ["k3-k3.1", kimi, P("kimi")], ["k3.0/k3p1", kimi, P("kimi")], ["kimi-for-coding", kimi, P("kimi")],
+    ["k2-p5", kimi, P("kimi")], ["k2.p7", kimi, P("kimi")], ["kimi.future", kimi, P("kimi")], ["kimi_future", kimi, P("kimi")],
+    ["moonshotai/KIMI-K3", kimi, P("kimi")], ["kimi-provider/unrelated-model", kimi, P("kimi")],
+    ["kimi-k3.1foo", kimi, P("kimi")], ["kimi-k3p1foo", kimi, P("kimi")], ["kimi-k3.1.2.3", kimi, P("kimi")],
+    ["kimi-k3.9007199254740992", kimi, P("kimi")], ["kimi-k3-kimi-k3.1", kimi, P("kimi")],
+    ["kimi-k3-20261101", kimi, P("kimi")], ["kimi-k3-128k", kimi, P("kimi")],
+    ["kimi-k3.1", kimi31, P("kimi-k3-1")], ["kimi-k3-1-preview", kimi31, P("kimi-k3-1")], ["kimi-k3p1", kimi31, P("kimi-k3-1")],
+    ["kimi-k3.2", kimi31, P("kimi-k3-1")], ["kimi-k4", kimi31, P("kimi-k3-1")], ["kimi-k10", kimi31, P("kimi-k3-1")],
+    ["kimi-k270", kimi31, P("kimi-k3-1")], ["moonshotai/KIMI-K3.1", kimi31, P("kimi-k3-1")],
+    ["group/kimi-k4/preview", kimi31, P("kimi-k3-1")], ["kimi/k3p1/preview", kimi31, P("kimi-k3-1")],
+    ["k3.1-gpt-6", kimi31, P("kimi-k3-1")], ["auto-k2p8-gpt-6", kimi, P("kimi")], ["gpt-6-kimi-k3.1", gpt, P("gpt")],
+    ["moonshotai/unrelated", none, ["planner"]], ["xkimi-k3", none, ["planner"]], ["kimiko-latest", none, ["planner"]],
+    ["k2-p70", none, ["planner"]], ["k3p1foo", none, ["planner"]], ["k3.1.2.3", none, ["planner"]], ["xk3.1", none, ["planner"]],
+    ["xkimi-k3.1", none, ["planner"]], ["not-k3p1", none, ["planner"]],
+    ["gemini-4", gemini4, P("gemini-4")], ["gemini-4-argon", gemini4, P("gemini-4")], ["gemini-4.0-pro", gemini4, P("gemini-4")],
+    ["gemini-4.12-preview", gemini4, P("gemini-4")], ["gemini-5.0-pro", gemini4, P("gemini-4")], ["gemini-40-pro", gemini4, P("gemini-4")],
+    ["gemini5", gemini4, P("gemini-4")], ["gemini-4.x", gemini4, P("gemini-4")], ["gemini-4.x-pro:latest", gemini4, P("gemini-4")],
+    ["gemini-4.x@default", gemini4, P("gemini-4")], ["gemini-4.x-pro@default", gemini4, P("gemini-4")], ["gemini4", gemini4, P("gemini-4")],
+    ["gemini-4.1-20261101", gemini4, P("gemini-4")], ["gemini-4.1-1m", gemini4, P("gemini-4")], ["gemini-4.1-128k", gemini4, P("gemini-4")],
+    ["gemini-4.1-2m", gemini4, P("gemini-4")], ["auto/gemini_4_1.pro", gemini4, P("gemini-4")],
+    ["google/GEMINI-4", gemini4, P("gemini-4")], ["vertex/google.gemini-4.x", gemini4, P("gemini-4")],
+    ["global.google.gemini-5.0-pro", gemini4, P("gemini-4")], ["gemini-4-provider/unrelated", gemini4, P("gemini-4")],
+    ["auto_gemini 4/pro", gemini4, P("gemini-4")], ["gemini-4-pro-gpt-6-codex", gemini4, P("gemini-4")],
+    ["gemini-3.1-pro", gemini, ["planner"]], ["gemini-3.x", gemini, ["planner"]], ["gemini-4argon", gemini, ["planner"]],
+    ["gemini-4.xfoo", gemini, ["planner"]], ["gemini-4.x.1", gemini, ["planner"]], ["gemini-4.1foo", gemini, ["planner"]],
+    ["gemini4.1foo", gemini, ["planner"]], ["gemini4.1.2.3", gemini, ["planner"]], ["gemini3", gemini, ["planner"]],
+    ["gemini5.xfoo", gemini, ["planner"]], ["gemini5.x.1", gemini, ["planner"]], ["gemini5foo", gemini, ["planner"]],
+    ["gemini40.1foo", gemini, ["planner"]], ["gemini-3-gemini-4-pro", gemini, ["planner"]], ["gemini-gpt-6", gemini, ["planner"]],
+    ["gpt-6.1-sol", gpt, P("gpt")], ["gpt-5.5-codex", codexGpt, P("gpt")], ["gpt6.1sol", gpt, P("gpt")], ["sol6.1", gpt, P("gpt")],
+    ["6.1sol", gpt, P("gpt")], ["terra6.2", gpt, P("gpt")], ["6astra", gpt, P("gpt")], ["luna-6", gpt, P("gpt")],
+    ["gpt6.1sol-codex", codexGpt, P("gpt")], ["sol6.1-codex", codexGpt, P("gpt")], ["auto-gpt-6.1-sol", gpt, P("gpt")],
+    ["auto-gpt/6.1/sol", gpt, P("gpt")], ["PREFIX_CHATGPT_6_1_SOL", gpt, P("gpt")], ["prefix-gpt-5.6-codex-fast", codexGpt, P("gpt")],
+    ["gpt-5.5-claude-opus-5-codex", gpt, P("gpt")], ["gpt-5.5-gpt-6-codex", gpt, P("gpt")], ["gpt-6/kimi/k4", gpt, P("gpt")],
+    ["gpt-6-sol/gemini-4-pro", gpt, P("gpt")], ["gpt-6/swe-20", gpt, P("gpt")], ["6.1foo.5opus-gpt6.1sol", gpt, P("gpt")],
+    ["gpt-5.5-sol6.1-codex", gpt, P("gpt")], ["gpt4o-6.1sol-codex", gpt, P("gpt")], ["6.1sol/gemini-4-pro", gpt, P("gpt")],
+    ["gpt-4o-6.1sol-codex", gpt, P("gpt")], ["gpt4o-6.1opus-codex", gpt, P("gpt")],
+    ["claude", claude, P("claude")], ["claude-opus-5", claude, P("claude")], ["opus4.7", claude, P("claude")], ["opus-4-7", claude, P("claude")],
+    ["sonnet4.6", claude, P("claude")], ["sonnet5", claude, P("claude")], ["haiku-4-5", claude, P("claude")], ["haiku5.5", claude, P("claude")],
+    ["claude-haiku-4-5", claude, P("claude")], ["claude-sonnet-4-6", claude, P("claude")], ["fable5.1", claude, P("claude")],
+    ["claude-mythos-5.1", claude, P("claude")], ["claude-mythos-5.2", claude, P("claude")], ["auto-fable-5", claude, P("claude")],
+    ["us.anthropic.claude-opus-5-20260901", claude, P("claude")], ["claude-opus-50", claude, P("claude")],
+    ["claude-opus-5-gpt-6-codex", claude, P("claude")], ["mythos-5.2@default", claude, P("claude")], ["claude-fable-5-20", claude, P("claude")],
+    ["claude-mythos-5-1", claude, P("claude")], ["claude-fable-5.2.3.4", claude, P("claude")], ["mythos-6", claude, P("claude")],
+    ["mythos-6foo", claude, P("claude")], ["claude-fable-5-2.3foo", claude, P("claude")], ["fable-5.1/mythos-6", claude, P("claude")],
+    ["claude-opus-5-claude-fable-5-2", claude, P("claude")],
+    ["grok-4", grok, P("grok")], ["grok-4-gpt-6", grok, P("grok")], ["deepseek-flash", deepseek, P("deepseek")],
+    ["deepseek-v4-pro", deepseek, P("deepseek")], ["swe-2", swe2, P("swe-2")], ["swe-2-fast", swe2, P("swe-2")], ["swe-20", swe2, P("swe-2")],
+    ["SWE-3.1-preview", swe2, P("swe-2")], ["auto-swe/2/high-gpt-6", swe2, P("swe-2")],
+    ["swe-1/swe-3", none, ["planner"]], ["swe-latest/swe-3", none, ["planner"]], ["swe-3.2foo/swe-20", none, ["planner"]],
+    ["swe-3.2.1.4", none, ["planner"]], ["notgpt-6", none, ["planner"]], ["codexish", none, ["planner"]], ["6.1foo.5opus", none, ["planner"]]
+  ];
+  for (const [model, builder, planner] of rows) {
+    for (const role of ["builder", "orchestrator", "reviewer"]) assert.deepEqual(promptModelVariants(role, model), builder, `${role}/${model}`);
+    assert.deepEqual(promptModelVariants("planner", model), planner, model);
   }
 });
 
-test("Kimi K3.1 and future local versions select only the new additive", () => {
-  for (const model of ["kimi-k3.1", "kimi-k3-1-preview", "kimi-k3p1", "kimi-k3.1.2", "kimi-k3.2",
-    "kimi-k4", "kimi-k4-preview", "kimi-k10", "kimi-k270", "k3p1", "k3.1", "k3-1", "k3.2", "k4", "k10", "k27"]) {
-    for (const fullId of [model, `moonshotai/${model.toUpperCase()}`, `group/${model}/preview`]) {
-      assert.deepEqual(promptModelVariants("builder", fullId), ["kimi-k3-1"], fullId);
-      assert.deepEqual(promptModelVariants("planner", fullId), ["planner", "kimi-k3-1"], fullId);
-    }
-  }
-  for (const model of ["kimi-k3.1foo", "kimi-k3p1foo", "kimi-k3.1.2.3", "kimi-k3.9007199254740992",
-    "kimi-k3-kimi-k3.1", "kimi-k3/kimi-k4", "kimi-unknown-k4", "kimi-k3-20261101", "kimi-k3-128k"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["kimi"], model);
-  }
-  for (const model of ["k3p1foo", "k3.1.2.3", "xk3.1", "xkimi-k3.1", "not-k3p1"]) {
-    assert.deepEqual(promptModelVariants("builder", model), [], model);
-  }
-  for (const model of ["gpt-6-kimi-k3.1", "gpt-6/k3.1", "gpt-6/kimi/k4"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gpt"], model);
-  }
-});
-
-test("Gemini prompt selection inherits the additive from major 4 across wrapped aliases", () => {
-  for (const model of ["gemini-4", "gemini-4-argon", "gemini-4.0-pro", "gemini-4.12-preview",
-    "gemini-5.0-pro", "gemini-40-pro", "gemini5", "gemini40", "gemini5.x:latest",
-    "gemini-4.x", "gemini-4.x-pro", "gemini-4.x@default", "gemini-4.x-pro:latest",
-    "gemini4", "gemini4.1", "gemini4@default", "gemini4.1:latest"]) {
-    for (const fullId of [model, `google/${model.toUpperCase()}`, `vertex/google.${model}`, `us.google.${model}`, `us-east-1.google.${model}`, `global.google.${model}`]) {
-      assert.deepEqual(promptModelVariants("builder", fullId), ["gemini", "gemini-4"], fullId);
-      assert.deepEqual(promptModelVariants("planner", fullId), ["planner", "gemini-4"], fullId);
-    }
-  }
-  for (const model of ["gemini-3.1-pro", "gemini-3.x", "gemini-4argon",
-    "gemini-4.xfoo", "gemini-4.x.1", "gemini4.1foo", "gemini4.1.2.3", "gemini3", "gemini5.xfoo", "gemini5.x.1"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gemini"], model);
-    assert.deepEqual(promptModelVariants("planner", model), ["planner"], model);
-  }
-  assert.deepEqual(promptModelVariants("builder", "gemini-4-provider/unrelated"), ["gemini", "gemini-4"]);
-});
-
-test("base role selection and additive deduplication retain final family scope", () => {
-  assert.deepEqual(promptModelVariants("planner", "gpt-6.1-sol"), ["planner", "gpt"]);
-  assert.deepEqual(promptModelVariants("builder", "gpt-6.1-sol"), ["gpt"]);
-  assert.deepEqual(promptModelVariants("builder", "gpt-5.5-codex"), ["codex", "gpt"]);
-  for (const role of ["orchestrator", "reviewer", "builder"]) {
-    assert.deepEqual(promptModelVariants(role, "us.anthropic.claude-opus-5-20260901"), ["claude"], role);
-    assert.deepEqual(promptModelVariants(role, "claude-opus-50"), ["claude"], role);
-  }
-  assert.deepEqual(promptModelVariants("planner", "claude-opus-5"), ["planner", "claude"]);
-  assert.deepEqual(promptModelVariants("builder", "grok-4-gpt-6"), ["grok"]);
-  assert.deepEqual(promptModelVariants("builder", "deepseek-flash"), ["deepseek"]);
-  assert.deepEqual(promptModelVariants("builder", "swe-2-fast"), ["swe-2"]);
-  const planner = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "planner")!;
-  for (const [model, additives] of [["gpt-6.1-sol", ["gpt"]], ["gemini-3.1-pro", []], ["glm-5.2", []],
-    ["kimi-k3.1", ["kimi-k3-1"]], ["gemini-4-argon", ["gemini-4"]], ["swe-2", ["swe-2"]],
-    ["us.anthropic.claude-fable-5-2-20261109", ["claude"]], ["mythos-5.2@default", ["claude"]],
-    ["claude-fable-5-20", ["claude"]], ["mythos-6", ["claude"]], ["claude-mythos-5-1", ["claude"]],
-    ["claude-fable-5.2.3.4", ["claude"]], ["mythos-6foo", ["claude"]], ["claude-fable-5-2.3foo", ["claude"]],
-    ["fable-5.1/mythos-6", ["claude"]], ["claude-opus-5-claude-fable-5-2", ["claude"]],
-    ["claude-opus-5", ["claude"]], ["grok-4", ["grok"]], ["deepseek-v4-pro", ["deepseek"]], ["gpt-5.5-codex", ["gpt"]]] as const) {
-    assert.equal(roleModelCalibration(planner, model), ["planner", ...additives].map(variant => marker(`deepwork/${variant}.md`)).join("\n\n---\n\n"), model);
-  }
-});
-
-test("all prompt-recognized Claude identities compose once for roles, planner, and categories", () => {
+test("roles compose the category family, base, planner and additive layers once in order", () => {
   const planner = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "planner")!;
   const category = SOURCE_ROLE_CATALOG.find(row => row.kind === "category" && row.promptArtifact !== null)!;
-  for (const model of ["claude", "claude-opus-5", "opus4.7", "claude-sonnet-4-6", "sonnet5",
-    "claude-haiku-4-5", "haiku5.5", "claude-fable-5-2", "fable5.1", "claude-mythos-5.1", "mythos-6"]) {
-    for (const role of ["orchestrator", "reviewer", "builder"]) {
-      assert.deepEqual(promptModelVariants(role, model), ["claude"], `${role}/${model}`);
+  const layerMarker = (layer: string) => layer.startsWith("category:") ? `[fixture:${layer}]` : marker(`deepwork/${layer}.md`);
+  const layersOf = (prompt: string) => [...prompt.matchAll(/\[fixture:(?:deepwork\/[^\]]+|category:[^\]]+)\]/gu)].map(match => match[0]);
+  for (const [model, family, base, additives] of [
+    ["gpt-6.1-sol", "gpt", gpt, gpt], ["gpt-5.5-codex", "gpt", codexGpt, gpt], ["gpt6.1sol", "gpt", gpt, gpt],
+    ["gpt6.1sol-codex", "gpt", codexGpt, gpt], ["auto-gpt/6.1/sol", "gpt", gpt, gpt], ["prefix-gpt-5.6-codex-fast", "gpt", codexGpt, gpt],
+    ["6.1foo.5opus-gpt6.1sol", "gpt", gpt, gpt],
+    ["claude", "claude", claude, claude], ["claude-opus-5", "claude", claude, claude], ["opus4.7", "claude", claude, claude],
+    ["sonnet5", "claude", claude, claude], ["claude-haiku-4-5", "claude", claude, claude], ["fable5.1", "claude", claude, claude],
+    ["us.anthropic.claude-opus-5-20260901", "claude", claude, claude], ["mythos-5.2@default", "claude", claude, claude],
+    ["claude-fable-5-20", "claude", claude, claude], ["claude-mythos-5-1", "claude", claude, claude], ["mythos-6", "claude", claude, claude],
+    ["claude-fable-5-2.3foo", "claude", claude, claude], ["fable-5.1/mythos-6", "claude", claude, claude],
+    ["claude-opus-5-claude-fable-5-2", "claude", claude, claude], ["auto-fable-5", "claude", claude, claude],
+    ["gemini-3.1-pro", "gemini", gemini, none], ["gemini-4.1foo", "gemini", gemini, none], ["gemini-4-argon", "gemini", gemini4, ["gemini-4"]],
+    ["gemini-4.x-pro@default", "gemini", gemini4, ["gemini-4"]], ["gemini4", "gemini", gemini4, ["gemini-4"]],
+    ["gemini-4-pro-gpt-6-codex", "gemini", gemini4, ["gemini-4"]],
+    ["kimi-k3", "unknown", kimi, kimi], ["kimi-k3.1", "unknown", kimi31, kimi31], ["kimi-k4", "unknown", kimi31, kimi31],
+    ["kimi/k3p1/preview", "unknown", kimi31, kimi31], ["k3.1-gpt-6", "unknown", kimi31, kimi31], ["auto-k2p8-gpt-6", "unknown", kimi, kimi],
+    ["grok-4-gpt-6", "unknown", grok, grok], ["deepseek-v4-pro", "unknown", deepseek, deepseek],
+    ["swe-2-fast", "unknown", swe2, swe2], ["auto-swe/2/high-gpt-6", "unknown", swe2, swe2],
+    ["glm-5.2", "glm", glm, none], ["group/glm-5.3-1m", "glm", glm, none]
+  ] as const) {
+    const expected: Record<(typeof LAYERED_ROLES)[number], string[]> = {
+      "dsmm-builder": base, "dsmm-orchestrator": base, "dsmm-planner": ["planner", ...additives],
+      "dsmm-research": [`category:${family}`, ...additives]
+    };
+    for (const roleId of LAYERED_ROLES) {
+      const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId, route: { provider: "fixture", model } });
+      assert.deepEqual(layersOf(prompt), ["default", ...expected[roleId]].map(layerMarker), `${roleId}/${model}`);
     }
-    assert.deepEqual(promptModelVariants("planner", model), ["planner", "claude"], model);
-    assert.equal(roleModelCalibration(planner, model), [marker("deepwork/planner.md"), marker("deepwork/claude.md")].join("\n\n---\n\n"), model);
-    assert.equal(roleModelCalibration(category, model), ["[fixture:category:claude]", marker("deepwork/claude.md")].join("\n\n---\n\n"), model);
-  }
-});
-
-test("category composition keeps its family layer before additives without importing base-agent workflows", () => {
-  const category = SOURCE_ROLE_CATALOG.find(row => row.kind === "category" && row.promptArtifact !== null)!;
-  for (const [model, family, additives] of [
-    ["gemini-4-argon", "gemini", ["gemini-4"]], ["gemini-3.1-pro", "gemini", []],
-    ["kimi-k3", "unknown", ["kimi"]], ["kimi-k3.1", "unknown", ["kimi-k3-1"]],
-    ["k3p1", "unknown", ["kimi-k3-1"]], ["k3.1-gpt-6", "unknown", ["kimi-k3-1"]], ["swe-2-fast", "unknown", ["swe-2"]],
-    ["gpt-6.1-sol", "gpt", ["gpt"]], ["glm-5.2", "glm", []],
-    ["auto-gpt/6.1/sol", "gpt", ["gpt"]], ["prefix-gpt-5.6-codex-fast", "gpt", ["gpt"]],
-    ["claude-opus-5-gpt-6-codex", "claude", ["claude"]], ["gemini-4-pro-gpt-6-codex", "gemini", ["gemini-4"]],
-    ["auto-k2p8-gpt-6", "unknown", ["kimi"]], ["auto-swe/2/high-gpt-6", "unknown", ["swe-2"]],
-    ["group/glm-5.3-1m", "glm", []], ["auto-fable-5", "claude", ["claude"]],
-    ["claude-mythos-5.2", "claude", ["claude"]], ["grok-4-gpt-6", "unknown", ["grok"]],
-    ["deepseek-v4-pro", "unknown", ["deepseek"]]
-  ] as const) {
-    assert.equal(roleModelCalibration(category, model), [`[fixture:category:${family}]`, ...additives.map(variant => marker(`deepwork/${variant}.md`))].join("\n\n---\n\n"), model);
-  }
-});
-
-test("shared name recognition bounds prompt attributes to the leftmost identifier", () => {
-  for (const [model, variants] of [
-    ["auto-gpt-6.1-sol", ["gpt"]], ["auto-gpt/6.1/sol", ["gpt"]],
-    ["PREFIX_CHATGPT_6_1_SOL", ["gpt"]], ["prefix-gpt-5.6-codex-fast", ["codex", "gpt"]],
-    ["gpt-5.5-claude-opus-5-codex", ["gpt"]], ["gpt-5.5-gpt-6-codex", ["gpt"]],
-    ["claude-opus-5-gpt-6-codex", ["claude"]], ["gemini-4-pro-gpt-6-codex", ["gemini", "gemini-4"]],
-    ["auto_gemini 4/pro", ["gemini", "gemini-4"]], ["gpt-6-sol/gemini-4-pro", ["gpt"]],
-    ["gemini-3-gemini-4-pro", ["gemini"]], ["gemini-gpt-6", ["gemini"]],
-    ["auto-k2p8-gpt-6", ["kimi"]], ["auto-swe/2/high-gpt-6", ["swe-2"]],
-    ["kimi-k3-kimi-k3.1", ["kimi"]], ["gpt-6-kimi-k3.1", ["gpt"]], ["kimi/k3.1/preview", ["kimi-k3-1"]],
-    ["swe-20", ["swe-2"]], ["SWE-3.1-preview", ["swe-2"]], ["swe-1/swe-3", []], ["swe-latest/swe-3", []],
-    ["swe-3.2foo/swe-20", []], ["swe-3.2.1.4", []], ["gpt-6/swe-20", ["gpt"]], ["xkimi-k3", []], ["notgpt-6", []], ["codexish", []]
-  ] as const) {
-    assert.deepEqual(promptModelVariants("builder", model), variants, model);
-    assert.deepEqual(promptModelVariants("planner", model), ["planner", ...variants.filter(variant => ["gpt", "claude", "grok", "deepseek", "kimi", "kimi-k3-1", "gemini-4", "swe-2"].includes(variant))], model);
-  }
-});
-
-test("partial numeric Gemini versions cannot acquire the Gemini 4 calibration", () => {
-  const role = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "builder")!;
-  assert.equal(roleModelCalibration(role, "gemini-4.1foo"), marker("deepwork/gemini.md"));
-  assert.deepEqual(promptModelVariants("builder", "gemini-4.1foo"), ["gemini"]);
-  for (const model of ["gemini-4.1-20261101", "gemini-4.1-1m", "gemini-4.1-128k", "gemini-4.1-2m", "auto/gemini_4_1.pro"]) {
-    assert.equal(roleModelCalibration(role, model), ["gemini", "gemini-4"].map(variant => marker(`deepwork/${variant}.md`)).join("\n\n---\n\n"), model);
+    assert.equal(roleModelCalibration(planner, model), ["planner", ...additives].map(layerMarker).join("\n\n---\n\n"), model);
+    assert.equal(roleModelCalibration(category, model), [`category:${family}`, ...additives].map(layerMarker).join("\n\n---\n\n"), model);
   }
 });
 
@@ -207,94 +175,6 @@ test("common activation composes once ahead of selected layers and respects expl
     assert.ok(override.startsWith("[fixture:custom]"));
     assert.equal(override.includes(activation) || override.includes(principles), false);
     assert.ok(override.includes(roleId === null ? "<model-behavior-calibration>" : marker("deepwork/gemini-4.md")));
-  }
-});
-
-test("compact series select the existing base, planner and category layers once in order", () => {
-  const planner = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "planner")!;
-  const category = SOURCE_ROLE_CATALOG.find(row => row.kind === "category" && row.promptArtifact !== null)!;
-  for (const model of ["gpt6.1sol", "sol6.1", "6.1sol", "terra6.2", "6astra", "luna-6"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gpt"], model);
-    assert.equal(roleModelCalibration(planner, model), ["planner", "gpt"].map(variant => marker(`deepwork/${variant}.md`)).join("\n\n---\n\n"), model);
-    assert.equal(roleModelCalibration(category, model), ["[fixture:category:gpt]", marker("deepwork/gpt.md")].join("\n\n---\n\n"), model);
-  }
-  for (const model of ["gpt6.1sol-codex", "sol6.1-codex"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["codex", "gpt"], model);
-    assert.deepEqual(promptModelVariants("planner", model), ["planner", "gpt"], model);
-    assert.equal(roleModelCalibration(category, model), ["[fixture:category:gpt]", marker("deepwork/gpt.md")].join("\n\n---\n\n"), model);
-  }
-  for (const model of ["opus4.7", "opus-4-7", "sonnet4.6", "haiku-4-5", "sonnet5", "haiku5.5"]) {
-    assert.deepEqual(promptModelVariants("orchestrator", model), ["claude"], model);
-    assert.equal(roleModelCalibration(category, model), ["[fixture:category:claude]", marker("deepwork/claude.md")].join("\n\n---\n\n"), model);
-  }
-});
-
-test("compact numeric versions retain only their valid Gemini and GPT calibration", () => {
-  for (const model of ["gemini-4.1foo", "gemini-4.1.2.3"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gemini"], model);
-  }
-  for (const model of ["gemini-4.1-19990101", "gemini-4.1-128k", "gemini-4.1-2m"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gemini", "gemini-4"], model);
-  }
-  assert.deepEqual(promptModelVariants("builder", "gpt-5.5-sol6.1-codex"), ["gpt"]);
-  assert.deepEqual(promptModelVariants("builder", "gpt4o-6.1sol-codex"), ["gpt"]);
-  assert.deepEqual(promptModelVariants("builder", "6.1sol/gemini-4-pro"), ["gpt"]);
-});
-
-test("non-target compact markers and malformed numeric tails cannot select dedicated calibration", () => {
-  const builder = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "builder")!;
-  const orchestrator = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "orchestrator")!;
-  for (const model of ["gemini3", "gemini5foo", "gemini40.1foo"]) {
-    assert.equal(roleModelCalibration(builder, model), marker("deepwork/gemini.md"), model);
-  }
-  assert.deepEqual(promptModelVariants("builder", "gemini-4.1"), ["gemini", "gemini-4"]);
-  assert.equal(roleModelCalibration(orchestrator, "6.1foo.5opus"), "");
-  assert.deepEqual(promptModelVariants("orchestrator", "6.1foo.5opus"), []);
-  assert.equal(roleModelCalibration(orchestrator, "6.1foo.5opus-gpt6.1sol"), marker("deepwork/gpt.md"));
-});
-
-test("Gemini 4 wildcard and compact names compose each role layer once in order", () => {
-  for (const model of ["gemini-4.x", "gemini-4.x-pro@default", "gemini4", "gemini4.1:latest"]) {
-    for (const [roleId, layers] of [
-      ["dsmm-orchestrator", ["gemini", "gemini-4"]], ["dsmm-builder", ["gemini", "gemini-4"]],
-      ["dsmm-planner", ["planner", "gemini-4"]], ["dsmm-research", ["category:gemini", "gemini-4"]]
-    ] as const) {
-      const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId, route: { provider: "fixture", model } });
-      let previous = prompt.indexOf(marker("deepwork/default.md"));
-      assert.ok(previous >= 0);
-      for (const layer of layers) {
-        const selected = layer === "category:gemini" ? "[fixture:category:gemini]" : marker(`deepwork/${layer}.md`);
-        assert.equal(prompt.split(selected).length - 1, 1, `${roleId}/${model}: ${layer}`);
-        assert.ok(prompt.indexOf(selected) > previous, `${roleId}/${model}: ${layer} order`);
-        previous = prompt.indexOf(selected);
-      }
-      if (roleId === "dsmm-research") assert.equal(prompt.includes(marker("deepwork/gemini.md")), false);
-    }
-  }
-  for (const provider of ["google", "google-vertex", "gemini-4-provider"]) {
-    for (const model of ["unrelated", "4.x", "4.x-pro@default"]) {
-      const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId: "dsmm-orchestrator", route: { provider, model } });
-      assert.equal(prompt.includes(marker("deepwork/gemini-4.md")), false, `${provider}/${model}`);
-    }
-  }
-});
-
-test("Kimi generation layers are exclusive and follow planner and category layers", () => {
-  for (const [model, additive] of [["kimi-k3", "kimi"], ["k3", "kimi"], ["k3.0", "kimi"], ["kimi-latest", "kimi"],
-    ["kimi-k3.1", "kimi-k3-1"], ["k3p1", "kimi-k3-1"], ["kimi-k4", "kimi-k3-1"]] as const) {
-    for (const [roleId, prefix] of [["dsmm-orchestrator", []], ["dsmm-builder", []],
-      ["dsmm-planner", [marker("deepwork/planner.md")]], ["dsmm-research", ["[fixture:category:unknown]"]]] as const) {
-      const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { roleId, route: { provider: "fixture", model } });
-      let previous = prompt.indexOf(marker("deepwork/default.md"));
-      assert.ok(previous >= 0);
-      for (const selected of [...prefix, marker(`deepwork/${additive}.md`)]) {
-        assert.equal(prompt.split(selected).length - 1, 1, `${roleId}/${model}: ${selected}`);
-        assert.ok(prompt.indexOf(selected) > previous, `${roleId}/${model}: layer order`);
-        previous = prompt.indexOf(selected);
-      }
-      const other = additive === "kimi" ? "kimi-k3-1" : "kimi";
-      assert.equal(prompt.includes(marker(`deepwork/${other}.md`)), false, `${roleId}/${model}`);
-    }
   }
 });
 
@@ -384,12 +264,4 @@ test("native root and child prompts load Gemini 4 once and retain exact-Agent of
     assert.equal(await count(root), 1);
     assert.equal(await count(child), 0);
   } finally { await f.dispose(); }
-});
-
-test("numeric identifiers after consumed coarse GPT spans stop trailing Codex calibration", () => {
-  const builder = SOURCE_ROLE_CATALOG.find(row => row.sourceId === "builder")!;
-  for (const model of ["gpt4o-6.1sol-codex", "gpt4o-6.1opus-codex", "gpt-4o-6.1sol-codex", "gpt-4o-6.1opus-codex"]) {
-    assert.deepEqual(promptModelVariants("builder", model), ["gpt"], model);
-    assert.equal(roleModelCalibration(builder, model), marker("deepwork/gpt.md"), model);
-  }
 });

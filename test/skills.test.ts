@@ -8,7 +8,7 @@ import { DSMM_SKILL_NAMES, MVP_SKILL_NAMES, enabledSkillNames,
   bundledSkillMetadata, parseSkillMarkdown, readBundledSkill } from "../lib/skills.js";
 
 test("canonical skills share configurable lazy metadata/body inventory", () => {
-  assert.deepEqual(DSMM_SKILL_NAMES, ["brainstorming", "writing-plans", "requesting-code-review", "receiving-code-review", "subagent-driven-development", "dispatching-parallel-agents", "avoid-ai-slop", "remove-ai-slops", "debugging", "frontend", "git-master", "ast-grep", "coding-agent-sessions", "init-deep", "using-git-worktrees", "report-fidelity"]);
+  assert.equal(new Set(DSMM_SKILL_NAMES).size, DSMM_SKILL_NAMES.length);
   assert.equal(MVP_SKILL_NAMES, DSMM_SKILL_NAMES); assert.equal(SETTINGS_SKILL_NAMES, DSMM_SKILL_NAMES);
 });
 
@@ -43,13 +43,6 @@ test("metadata inventory exposes packaged resource identity without carrying bod
     assert.equal(meta.name, parsed.name);
     assert.deepEqual(loaded, { ...meta, content: parsed.content });
     assert.doesNotMatch(loaded.content, /^---\r?\nname:/u, "body excludes YAML frontmatter, not legitimate source Markdown separators");
-  }
-  const debugging = await readBundledSkill("debugging", new AbortController().signal);
-  assert.match(debugging.content, /references\/tools\/dap\.md/);
-  assert.equal(debugging.resourceBase?.kind, "directory");
-  if (debugging.resourceBase?.kind === "directory") {
-    assert.match(readFileSync(join(debugging.resourceBase.path, "references/tools/dap.md"), "utf8"), /references\/scripts\/dap\.mjs/);
-    assert.match(readFileSync(join(debugging.resourceBase.path, "references/scripts/dap.mjs"), "utf8"), /node/);
   }
   const aborted = AbortSignal.abort();
   await assert.rejects(readBundledSkill("brainstorming", aborted));

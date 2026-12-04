@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { DsmmProfileError, MAX_PROFILE_BYTES, mergeProfileConfig, parseProfileDocument, profileErrorInfo, resolveProfileSettings, validateProfileDocument, validateProfileId } from "../lib/profiles.js";
 import type { DsmmPluginConfig } from "../lib/settings.js";
 import { resolveRoleRuntimePolicy } from "../lib/settings.js";
+import { DSMM_CONFIG_SCHEMA, DSMM_LOCALES, DSMM_NATIVE_CONFIG_SCHEMA, resolveConfig, resolveDeployment, validateSparseConfig } from "../lib/settings.js";
+import { DsmmConfigValidationError } from "../lib/profile-diagnostics.js";
 import { DSMM_RATE_LIMIT_BOUNDS } from "../lib/routing-policy.js";
 
 function content(settings: unknown = {}, extra: Record<string, unknown> = {}): string {
@@ -231,4 +233,34 @@ test("profile policy grammar rejects unknown fields, invalid strategies and ever
       validation(() => parseProfileDocument(content({ roleRouting: { "dsmm-reviewer": { rateLimit: { [field]: value } } } })));
     }
   }
+});
+
+test("levels use a strict effort/complete-route union; normal is not a configurable level and root stays native-owned", () => {
+  const input = { roleRouting: { "dsmm-reviewer": { levels: { low: { reasoningEffort: "low" }, high: { provider: "fixture", model: "high-model" }, max: { provider: "fixture", model: "max-model", reasoningEffort: "xhigh" } } } } };
+  assert.deepEqual(resolveConfig(DSMM_CONFIG_SCHEMA(input)).roleRouting, input.roleRouting);
+  const native = DSMM_NATIVE_CONFIG_SCHEMA(input).roleRouting as unknown as { get(): unknown };
+  assert.deepEqual(native.get(), input.roleRouting, "native transport uses public volatile refs, not resolved settings");
+  for (const levels of [{ normal: { reasoningEffort: "high" } }, { low: {} }, { low: { provider: "p" } }, { low: { model: "m" } }, { low: { reasoningEffort: "" } }, { max: { provider: "p", model: "m", apiKey: "unsafe" } }]) {
+    assert.throws(() => validateSparseConfig({ roleRouting: { "dsmm-reviewer": { levels } } }));
+    validation(() => parseProfileDocument(content({ roleRouting: { "dsmm-reviewer": { levels } } })));
+  }
+  assert.throws(() => resolveConfig({ roleRouting: { "dsmm-orchestrator": { levels: { low: { reasoningEffort: "low" } } } } }), DsmmConfigValidationError);
+  const merged = resolveDeployment({ roleRouting: { "dsmm-reviewer": { levels: { high: { provider: "old", model: "old", reasoningEffort: "max" } } } } }, { roleRouting: { "dsmm-reviewer": { levels: { high: { reasoningEffort: "low" } } } } });
+  assert.deepEqual(merged.roleRouting["dsmm-reviewer"]?.levels?.high, { reasoningEffort: "low" });
+});
+
+test("locale allowlist has no default, alias or implicit normalization; override permission is deployment-only", () => {
+  assert.equal(Object.hasOwn(resolveConfig(), "locale"), false);
+  for (const locale of DSMM_LOCALES) assert.equal(resolveProfileSettings({ locale: "en" }, { locale }).locale, locale);
+  assert.equal(resolveProfileSettings({ locale: "fr" }, {}).locale, "fr");
+  for (const locale of ["zh", "auto", "", null, "en-US"]) {
+    const result = validateProfileDocument(content({ locale }));
+    assert.equal(result.diagnostics[0]?.code, "unsupported-value");
+    assert.equal(result.diagnostics[0]?.field, "settings.locale");
+    assert.throws(() => validateSparseConfig({ locale }));
+  }
+  assert.equal(resolveConfig().subagents.toolTopology, "per-role");
+  assert.equal(resolveConfig().subagents.allowRouteOverride, false);
+  assert.equal(resolveProfileSettings({ subagents: { allowRouteOverride: true } }, { subagents: { toolTopology: "parameterized" } }).subagents.allowRouteOverride, true);
+  for (const key of ["allowRouteOverride", "maxDepth", "enableRunInBackground", "backgroundMode"]) validation(() => parseProfileDocument(content({ subagents: { [key]: true } })));
 });

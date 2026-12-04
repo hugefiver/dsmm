@@ -153,3 +153,21 @@ test("capture integrity, lineage, original epoch and reference grammars fail clo
     assert.throws(() => parseChildAdmissionCapture(payload(2, "snapshot-v1-12345678-1234-4234-8234-123456789abc")));
   } finally { f.cleanup(); }
 });
+
+test("capture grammar rejects private configuration and incomplete policy while deployment settings never relax captured authority", () => {
+  const raw = { ...payload(3), locale: "ja" as const };
+  raw.runtimePolicyCapture.guards.gitWriteGuard = "deny";
+  raw.runtimePolicyCapture.guards.gitWriteScope = "high-risk";
+  for (const changed of [{ ...raw, credentials: "private" }, { ...raw, runtimePolicyCapture: { ...raw.runtimePolicyCapture, lsp: { env: { TOKEN: "private" } } } },
+    { ...raw, authorityCeiling: { ...raw.authorityCeiling, readOnly: "true" } }, { ...raw, invocation: { ...raw.invocation, level: "auto" } }]) assert.throws(() => parseChildAdmissionCapture(changed));
+  const incomplete = structuredClone(raw);
+  Reflect.deleteProperty(incomplete.runtimePolicyCapture.guards, "gitWriteGuard");
+  assert.throws(() => parseChildAdmissionCapture(incomplete));
+  const admitted = admissionFromChildCapture(parseChildAdmissionCapture(raw), resolveConfig({ locale: "ru", guards: { gitWriteGuard: "off", gitWriteScope: "all-writes" }, subagents: { allowRouteOverride: true },
+    roleRouting: { "dsmm-reviewer": { primary: { provider: "new", model: "new" } } } }));
+  assert.equal(admitted.settings.guards.gitWriteGuard, "deny"); assert.equal(admitted.settings.guards.gitWriteScope, "high-risk");
+  assert.equal(admitted.settings.subagents.allowRouteOverride, false);
+  assert.equal(admitted.settings.locale, "ja");
+  assert.deepEqual(admitted.settings.roleRouting["dsmm-reviewer"]?.primary, raw.invocation.initialRoute);
+  assert.equal(admitted.epoch, raw.originalAdmissionEpoch);
+});

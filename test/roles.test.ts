@@ -38,6 +38,16 @@ test("role ids are valid dsh preset ids", () => {
   assert.equal(isDsmmRoleId(undefined), false);
 });
 
+test("every role derives its native child allowance and provider identity from the catalog", async () => {
+  const { roleProviderName } = await import("../lib/role-providers.js");
+  const { allowedRoleChildren } = await import("../lib/role-policy.js");
+  for (const role of DSMM_ROLES) {
+    assert.deepEqual(allowedRoleChildren(role.id, true), role.id === "dsmm-builder" ? role.childBuilderAllowedChildren ?? [] : role.allowedChildren);
+    for (const target of allowedRoleChildren(role.id, true)) assert.equal(isDsmmRoleId(target), true);
+    assert.equal(roleProviderName(role.id), `dsmm-role-${role.id.slice("dsmm-".length)}`);
+  }
+});
+
 test("root eligibility follows explicit role mode without hiding enabled auxiliary roles", () => {
   assert.deepEqual(DSMM_ROLES.map((role) => [role.id, role.mode]), [
     ["dsmm-orchestrator", "primary"],

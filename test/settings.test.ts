@@ -15,13 +15,11 @@ useIsolatedDshEnvironment();
 const DEFAULT_ROLE_SETTINGS = Object.fromEntries(DSMM_ROLES.map((role) => [role.id, role.enabledByDefault]));
 const DEFAULT_SKILL_SETTINGS = Object.fromEntries(DSMM_SKILL_NAMES.map((id) => [id, true]));
 
-test("roles, profiles and status load in a fresh ESM process regardless of entry order", () => {
-  for (const entries of [["prompts", "roles", "profiles", "status"], ["roles", "prompts", "settings"], ["status", "roles", "settings"], ["routing-policy", "role-providers", "profiles"]]) {
-    const script = entries.map((entry) => `await import(${JSON.stringify(new URL(`../lib/${entry}.js`, import.meta.url).href)});`).join("\n");
-    const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 10000 });
-    assert.equal(result.status, 0, `${entries.join(",")}: ${result.stderr}`);
-    assert.equal(result.error, undefined);
-  }
+test("status, profiles and roles load in a fresh ESM process regardless of entry order", () => {
+  const script = ["status", "profiles", "roles"].map((entry) => `await import(${JSON.stringify(new URL(`../lib/${entry}.js`, import.meta.url).href)});`).join("\n");
+  const result = spawnSync(process.execPath, ["--input-type=module", "--eval", script], { encoding: "utf8", timeout: 10000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.error, undefined);
 });
 
 test("old routing documents retain their chains but resolve the safer startup lock", () => {
@@ -199,10 +197,6 @@ test("default settings keep deepwork opt-in", () => {
   });
 });
 
-test("default settings enable scoped safety guards", () => {
-  assert.deepEqual(DEFAULT_DSMM_SETTINGS.guards, DEFAULT_GUARD_SETTINGS);
-});
-
 test("current Loader config installs without legacy settings registration or systemPrompt injection", () => {
   let installed = 0;
   const context: DshContext = {
@@ -222,27 +216,7 @@ test("current Loader config installs without legacy settings registration or sys
 });
 
 test("resolveConfig overlays plugin config on defaults", () => {
-  assert.deepEqual(resolveConfig({ modeName: "dw", promptOrder: 60 }), {
-    permissionControl: DEFAULT_PERMISSION_CONTROL_SETTINGS,
-    modelParameters: { passthrough: true },
-    rootModelPolicy: "native",
-    modules: { deepwork: { enabled: true } },
-    modeName: "dw",
-    defaultActive: false,
-    promptOrder: 60,
-    skills: DEFAULT_SKILL_SETTINGS,
-    roles: DEFAULT_ROLE_SETTINGS,
-    roleRouting: {},
-    runtimePolicy: DEFAULT_DSMM_RUNTIME_POLICY,
-    presets: {
-      materialize: false
-    },
-    subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false },
-    workflow: DEFAULT_WORKFLOW_SETTINGS,
-    guards: DEFAULT_GUARD_SETTINGS,
-    runtimeRecovery: DEFAULT_RUNTIME_RECOVERY_SETTINGS,
-    lsp: DEFAULT_DSMM_LSP_SETTINGS
-  });
+  assert.deepEqual(resolveConfig({ modeName: "dw", promptOrder: 60 }), { ...DEFAULT_DSMM_SETTINGS, modeName: "dw", promptOrder: 60 });
 });
 
 test("root model policy resolves native by default while deployment transports stay sparse", () => {

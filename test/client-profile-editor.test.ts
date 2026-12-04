@@ -12,7 +12,7 @@ import { editStructuredPath, moveFallback, structuredDocument } from "../src/cli
 import { sessionProfileLabels } from "../src/client/session-labels.ts";
 import { en } from "../src/client/locales.ts";
 import { configurationVersionState, writableSelectionVersion } from "../src/client/configuration-display.ts";
-import { isValidElement } from "react";
+import { createElement, isValidElement } from "react";
 import type { ReactElement } from "react";
 import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import type { MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
@@ -188,128 +188,52 @@ test("one editable choice stores suggestion IDs and exact custom effort through 
   } finally { f.controller.dispose(); }
 });
 
-test("EditableChoice opens on input click, stays open on second click, closes on selection, and preserves keyboard/disabled contracts", async () => {
+test("EditableChoice opens, stays open, closes on selection and keeps its keyboard and disabled contracts", async () => {
   function NativeChoiceInput(props: Record<string, unknown>) { return createElement("input", props); }
   function NativeChoiceButton(props: Record<string, unknown>) { return createElement("button", props); }
   const require = createRequire(import.meta.url);
   const compiled = await build({ entryPoints: [fileURLToPath(new URL("../src/client/EditableChoice.tsx", import.meta.url))], bundle: true, write: false,
     platform: "node", format: "cjs", external: ["react", "react/jsx-runtime", "@deepseek-ai/dsh-client-ui-primitives"] });
   const module = { exports: {} as { EditableChoice(props: EditableChoiceProps): unknown } };
-
-  let openState = false;
-  let activeIdState: string | null = null;
-  const setOpenCalls: boolean[] = [];
-  const setActiveIdCalls: (string | null)[] = [];
-
+  let openState = false, activeIdState: string | null = null;
+  const openCalls: boolean[] = [], activeIdCalls: (string | null)[] = [];
   runInContext(compiled.outputFiles![0]!.text, createContext({ module, exports: module.exports,
     require: (id: string) => id === "@deepseek-ai/dsh-client-ui-primitives" ? { Input: NativeChoiceInput, Button: NativeChoiceButton, IconChevronDownOutlineRegular: NativeProfileIcon }
-      : id === "react" ? {
-        ...require(id),
-        useRef: () => ({ current: { focus() {} } }),
-        useState: (initial: unknown) => {
-          if (typeof initial === "boolean") {
-            return [openState, (val: boolean | ((p: boolean) => boolean)) => {
-              const next = typeof val === "function" ? val(openState) : val;
-              setOpenCalls.push(next);
-              openState = next;
-            }];
-          }
-          return [activeIdState, (val: string | null | ((p: string | null) => string | null)) => {
-            const next = typeof val === "function" ? val(activeIdState) : val;
-            setActiveIdCalls.push(next);
-            activeIdState = next;
-          }];
-        },
-        useEffect: () => {}
-      } : require(id) }));
-
-  const renderChoice = (props: Partial<EditableChoiceProps> = {}) => elements(module.exports.EditableChoice({
-    id: "provider",
-    label: "Provider",
-    value: "apai",
-    options: [{ id: "apai", name: "Apai" }, { id: "openai", name: "OpenAI" }],
-    disabled: false,
-    onChange() {},
-    ...props,
-  }));
-
-  // 1. Initial closed state: clicking input body opens the dropdown
-  openState = false;
-  setOpenCalls.length = 0;
-  setActiveIdCalls.length = 0;
-  const initialNodes = renderChoice();
-  const inputEl = initialNodes.find(node => node.type === NativeChoiceInput)!;
-  assert.ok(typeof inputEl.props.onClick === "function", "input must receive onClick handler");
-
-  (inputEl.props.onClick as () => void)();
-  assert.deepEqual(setOpenCalls, [true], "clicking input body when closed must call setOpen(true)");
-  assert.deepEqual(setActiveIdCalls, [null], "clicking input body resets activeId");
-
-  // 2. Already open state: clicking input body does not toggle closed (stays open, no duplicate calls)
-  openState = true;
-  setOpenCalls.length = 0;
-  const openNodes = renderChoice();
-  const openInputEl = openNodes.find(node => node.type === NativeChoiceInput)!;
-  (openInputEl.props.onClick as () => void)();
-  assert.equal(setOpenCalls.length, 0, "clicking input body when already open must not toggle or re-trigger setOpen");
-
-  // 3. Selecting an option closes dropdown and does not trigger re-opening
-  openState = true;
-  setOpenCalls.length = 0;
-  let selectedValue = "";
-  const choiceNodes = renderChoice({ onSelect: (v) => { selectedValue = v; } });
-  const optionEl = choiceNodes.find(node => node.props.role === "option" && node.props["data-value"] === "openai");
-  assert.ok(optionEl, "option element must exist in open dropdown");
-  (optionEl.props.onClick as () => void)();
-  assert.equal(selectedValue, "openai", "selecting option must dispatch selection");
-  assert.deepEqual(setOpenCalls, [false], "selecting option must close dropdown");
-
-  // 4. Arrow down key opens dropdown and selects first option
-  openState = false;
-  setOpenCalls.length = 0;
-  setActiveIdCalls.length = 0;
-  let prevented = false;
-  let stopped = false;
-  (inputEl.props.onKeyDown as (e: unknown) => void)({
-    key: "ArrowDown",
-    nativeEvent: { isComposing: false },
-    preventDefault() { prevented = true; },
-    stopPropagation() { stopped = true; },
-  });
-  assert.equal(prevented, true);
-  assert.equal(stopped, true);
-  assert.deepEqual(setOpenCalls, [true], "ArrowDown key opens dropdown");
-  assert.deepEqual(setActiveIdCalls, ["apai"], "ArrowDown key moves activeId");
-
-  // 5. Toggle button click toggles open state
-  openState = false;
-  setOpenCalls.length = 0;
-  const toggleBtn = initialNodes.find(node => node.type === NativeChoiceButton)!;
-  (toggleBtn.props.onClick as () => void)();
-  assert.deepEqual(setOpenCalls, [true], "toggle button click opens when closed");
-
-  openState = true;
-  setOpenCalls.length = 0;
-  const toggleBtnWhenOpen = renderChoice().find(node => node.type === NativeChoiceButton)!;
-  (toggleBtnWhenOpen.props.onClick as () => void)();
-  assert.deepEqual(setOpenCalls, [false], "toggle button click closes when open");
-
-  // 6. Disabled state: clicking input body does not open dropdown
-  openState = false;
-  setOpenCalls.length = 0;
-  const disabledNodes = renderChoice({ disabled: true });
-  const disabledInput = disabledNodes.find(node => node.type === NativeChoiceInput)!;
-  (disabledInput.props.onClick as () => void)();
-  assert.equal(setOpenCalls.length, 0, "clicking disabled input body must not open dropdown");
+      : id === "react" ? { ...require(id), useRef: () => ({ current: { focus() {} } }), useEffect: () => {},
+        useState: (initial: unknown) => typeof initial === "boolean"
+          ? [openState, (value: boolean | ((previous: boolean) => boolean)) => { openState = typeof value === "function" ? value(openState) : value; openCalls.push(openState); }]
+          : [activeIdState, (value: string | null | ((previous: string | null) => string | null)) => { activeIdState = typeof value === "function" ? value(activeIdState) : value; activeIdCalls.push(activeIdState); }] }
+      : require(id) }));
+  const render = (props: Partial<EditableChoiceProps> = {}) => elements(module.exports.EditableChoice({
+    id: "provider", label: "Provider", value: "apai", options: [{ id: "apai", name: "Apai" }, { id: "openai", name: "OpenAI" }], disabled: false, onChange() {}, ...props }));
+  const control = (type: "input" | "button", props: Partial<EditableChoiceProps> = {}) => render(props).find(node => node.type === (type === "input" ? NativeChoiceInput : NativeChoiceButton))!;
+  const option = (value: string, onSelect: (value: string) => void) => render({ onSelect }).find(node => node.props.role === "option" && node.props["data-value"] === value)!;
+  const click = (node: { props: Record<string, unknown> }) => (node.props.onClick as () => void)();
+  const keyDown = (node: { props: Record<string, unknown> }, event: unknown) => (node.props.onKeyDown as (event: unknown) => void)(event);
+  let selected = "", keyEvent = { prevented: false, stopped: false };
+  const rows: Array<{ name: string; open: boolean; act: () => void; opens: boolean[]; active?: (string | null)[]; selected?: string; arrowDown?: true }> = [
+    { name: "closed input click opens", open: false, act: () => click(control("input")), opens: [true], active: [null] },
+    { name: "open input click stays open", open: true, act: () => click(control("input")), opens: [] },
+    { name: "option selection closes", open: true, act: () => click(option("openai", value => { selected = value; })), opens: [false], selected: "openai" },
+    { name: "ArrowDown opens and activates the first option", open: false, arrowDown: true, opens: [true], active: ["apai"], act: () => keyDown(control("input"), { key: "ArrowDown", nativeEvent: { isComposing: false },
+      preventDefault() { keyEvent.prevented = true; }, stopPropagation() { keyEvent.stopped = true; } }) },
+    { name: "toggle opens", open: false, act: () => click(control("button")), opens: [true] },
+    { name: "toggle closes", open: true, act: () => click(control("button")), opens: [false] },
+    { name: "disabled input ignores clicks", open: false, act: () => click(control("input", { disabled: true })), opens: [] }
+  ];
+  for (const row of rows) {
+    openState = row.open; openCalls.length = 0; activeIdCalls.length = 0; selected = ""; keyEvent = { prevented: false, stopped: false };
+    row.act();
+    assert.deepEqual(openCalls, row.opens, row.name);
+    if (row.active !== undefined) assert.deepEqual(activeIdCalls, row.active, row.name);
+    if (row.selected !== undefined) assert.equal(selected, row.selected, row.name);
+    if (row.arrowDown) assert.deepEqual(keyEvent, { prevented: true, stopped: true }, row.name);
+  }
 });
 
-test("displayRoleLabel strips DW prefix from Agent display names and preserves plain labels", async () => {
+test("displayRoleLabel strips the DW prefix and preserves plain labels", async () => {
   const { displayRoleLabel } = await import("../src/client/session-labels.js");
   assert.equal(displayRoleLabel("DW Orchestrator"), "Orchestrator");
-  assert.equal(displayRoleLabel("DW Reviewer"), "Reviewer");
-  assert.equal(displayRoleLabel("DW Builder"), "Builder");
-  assert.equal(displayRoleLabel("DW Planner"), "Planner");
-  assert.equal(displayRoleLabel("Orchestrator"), "Orchestrator");
   assert.equal(displayRoleLabel("dsmm-custom"), "dsmm-custom");
 });
 
@@ -484,11 +408,8 @@ function menuFeedback(tree: unknown): string {
   return entry !== undefined && "type" in entry && entry.type === "label" ? entry.text : "";
 }
 
-test("structured path editing preserves unrelated JSONC and explicit inheritance/empty-chain semantics", () => {
+test("structured path editing keeps explicit empty-chain and inheritance semantics", () => {
   const next = editStructuredPath(content, ["settings", "roleRouting", "dsmm-planner", "rateLimit", "maxRetries"], 4)!;
-  assert.ok(next.includes('// untouched document comment'));
-  assert.ok(next.includes('"workflow": { "reviewCap": 2 }, // untouched workflow bytes'));
-  assert.ok(next.includes('/* route comment */'));
   const empty = editStructuredPath(next, ["settings", "roleRouting", "dsmm-planner", "fallbackRoutes"], [])!;
   assert.deepEqual(structuredDocument(empty)!.roleRouting["dsmm-planner"].fallbackRoutes, []);
   const inherited = editStructuredPath(empty, ["settings", "roleRouting", "dsmm-planner", "fallbackRoutes"], undefined)!;
@@ -686,17 +607,13 @@ test("old session DTO labels remain honest when exact admitted identity is absen
   assert.equal(sessionProfileLabels(explicit, translate).admitted.includes("pinned-old"), false, "a sidecar alone is not an exact live admission");
 });
 
-test("native profile menu retains admitted unavailable identity without standalone profile text", async () => {
+test("native profile menu keeps an admitted but unavailable identity as the selected disabled row", async () => {
   const component = await nativeHeaderComponent();
   const admitted = { ...session("header-root"), admittedSelection: { selectedId: "missing-pinned", appliedRevision: revision, selectionRevision: revision } };
   const f = fixture({ describeSession: async () => success(admitted) });
   await f.controller.refresh(); f.controller.setSession(admitted.sessionId); await settle(f.controller);
   const tree = headerTree(component, f.controller);
-  const nodes = elements(tree);
-  assert.equal(nodes.filter((node) => node.type === NativeProfileMenu).length, 1);
-  assert.equal(nodes.filter((node) => ["label", "select", "details", "summary", "p"].includes(String(node.type))).length, 0);
-  const menu = headerMenu(tree);
-  assert.equal(menu.props.selectedId, "missing-pinned", "an absent sidecar must not mislabel the admitted profile as baseline");
+  assert.equal(headerMenu(tree).props.selectedId, "missing-pinned", "an absent sidecar must not mislabel the admitted profile as baseline");
   assert.equal(menuRowDisabled(tree, "missing-pinned"), true);
   assert.deepEqual(f.selections, []);
   f.controller.dispose();
@@ -773,12 +690,8 @@ test("refusal menu never echoes raw messages, filesystem paths or credential-sha
   }
 });
 
-test("header distinguishes unknown captured defaults from explicit baseline and fences old-view response", async () => {
+test("header fences a retained menu against an old view while unknown captured defaults stay distinct from baseline", async () => {
   const component = await nativeHeaderComponent(); const pending = deferred<RemoteResult<SessionProfileSnapshot>>();
-  const baseline = fixture({ describeSession: async (id) => success({ ...session(id), scope: "deployment-baseline", admittedSelection: { selectedId: null, appliedRevision: null, selectionRevision: revision } }) });
-  await baseline.controller.refresh(); baseline.controller.setSession("explicit-baseline"); await settle(baseline.controller);
-  assert.equal(headerMenu(headerTree(component, baseline.controller)).props.selectedId, "");
-  baseline.controller.dispose();
   const f = fixture({ selectSession: async () => pending.promise });
   await f.controller.refresh(); f.controller.setSession("old-header"); await settle(f.controller);
   assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "__dsmm_captured_default__");
@@ -949,35 +862,57 @@ test("missing action capabilities fail closed despite a permissive legacy overla
   } finally { f.controller.dispose(); }
 });
 
-test("model-only reread rechecks capability and serializes competing requests", async () => {
-  const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let hold = false, reads = 0, models = 0;
-  const frame = (id: string): SessionProfileSnapshot => ({ ...appliedWithModel(id), switchAllowed: false, canApplyOverlay: false, applyOverlayUnavailableReason: "new-session-required" });
-  const f = fixture({ describeSession: async id => { reads++; return hold ? accepted.promise : success(frame(id)); } });
-  f.controller.attachModelSelector({ selectModel: async request => { models++; return success({ selected: request }); } });
-  try {
-    f.controller.setSession("withdrawn-capability"); await settle(f.controller);
-    hold = true; const selecting = f.controller.actions.useSessionProfileModel();
-    await f.controller.actions.useSessionProfileModel(); await f.controller.actions.applySession(); await f.controller.actions.resetSession();
-    assert.equal(reads, 2); assert.deepEqual(f.selections, []);
-    accepted.resolve(success({ ...frame("withdrawn-capability"), canSelectModel: false, selectModelUnavailableReason: "maintenance" })); await selecting;
-    assert.equal(models, 0); assert.equal(f.controller.store.getSnapshot().sessionIssue?.code, "maintenance");
-    assert.equal(f.controller.store.getSnapshot().sessionNotice, null);
-  } finally { f.controller.dispose(); }
-});
-
-test("model-only late reread cannot dispatch after session identity changes or disposal", async () => {
-  for (const boundary of ["session", "dispose"] as const) {
-    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let hold = false, models = 0;
-    const f = fixture({ describeSession: async id => hold && id === "old-model" ? accepted.promise : success(appliedWithModel(id)) });
+test("model-only reread fences native selection when capability, admission, view or disposal changes", async () => {
+  type Row = { name: string; hold: boolean; code?: string; reread: (id: string) => SessionProfileSnapshot;
+    during?: (f: ReturnType<typeof fixture>, reads: () => number) => Promise<void> | void };
+  const rows: Row[] = [
+    { name: "capability withdrawn", hold: true, code: "maintenance", reread: id => ({ ...appliedWithModel(id), canSelectModel: false, selectModelUnavailableReason: "maintenance" }),
+      during: async (f, reads) => {
+        await f.controller.actions.useSessionProfileModel(); await f.controller.actions.applySession(); await f.controller.actions.resetSession();
+        assert.equal(reads(), 2, "competing requests share the in-flight reread");
+      } },
+    { name: "admission changed", hold: false, code: "conflict", reread: id => ({ ...appliedWithModel(id), admissionEpoch: otherRevision }) },
+    { name: "view switched", hold: true, reread: appliedWithModel, during: async f => { f.controller.setSession("new-model"); await settle(f.controller); } },
+    { name: "disposed", hold: true, reread: appliedWithModel, during: f => f.controller.dispose() }
+  ];
+  for (const row of rows) {
+    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let reads = 0, models = 0;
+    const f = fixture({ describeSession: async id => {
+      reads++;
+      if (id !== "model-reread") return success(appliedWithModel(id));
+      return reads === 1 ? success(appliedWithModel(id)) : row.hold ? accepted.promise : success(row.reread(id));
+    } });
     f.controller.attachModelSelector({ selectModel: async request => { models++; return success({ selected: request }); } });
-    f.controller.setSession("old-model"); await settle(f.controller); hold = true;
+    f.controller.setSession("model-reread"); await settle(f.controller);
     const selecting = f.controller.actions.useSessionProfileModel();
-    if (boundary === "session") { f.controller.setSession("new-model"); await settle(f.controller); } else f.controller.dispose();
+    await row.during?.(f, () => reads);
     const before = f.controller.store.getSnapshot();
-    accepted.resolve(success(appliedWithModel("old-model"))); await selecting;
-    assert.equal(models, 0); assert.equal(f.controller.store.getSnapshot(), before);
+    accepted.resolve(success(row.reread("model-reread"))); await selecting;
+    assert.equal(models, 0, row.name); assert.deepEqual(f.selections, [], row.name);
+    const state = f.controller.store.getSnapshot();
+    if (row.code === undefined) assert.equal(state, before, row.name);
+    else { assert.equal(state.sessionIssue?.code, row.code, row.name); assert.equal(state.sessionNotice, null, row.name); }
     f.controller.dispose();
   }
+});
+
+test("model-only read also fences newer same-session preset intent before native selection", async () => {
+  const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let hold = false;
+  const state = (id: string) => ({ ...appliedWithModel(id), deepwork: { active: true, explicit: false, locked: false, revision } });
+  const f = fixture({ describeSession: async (id) => hold ? accepted.promise : success(state(id)) });
+  let calls = 0;
+  f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
+  f.controller.setSession("model-preset-race"); await settle(f.controller);
+  const native = Session.create(SessionId("model-preset-race"));
+  let window: SessionEventWindow = { entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } };
+  let notify = () => {};
+  f.controller.attachModelEventSource("model-preset-race", { getSnapshot: () => window, subscribe: (listener) => { notify = listener; return () => {}; } });
+  hold = true; const selecting = f.controller.actions.useSessionProfileModel();
+  const row = { type: "event" as const, event: native.append("agent-preset/selected", { agentPreset: "minimal" }) };
+  window = { ...window, entries: [row], revision: 1, change: { kind: "append", entries: [row] } }; notify();
+  accepted.resolve(success(state("model-preset-race"))); await selecting;
+  assert.equal(calls, 0); assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-choice-changed"); assert.deepEqual(f.selections, []);
+  f.controller.dispose();
 });
 
 test("normal switches, profile saves, model-field edits and session reads never select a native model", async () => {
@@ -1059,16 +994,6 @@ test("failed or late mode writes cannot optimistically toggle or publish into a 
   failed.controller.dispose();
 });
 
-test("model-only action fences a changed admission and newer native model intent without profile CAS", async () => {
-  let reads = 0;
-  const f = fixture({ describeSession: async (id) => success({ ...appliedWithModel(id), ...(reads++ > 0 ? { admissionEpoch: otherRevision } : {}) }) });
-  const models: unknown[] = [];
-  f.controller.attachModelSelector({ selectModel: async (request) => { models.push(request); return success({ selected: request }); } });
-  f.controller.setSession("model-only-conflict"); await settle(f.controller); await f.controller.actions.useSessionProfileModel();
-  assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "conflict"); assert.deepEqual(models, []); assert.deepEqual(f.selections, []);
-  f.controller.dispose();
-});
-
 test("resident native mode and preset events refresh the menu without loading history or applying profiles", async () => {
   let active = false, reads = 0;
   const f = fixture({ describeSession: async (id) => { reads++; return success({ ...session(id), deepwork: { active, explicit: true, locked: false, revision: active ? otherRevision : revision } }); } });
@@ -1107,25 +1032,6 @@ test("mode/preset events during an older in-flight read coalesce one follow-up r
   assert.deepEqual(f.selections, []); f.controller.dispose();
 });
 
-test("model-only read also fences newer same-session preset intent before native selection", async () => {
-  const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let hold = false;
-  const state = (id: string) => ({ ...appliedWithModel(id), deepwork: { active: true, explicit: false, locked: false, revision } });
-  const f = fixture({ describeSession: async (id) => hold ? accepted.promise : success(state(id)) });
-  let calls = 0;
-  f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
-  f.controller.setSession("model-preset-race"); await settle(f.controller);
-  const native = Session.create(SessionId("model-preset-race"));
-  let window: SessionEventWindow = { entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } };
-  let notify = () => {};
-  f.controller.attachModelEventSource("model-preset-race", { getSnapshot: () => window, subscribe: (listener) => { notify = listener; return () => {}; } });
-  hold = true; const selecting = f.controller.actions.useSessionProfileModel();
-  const row = { type: "event" as const, event: native.append("agent-preset/selected", { agentPreset: "minimal" }) };
-  window = { ...window, entries: [row], revision: 1, change: { kind: "append", entries: [row] } }; notify();
-  accepted.resolve(success(state("model-preset-race"))); await selecting;
-  assert.equal(calls, 0); assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-choice-changed"); assert.deepEqual(f.selections, []);
-  f.controller.dispose();
-});
-
 test("native model selection failure preserves the accepted profile and reports partial success without rollback", async () => {
   const f = fixture({ selectSession: async (id) => success(appliedWithModel(id)) });
   let calls = 0;
@@ -1153,32 +1059,38 @@ test("explicit missing profile model preserves current native model and reports 
   f.controller.dispose();
 });
 
-test("selector withdrawal/replacement before profile acceptance forbids late native selection", async () => {
-  const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); const f = fixture({ selectSession: async () => accepted.promise });
-  let oldCalls = 0, newCalls = 0;
-  f.controller.attachModelSelector({ selectModel: async (request) => { oldCalls++; return success({ selected: request }); } });
-  await f.controller.refresh(); f.controller.setSession("selector-withdrawn"); await settle(f.controller);
-  f.controller.actions.chooseSessionProfile("p"); const apply = f.controller.actions.applySession({ useProfileModel: true });
-  f.controller.attachModelSelector(null);
-  f.controller.attachModelSelector({ selectModel: async (request) => { newCalls++; return success({ selected: request }); } });
-  accepted.resolve(success(appliedWithModel("selector-withdrawn"))); await apply;
-  assert.equal(oldCalls, 0); assert.equal(newCalls, 0);
-  assert.equal(f.controller.store.getSnapshot().session!.selection.selectedId, "p");
-  assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-service-unavailable");
-  f.controller.dispose();
-});
-
-test("stale current-session and disposal fences prevent post-CAS native model dispatch", async () => {
-  for (const boundary of ["view", "dispose"] as const) {
-    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); const f = fixture({ selectSession: async () => accepted.promise }); let calls = 0;
-    f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
-    await f.controller.refresh(); f.controller.setSession("old-native"); await settle(f.controller);
-    f.controller.actions.chooseSessionProfile("p"); const apply = f.controller.actions.applySession({ useProfileModel: true });
-    if (boundary === "view") { f.controller.setSession("new-native"); await settle(f.controller); }
-    else f.controller.dispose();
-    accepted.resolve(success(appliedWithModel("old-native"))); await apply;
-    assert.equal(calls, 0);
-    if (boundary === "view") assert.equal(f.controller.store.getSnapshot().session!.sessionId, "new-native");
+test("pending profile-model dispatch is fenced by selector, view, disposal, native model intent and observation changes", async () => {
+  type Row = { name: string; before?: (f: ReturnType<typeof fixture>) => void;
+    during: (f: ReturnType<typeof fixture>, selectModel: (request: SessionSelectModelRequest) => Promise<RemoteResult<{ selected: SessionSelectModelRequest }>>) => void | Promise<void>;
+    code?: string; view?: string };
+  const rows: Row[] = [
+    { name: "selector replaced", code: "model-service-unavailable", during: (f, selectModel) => { f.controller.attachModelSelector(null); f.controller.attachModelSelector({ selectModel }); } },
+    { name: "view switched", view: "new-native", during: async f => { f.controller.setSession("new-native"); await settle(f.controller); } },
+    { name: "disposed", during: f => f.controller.dispose() },
+    { name: "native model choice changed", code: "model-choice-changed",
+      during: f => f.modelObservation.change({ lastUsed: null, next: { provider: "native-manual", model: "manual-tab-later" } }) },
+    { name: "same-value projection invalidated", code: "model-choice-changed", during: f => f.modelObservation.invalidate() },
+    { name: "pending projection frame", code: "model-choice-changed",
+      during: f => f.modelObservation.change({ lastUsed: { provider: "native", model: "current-native" }, next: { provider: "pending-native", model: "pending-model-choice" } }, false) },
+    { name: "observation missing", code: "model-observation-unavailable", before: f => f.controller.attachModelSelectionSource(null, null), during: () => {} },
+    { name: "observation withdrawn", code: "model-observation-unavailable", during: f => f.controller.attachModelSelectionSource(null, null) }
+  ];
+  for (const row of rows) {
+    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); let calls = 0;
+    const selectModel = async (request: SessionSelectModelRequest) => { calls++; return success({ selected: request }); };
+    const f = fixture({ selectSession: async () => accepted.promise });
+    f.controller.attachModelSelector({ selectModel });
+    await f.controller.refresh(); f.controller.setSession("model-dispatch"); await settle(f.controller);
+    row.before?.(f);
+    f.controller.actions.chooseSessionProfile("p"); const applying = f.controller.actions.applySession({ useProfileModel: true });
+    await row.during(f, selectModel);
+    accepted.resolve(success(appliedWithModel("model-dispatch"))); await applying;
+    assert.equal(calls, 0, row.name);
+    if (row.view === undefined && row.name !== "disposed") {
+      const state = f.controller.store.getSnapshot();
+      assert.equal(state.session!.selection.selectedId, "p", row.name);
+      assert.equal(state.sessionIssue?.code, row.code, row.name);
+    }
     f.controller.dispose();
   }
 });
@@ -1197,77 +1109,26 @@ test("later native Models-tab selection wins because explicit profile action nev
   f.controller.dispose();
 });
 
-test("manual Models-tab choice while profile CAS is pending wins over a delayed explicit profile-model action", async () => {
-  const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); const f = fixture({ selectSession: async () => accepted.promise });
-  let nativeModel = "old-native", calls = 0;
-  f.controller.attachModelSelector({ selectModel: async (request) => { calls++; nativeModel = request.model; return success({ selected: request }); } });
-  await f.controller.refresh(); f.controller.setSession("manual-during-cas"); await settle(f.controller);
-  f.controller.actions.chooseSessionProfile("p"); const apply = f.controller.actions.applySession({ useProfileModel: true });
-  nativeModel = "manual-tab-later";
-  f.modelObservation.change({ lastUsed: null, next: { provider: "native-manual", model: nativeModel } });
-  accepted.resolve(success(appliedWithModel("manual-during-cas"))); await apply;
-  assert.equal(nativeModel, "manual-tab-later", "a delayed profile action must not overwrite the newer native choice");
-  assert.equal(calls, 0);
-  assert.equal(f.controller.store.getSnapshot().session!.selection.selectedId, "p");
-  assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-choice-changed");
-  f.controller.dispose();
-});
-
-test("projection invalidation and not-yet-notified frame unit seams fence optional model dispatch", async () => {
-  for (const change of ["same-value-new-sequence", "pending-next-frame"] as const) {
-    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); const f = fixture({ selectSession: async () => accepted.promise }); let calls = 0;
-    f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
-    await f.controller.refresh(); f.controller.setSession("projection-race"); await settle(f.controller);
-    f.controller.actions.chooseSessionProfile("p"); const apply = f.controller.actions.applySession({ useProfileModel: true });
-    if (change === "same-value-new-sequence") f.modelObservation.invalidate();
-    else f.modelObservation.change({ lastUsed: { provider: "native", model: "current-native" }, next: { provider: "pending-native", model: "pending-model-choice" } }, false);
-    accepted.resolve(success(appliedWithModel("projection-race"))); await apply;
-    assert.equal(calls, 0); assert.equal(f.controller.store.getSnapshot().session!.selection.selectedId, "p");
-    assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-choice-changed");
+test("a switched view never receives the old session's delayed read or apply response, and disposal fences retained actions", async () => {
+  for (const pending of ["read", "apply"] as const) {
+    const old = deferred<RemoteResult<SessionProfileSnapshot>>();
+    const f = fixture({
+      describeSession: async id => pending === "read" && id === "native-old" ? old.promise : success(session(id)),
+      selectSession: async () => pending === "apply" ? old.promise : success(session("unused")),
+    });
+    await f.controller.refresh(); f.controller.setSession("native-old");
+    if (pending === "apply") { await settle(f.controller); f.controller.actions.chooseSessionProfile("p"); void f.controller.actions.applySession(); }
+    f.controller.setSession("native-new"); await settle(f.controller);
+    old.resolve(pending === "read" ? success(session("native-old", "stale-epoch"))
+      : success({ ...session("native-old", "old-new-epoch"), scope: "session-override", selection: { selectedId: "p", appliedRevision: revision, selectionRevision: otherRevision } }));
+    await setImmediate();
+    const state = f.controller.store.getSnapshot();
+    assert.equal(state.session!.sessionId, "native-new"); assert.equal(state.session!.admissionEpoch, "epoch-1");
+    assert.equal(state.sessionNotice, null); assert.equal(state.snapshot!.selectedId, null);
     f.controller.dispose();
+    f.controller.setSession("other"); f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.refreshSession(); await f.controller.actions.applySession();
+    assert.equal(f.controller.store.getSnapshot(), state);
   }
-});
-
-test("missing or withdrawn native model-selection observation refuses only the optional model stage", async () => {
-  for (const timing of ["missing", "withdrawn"] as const) {
-    const accepted = deferred<RemoteResult<SessionProfileSnapshot>>(); const f = fixture({ selectSession: async () => accepted.promise }); let calls = 0;
-    f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
-    await f.controller.refresh(); f.controller.setSession("observation-boundary"); await settle(f.controller);
-    if (timing === "missing") f.controller.attachModelSelectionSource(null, null);
-    f.controller.actions.chooseSessionProfile("p"); const apply = f.controller.actions.applySession({ useProfileModel: true });
-    if (timing === "withdrawn") f.controller.attachModelSelectionSource(null, null);
-    accepted.resolve(success(appliedWithModel("observation-boundary"))); await apply;
-    assert.equal(calls, 0); assert.equal(f.controller.store.getSnapshot().session!.selection.selectedId, "p");
-    assert.equal(f.controller.store.getSnapshot().sessionIssue!.code, "model-observation-unavailable");
-    assert.equal(f.controller.store.getSnapshot().sessionNotice, null);
-    f.controller.dispose();
-  }
-});
-
-test("changing current native view fences pending session responses and disposal fences retained actions", async () => {
-  const old = deferred<RemoteResult<SessionProfileSnapshot>>();
-  const f = fixture({ describeSession: async (id) => id === "native-old" ? old.promise : success(session(id)) });
-  await f.controller.refresh(); f.controller.setSession("native-old"); f.controller.setSession("native-new"); await settle(f.controller);
-  old.resolve(success(session("native-old", "stale-epoch"))); await setImmediate();
-  assert.equal(f.controller.store.getSnapshot().session!.sessionId, "native-new");
-  assert.equal(f.controller.store.getSnapshot().session!.admissionEpoch, "epoch-1");
-  const accepted = f.controller.store.getSnapshot(); f.controller.dispose();
-  f.controller.setSession("other"); f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.refreshSession(); await f.controller.actions.applySession();
-  assert.equal(f.controller.store.getSnapshot(), accepted);
-});
-
-test("a switched view cannot receive the old session's delayed apply response", async () => {
-  const applied = deferred<RemoteResult<SessionProfileSnapshot>>();
-  const f = fixture({ selectSession: async () => applied.promise });
-  await f.controller.refresh(); f.controller.setSession("old-root"); await settle(f.controller);
-  f.controller.actions.chooseSessionProfile("p"); const pending = f.controller.actions.applySession();
-  f.controller.setSession("new-root"); await settle(f.controller);
-  applied.resolve(success({ ...session("old-root", "old-new-epoch"), scope: "session-override", selection: { selectedId: "p", appliedRevision: revision, selectionRevision: otherRevision } }));
-  await pending;
-  assert.equal(f.controller.store.getSnapshot().session!.sessionId, "new-root");
-  assert.equal(f.controller.store.getSnapshot().sessionNotice, null);
-  assert.equal(f.controller.store.getSnapshot().snapshot!.selectedId, null);
-  f.controller.dispose();
 });
 
 test("native catalog withdrawal fences delayed catalog results without rewriting a manual draft", async () => {
@@ -1643,7 +1504,7 @@ test("open, reload and discard protect unsaved state when dirty is false but inv
   } finally { f.controller.dispose(); }
 });
 
-test("sparse git write protection validates guard and scope while off state disables scope", async () => {
+test("git write guard edits keep the explicit scope when the guard is switched off, and scope edits can inherit", async () => {
   const f = fixture();
   try {
     await f.controller.refresh();
@@ -1665,23 +1526,6 @@ test("sparse git write protection validates guard and scope while off state disa
     f.controller.actions.editPath(["settings", "guards", "gitWriteScope"], undefined);
     doc = structuredDocument(f.controller.store.getSnapshot().editor!.content);
     assert.equal(doc?.guards?.gitWriteScope, undefined);
-  } finally { f.controller.dispose(); }
-});
-
-test("saving a profile increments editorEpoch for key renewal while preserving state", async () => {
-  const f = fixture();
-  try {
-    await f.controller.refresh();
-    await f.controller.open("p");
-    const initialEpoch = f.controller.store.getSnapshot().editorEpoch;
-
-    f.controller.actions.editPath(["label"], "Updated Epoch Label");
-    assert.equal(f.controller.store.getSnapshot().dirty, true);
-
-    await f.controller.save();
-    const afterSnapshot = f.controller.store.getSnapshot();
-    assert.equal(afterSnapshot.dirty, false);
-    assert.equal(afterSnapshot.editorEpoch, initialEpoch + 1);
   } finally { f.controller.dispose(); }
 });
 

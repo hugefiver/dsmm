@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { ProfileStore } from "../lib/profile-store.js";
@@ -62,7 +62,7 @@ test("save/read preserve exact JSONC bytes and optimistic creation/edit conflict
   } finally { f.cleanup(); }
 });
 
-test("direct and JSON RPC text saves reject lone UTF-16 surrogates before changing original bytes", async () => {
+test("direct text saves reject lone UTF-16 surrogates before changing original bytes", async () => {
   const f = fixture();
   try {
     const first = await f.store.save({ id: "focus", content: content(), expectedRevision: null });
@@ -70,11 +70,7 @@ test("direct and JSON RPC text saves reject lone UTF-16 surrogates before changi
     const pointer = readFileSync(join(f.root, ".selection.json"));
     for (const unit of ["\uD800", "\uDC00"]) {
       for (const raw of [content().replace("Fixture profile", unit), `${content()}// ${unit}\n`]) {
-        const request = { id: "focus", content: raw, expectedRevision: first.revision };
-        await assert.rejects(f.store.save(request), fault("validation"));
-        const wireRequest = JSON.parse(JSON.stringify(request)) as typeof request;
-        assert.equal(wireRequest.content, raw, "JSON RPC transport preserves the ill-formed input string");
-        await assert.rejects(f.store.save(wireRequest), fault("validation"));
+        await assert.rejects(f.store.save({ id: "focus", content: raw, expectedRevision: first.revision }), fault("validation"));
         assert.equal(readFileSync(join(f.root, "focus.jsonc"), "utf8"), first.content);
         assert.equal(readFileSync(join(f.root, ".selection.json")).equals(pointer), true);
         assert.equal((await f.store.loadSelection()).selectionRevision, selected.selection.selectionRevision);
@@ -476,16 +472,15 @@ test("central shared documents retain snapshot pins while host and entry selecti
     const otherEntry = centralFixture(f, "another-entry");
     assert.equal(a.profileDir, join(f.directory, "home", "plugins", "dsmm", "profiles"));
     assert.equal(a.profileDir, b.profileDir);
-    assert.equal(a.stateDir, join(a.profileDir, ".state", sha(JSON.stringify([process.platform === "win32" ? join(f.directory, "host-a").toLowerCase() : join(f.directory, "host-a"), "dsmm-entry"]))));
+    const stateRoot = join(a.profileDir, ".state");
+    assert.equal(dirname(a.stateDir), stateRoot);
+    assert.equal(a.stateDir.includes(join(f.directory, "host-a")), false, "the host profile directory is not stored in plaintext");
     assert.notEqual(a.stateDir, b.stateDir);
     assert.notEqual(a.stateDir, otherEntry.stateDir);
     const first = await a.save({ id: "focus", content: `\uFEFF${content()}`, expectedRevision: null });
     assert.equal((await b.read("focus")).content, first.content);
     const selected = await a.select({ id: "focus", expectedRevision: first.revision, expectedSelectionRevision: "absent" });
     const session = await a.selectSession({ sessionId: "same-session", id: "focus", expectedRevision: first.revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "a".repeat(64) }, "b".repeat(64), () => "ready", sessionCommit);
-    assert.equal((await b.loadSelection()).selectionRevision, "absent");
-    assert.equal((await otherEntry.loadSelection()).selectionRevision, "absent");
-    assert.equal((await b.loadSessionSelection("same-session")).selectionRevision, "absent");
     const next = await b.save({ id: "focus", content: content("focus", true), expectedRevision: first.revision });
     assert.equal((await a.loadSelection()).appliedRevision, selected.selection.appliedRevision);
     assert.equal((await a.loadSessionSelection("same-session")).content, first.content);

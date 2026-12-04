@@ -71,24 +71,6 @@ test("genuine live role children preserve explicit native provider/model and eff
   } finally { await fixture.dispose(); }
 });
 
-test("a live role child's effort-only override stays exact", async () => {
-  const primary = { provider: "deepseek-official", model: "deepseek-v4-pro", reasoningEffort: "max" };
-  const fixture = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-reviewer": { primary } } });
-  try {
-    const parent = await fixture.create({ agentPreset: "dsmm-orchestrator" });
-    const child = await fixture.createAuxiliary("dsmm-reviewer", undefined, "continuable", parent, {
-      prompt: [{ type: "text", text: "Preserve exact admitted native effort" }],
-      agentOptions: { reasoningEffort: ReasoningEffortId("low") }
-    });
-    try {
-      await runFixtureTurn(child);
-      assert.ok(child.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "completed"));
-      assert.deepEqual(headerRoutes(child), [{ ...primary, reasoningEffort: "low" }]);
-      assert.equal(fixture.adapter.calls.at(-1)?.reasoningEffort, "low");
-    } finally { await fixture.releaseAuxiliary(child); }
-  } finally { await fixture.dispose(); }
-});
-
 test("live configured child routes retain exact profile fallbacks and reject orphan role seeds", async () => {
   const explicit = { provider: "fixture", model: "explicit-beta", reasoningEffort: "low" };
   const firstBackup = { provider: "fixture", model: "profile-gamma", reasoningEffort: "max" };

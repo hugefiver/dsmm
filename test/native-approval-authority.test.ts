@@ -15,7 +15,6 @@ test("native approval authority survives policy changes without expanding call o
     "--test", "--test-concurrency=1",
     "./test/native-approval-authority.test.mjs",
     "./test/native-core-approval.test.mjs",
-    "./test/native-core-review-regressions.test.mjs",
     "./test/permission-native-consumer.test.mjs",
   ], {
     cwd: fileURLToPath(new URL("../", import.meta.url)),

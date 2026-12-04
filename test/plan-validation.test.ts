@@ -29,7 +29,7 @@ test("plan validation denies recognized plan paths outside the session cwd", () 
 });
 
 test("plan validation requires complete write content", () => {
-  for (const content of [undefined, 3]) assert.equal(reason("write", { file_path: "docs/superpowers/plans/bad.md", content }), "[dsmm safety] cannot validate plan write: content must be a string");
+  for (const content of [undefined, 3]) assert.match(reason("write", { file_path: "docs/superpowers/plans/bad.md", content }) ?? "", /content must be a string/);
 });
 
 test("protected plan edits refuse both malformed and valid fragments without pretending to reconstruct the document", () => {
@@ -49,7 +49,10 @@ test("protected plan edits leave matching and CAS to native tools, never a Node 
 });
 
 test("plan validation rejects malformed native edit argument contracts without reading even a missing target", () => {
-  assert.equal(reason("edit", { file_path: "docs/superpowers/plans/edit.md", old_string: "", new_string: "[x]" }), "[dsmm safety] cannot validate plan edit: old_string must be non-empty");
-  assert.equal(reason("edit", { file_path: "docs/superpowers/plans/edit.md", old_string: "[ ]", new_string: 3 }), "[dsmm safety] cannot validate plan edit: new_string must be a string");
-  assert.equal(reason("edit", { file_path: "docs/superpowers/plans/edit.md", old_string: "[ ]", new_string: "[x]", replace_all: "yes" }), "[dsmm safety] cannot validate plan edit: replace_all must be boolean");
+  const path = "docs/superpowers/plans/edit.md";
+  for (const [arguments_, phrase] of [
+    [{ old_string: "", new_string: "[x]" }, /old_string must be non-empty/],
+    [{ old_string: "[ ]", new_string: 3 }, /new_string must be a string/],
+    [{ old_string: "[ ]", new_string: "[x]", replace_all: "yes" }, /replace_all must be boolean/]
+  ] as const) assert.match(reason("edit", { file_path: path, ...arguments_ }) ?? "", phrase);
 });

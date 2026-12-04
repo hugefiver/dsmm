@@ -18,7 +18,7 @@ import { DsmmDeploymentConfig } from "../src/deployment-config.ts";
 import type { GlobalConfigSnapshot } from "../src/deployment-config.ts";
 import { DeploymentPermissionRules } from "../src/deployment-permission-rules.ts";
 import type { DshAgent, DshContext } from "../src/dsh-types.ts";
-import { DSMM_MODULE_DESCRIPTORS, projectDeepworkModule, projectDsmmModules } from "../src/modules.ts";
+import { DSMM_MODULE_DESCRIPTORS, projectDsmmModules } from "../src/modules.ts";
 import type { DsmmModuleState } from "../src/modules.ts";
 import { installPermissionController } from "../src/permission-controller.ts";
 import { PermissionRefusal } from "../src/permission-control.ts";
@@ -148,7 +148,12 @@ test("native Gateway and Host module collections preserve all four startup-pinne
         assert.equal(f.runtime.getSettings(agent).permissionControl.enabled, startupEnabled);
         assert.equal(f.runtime.admission(old), oldAdmission);
         assert.equal(oldAdmission.settings.permissionControl.enabled, startupEnabled);
-        assert.deepEqual(modules[0], projectDeepworkModule(f.startup.settings, await f.deployment.readDesired(), undefined, true));
+        assert.equal(modules[0]?.descriptor.id, "deepwork");
+        assert.equal(modules[0]?.desired.source, "defaults");
+        assert.equal(modules[0]?.desired.capture, "current-global");
+        assert.equal(modules[0]?.startupMounted, true);
+        assert.equal(modules[0]?.pending, false);
+        assert.equal(modules[0]?.reason, null);
       } finally { await f.dispose(); }
     });
   }

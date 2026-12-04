@@ -105,7 +105,6 @@ test("session and mode codecs reject supplied authority, invalid identities, uns
   const mode = TYPERT_REMOTE.descriptors.find(row => row.method === "selectMode")!;
   assert.deepEqual(describe.parameters.map(({ name, wire, source }) => ({ name, wire, source })), [{ name: "sessionId", wire: "sessionId", source: "json" }]);
   assert.deepEqual(select.parameters.map(({ name, wire, source }) => ({ name, wire, source })), [{ name: "sessionId", wire: "sessionId", source: "json" }, { name: "request", wire: "request", source: "json" }]);
-  for (const descriptor of [describe, select, mode]) { assert.equal(descriptor.result.mode, "strict"); for (const parameter of descriptor.parameters) assert.equal(parameter.codec.mode, "strict"); }
   const request = { sessionId: "native-session", id: null, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "a".repeat(64) };
   const codec = select.parameters[1].codec, modeCodec = mode.parameters[1].codec, result = describe.result;
   if (codec.mode !== "strict" || modeCodec.mode !== "strict" || result.mode !== "strict") assert.fail("strict protocol required");
@@ -118,6 +117,14 @@ test("session and mode codecs reject supplied authority, invalid identities, uns
   const snapshot = { sessionId: request.sessionId, globalDefault: selection, selection, scope: "global-default", admissionEpoch: request.expectedAdmissionEpoch, switchAllowed: false, canSelectModel: false, canToggleMode: false, canApplyOverlay: false };
   assert.deepEqual(result.create().parse(snapshot), snapshot);
   for (const invalid of [{ ...snapshot, credentials: {} }, { ...snapshot, admissionEpoch: "unavailable" }, { ...snapshot, selection: { ...selection, path: "secret" } }, { ...snapshot, switchAllowed: "yes" }, { ...snapshot, scope: ["global-default"] }]) assert.throws(() => result.create().parse(invalid));
+  const capable = { ...snapshot, canSelectModel: true, toggleModeUnavailableReason: "maintenance", applyOverlayUnavailableReason: "new-session-required" };
+  const unavailable = { ...capable, canSelectModel: false, selectModelUnavailableReason: "model-service-unavailable" };
+  for (const codec of [describe, select, mode].map(descriptor => descriptor.result)) {
+    if (codec.mode !== "strict") assert.fail("strict protocol required");
+    assert.deepEqual(codec.create().parse(capable), capable); assert.deepEqual(codec.create().parse(unavailable), unavailable);
+    for (const field of ["canSelectModel", "canToggleMode", "canApplyOverlay"] as const) for (const value of [undefined, "true"]) assert.throws(() => codec.create().parse({ ...snapshot, [field]: value }));
+    assert.throws(() => codec.create().parse({ ...capable, applyOverlayUnavailableReason: "unknown" }));
+  }
   const deepwork = { active: false, explicit: false, locked: false, revision: "b".repeat(64) };
   assert.deepEqual(result.create().parse({ ...snapshot, deepwork }), { ...snapshot, deepwork });
   for (const invalid of [{ ...deepwork, active: "true" }, { ...deepwork, secret: true }, { ...deepwork, revision: "absent" }]) assert.throws(() => result.create().parse({ ...snapshot, deepwork: invalid }));

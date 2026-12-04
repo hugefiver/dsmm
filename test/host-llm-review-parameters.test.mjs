@@ -23,6 +23,12 @@ test("parameter projection reaches the official loop and stock defaults without 
     assert.equal(Object.hasOwn(header.config, "reasoningEffort"), false);
     assert.equal(Object.hasOwn(header.config, "customParameters"), false);
     assert.deepEqual(requested, saved);
+    await applyRoleProfile(f, `off-${spelling}`, { primary: requested, fallbackRoutes: [] }, { modelParameters: { passthrough: false } });
+    const role = await runDoc(f);
+    assert.equal(role.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
+    assert.deepEqual(role.capture.invocation.requestedRoute, requested);
+    assert.equal(role.capture.modelParameterPolicy.mode, "native-defaults");
+    assert.deepEqual(role.capture.runtimePolicyCapture.roleRouting["dsmm-doc-search"].primary, requested);
   });
   await t.test("native standard-option refusal is preserved", async t => {
     const requested = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", stop: [], customParameters: false };

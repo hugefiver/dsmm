@@ -7,14 +7,13 @@ import { pathToFileURL } from "node:url";
 import { ToolCallId, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { PreToolDecision, ToolDefinition } from "@deepseek-ai/dsh-tools";
 import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from "@deepseek-ai/dsh-tools";
-import { deferred, permissionFixture } from "./permission-fixture.ts";
+import { deferred, exactShellRule, permissionFixture } from "./permission-fixture.ts";
 import { importPermissionRules } from "../src/permission-rules.ts";
 import type { NativeCommandEntry } from "../src/permission-settings.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 useIsolatedDshEnvironment();
 const command = "go test -count=1 .";
-export const commandEntry = (mode: "allow" | "ask", tool: "bash" | "pwsh" = "pwsh"): NativeCommandEntry => ({ id: "go", mode, sandboxMode: "danger-full-access", match: { tool, commandPattern: "go test", workingDirectory: process.cwd() } });
-const shellRule = (action: "ask" | "allow" | "deny") => importPermissionRules([{ id: "bounded", action, match: { kind: "shell", executable: "pwsh.exe", command, workingDirectory: process.cwd() } }], "direct-file", 1);
+export const commandEntry = (mode: "allow" | "ask", tool: "bash" | "pwsh" = "pwsh", sandboxMode: "danger-full-access" | "workspace-write" = "danger-full-access"): NativeCommandEntry => ({ id: "go", mode, sandboxMode, match: { tool, commandPattern: "go test", workingDirectory: process.cwd() } });
 
 test("linear legacy constraints retain tool/cwd, ask priority and sandbox ambiguity without becoming string grants", async () => {
   const f = await permissionFixture();
@@ -86,7 +85,7 @@ test("native widening remains once-per-call after command rule memory and preser
   } finally { await f.dispose(); }
 });
 test("outer middleware allow preserves the exact target authorized by the original native request", async () => {
-  const f = await permissionFixture(2000, { settings: { rules: shellRule("ask"), nativeCommands: { enabled: true, entries: [commandEntry("allow")] } } });
+  const f = await permissionFixture(2000, { settings: { rules: exactShellRule("ask", command), nativeCommands: { enabled: true, entries: [commandEntry("allow")] } } });
   try {
     await f.mountManagedShell();
     f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native exact invocation purpose" }; }, { global: true });
@@ -123,59 +122,79 @@ test("command entries only widen an actual native spec and preserve an already a
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
   } finally { await f.dispose(); }
 });
-test("standing native full access has no DSMM extra ask or unknown-facts denial, but a definite blacklist denies before approval", async () => {
+test("standing native full access needs no DSMM owner facts or extra ask, but a definite blacklist denies before approval", async t => {
   const rules = importPermissionRules([{ id: "outside-secret", action: "deny", match: { kind: "outside-read", path: process.cwd(), scope: "tree" } }], "owned configuration", 1);
-  const f = await permissionFixture(2000, { sandboxMode: "danger-full-access", settings: { outsideReads: "ask", nativeCommands: { enabled: false } } });
-  try {
-    await f.mountManagedShell();
-    for (const raw of [command, "unknown-command --arbitrary", "Get-Content ../outside.txt", "Write-Output x; Write-Output y"]) {
-      assert.equal((await f.execute(raw)).isError, false);
-      assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    }
-    await f.update({ outsideReads: "deny", rules, nativeCommands: { enabled: true, entries: [commandEntry("ask")] } });
-    assert.equal((await f.execute(command)).isError, false); // Missing read proof is not a blacklist match.
-    assert.equal(f.nativeAnswers(), 0); assert.equal(f.starts(), 5);
-    await f.update({ rules: shellRule("deny") });
-    assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 5); assert.equal(f.nativeAnswers(), 0);
-  } finally { await f.dispose(); }
+  await t.test("missing owner authority", async () => {
+    const f = await permissionFixture(2000, { sandboxMode: "danger-full-access" });
+    try {
+      await f.mountManagedShell(); f.authorities.delete(f.root);
+      assert.equal((await f.execute(command)).isError, false); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 0);
+      await f.update({ rules: exactShellRule("deny", command) });
+      assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 1);
+    } finally { await f.dispose(); }
+  });
+  await t.test("unknown outside-read facts", async () => {
+    const f = await permissionFixture(2000, { sandboxMode: "danger-full-access", settings: { outsideReads: "ask", nativeCommands: { enabled: false } } });
+    try {
+      await f.mountManagedShell();
+      for (const raw of [command, "unknown-command --arbitrary", "Get-Content ../outside.txt", "Write-Output x; Write-Output y"]) {
+        assert.equal((await f.execute(raw)).isError, false);
+        assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
+      }
+      await f.update({ outsideReads: "deny", rules, nativeCommands: { enabled: true, entries: [commandEntry("ask")] } });
+      assert.equal((await f.execute(command)).isError, false); // Missing read proof is not a blacklist match.
+      assert.equal(f.nativeAnswers(), 0); assert.equal(f.starts(), 5);
+      await f.update({ rules: exactShellRule("deny", command) });
+      assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 5); assert.equal(f.nativeAnswers(), 0);
+    } finally { await f.dispose(); }
+  });
 });
-test("native approval remains final across a pending source blacklist change and publishes only its exact once target", async () => {
-  let access: ReturnType<Awaited<ReturnType<typeof permissionFixture>>["controller"]["nativeAccess"]> | undefined;
-  const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("ask")] } } });
-  const ready = deferred<Parameters<typeof f.ctx.approval.request>[0]>(), release = deferred<"allowed-once">();
-  try {
-    await f.mountManagedShell();
-    const sandbox = f.ctx.get("sandboxPolicy") as { resolve(request: { session: typeof f.root.session }): unknown };
-    const standingPolicy = sandbox.resolve({ session: f.root.session });
-    f.ctx.on("tools/execute", async (exec, next) => { access = f.controller.nativeAccess(exec); return next(); }, { global: true });
-    f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native exact call" }; }, { global: true });
-    f.setAnswer(async request => { ready.resolve(request); return release.promise; });
-    const call = f.execute(command, { sandbox_permissions: "workspace-write", justification: "Approve only workspace writes" });
-    const request = await ready.promise;
-    await f.update({ rules: shellRule("deny") }); assert.equal(request.signal?.aborted, false);
-    f.setPureDenied(true); release.resolve("allowed-once");
-    assert.equal((await call).isError, false); assert.equal(f.nativeAnswers(), 1); assert.equal(f.starts(), 1);
-    assert.deepEqual(access, { standingFullAccess: false, approvedSandboxMode: "workspace-write" });
-    assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write");
-    assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 1);
-    assert.deepEqual(sandbox.resolve({ session: f.root.session }), standingPolicy);
-  } finally { release.resolve("allowed-once"); await f.dispose(); }
+test("native approval remains final across a pending source change and is never reused by the following call", async t => {
+  for (const change of ["blacklist", "narrower-entry"] as const) await t.test(change, async () => {
+    let access: ReturnType<Awaited<ReturnType<typeof permissionFixture>>["controller"]["nativeAccess"]> | undefined;
+    const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("ask")] } } });
+    const ready = deferred<Parameters<typeof f.ctx.approval.request>[0]>(), release = deferred<"allowed-once">();
+    try {
+      await f.mountManagedShell();
+      const sandbox = f.ctx.get("sandboxPolicy") as { resolve(request: { session: typeof f.root.session }): unknown };
+      const standingPolicy = sandbox.resolve({ session: f.root.session });
+      f.ctx.on("tools/execute", async (exec, next) => { access = f.controller.nativeAccess(exec); return next(); }, { global: true });
+      if (change === "blacklist") f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native exact call" }; }, { global: true });
+      f.setAnswer(async request => { ready.resolve(request); return release.promise; });
+      const extra = change === "blacklist" ? { sandbox_permissions: "workspace-write", justification: "Approve only workspace writes" } : {};
+      const call = f.execute(command, extra);
+      const request = await ready.promise;
+      if (change === "blacklist") { await f.update({ rules: exactShellRule("deny", command) }); f.setPureDenied(true); }
+      else await f.update({ nativeCommands: { enabled: true, entries: [] } });
+      assert.equal(request.signal?.aborted, false);
+      release.resolve("allowed-once");
+      assert.equal((await call).isError, false); assert.equal(f.nativeAnswers(), 1); assert.equal(f.starts(), 1);
+      const approved = change === "blacklist" ? "workspace-write" : "danger-full-access";
+      assert.equal(access?.standingFullAccess, false);
+      if (change === "blacklist") assert.equal(access?.approvedSandboxMode, approved);
+      assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, approved);
+      f.setAnswer(undefined);
+      assert.equal((await f.execute(command, extra)).isError, change === "blacklist"); assert.equal(f.nativeAnswers(), 1); assert.equal(f.starts(), change === "blacklist" ? 1 : 2);
+      if (change === "narrower-entry") assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write");
+      assert.deepEqual(sandbox.resolve({ session: f.root.session }), standingPolicy);
+    } finally { release.resolve("allowed-once"); await f.dispose(); }
+  });
 });
 test("closure-owned exact targets survive native metadata rewrites and final answer overrides without another approval", async t => {
   for (const target of ["entry", "official-no-entry"] as const) for (const outer of ["metadata", "final-answer"] as const) await t.test(`${target}/${outer}`, async () => {
     const standing = target === "entry" ? "workspace-write" : "read-only";
     const mode = target === "entry" ? "danger-full-access" : "workspace-write";
-    const f = await permissionFixture(2000, { sandboxMode: standing, settings: { rules: shellRule("ask"),
+    const f = await permissionFixture(2000, { sandboxMode: standing, settings: { rules: exactShellRule("ask", command),
       ...target === "entry" ? { nativeCommands: { enabled: true, entries: [commandEntry("ask")] } } : {} } });
     try {
       await f.mountManagedShell();
       f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native exact purpose", displayReason: { en: "Native exact purpose", zh: "原生目的" } }; }, { global: true });
       if (outer === "metadata") {
         f.ctx.on("tools/pre-execute", async (_exec, next) => { const decision = await next(); return decision.kind === "ask" ? { ...decision, displayReason: { ...decision.displayReason!, en: decision.displayReason!.en } } : { ...decision }; }, { global: true, prepend: true });
-        f.setAnswer(async () => { assert.equal(f.starts(), 0); await f.update({ rules: shellRule("deny") }); return "allowed-once"; });
+        f.setAnswer(async () => { assert.equal(f.starts(), 0); await f.update({ rules: exactShellRule("deny", command) }); return "allowed-once"; });
       } else {
         f.setOutcome("rejected");
-        f.ctx.on("approval/request", async (_request, next) => { await next(); assert.equal(f.starts(), 0); await f.update({ rules: shellRule("deny") }); return "allowed-once"; }, { global: true, prepend: true });
+        f.ctx.on("approval/request", async (_request, next) => { await next(); assert.equal(f.starts(), 0); await f.update({ rules: exactShellRule("deny", command) }); return "allowed-once"; }, { global: true, prepend: true });
       }
       const extra = target === "entry" ? {} : { sandbox_permissions: mode, justification: "Approve this exact workspace target only" };
       const result = await f.execute(command, extra);
@@ -260,15 +279,6 @@ test("native and combined preapproval preserve the same caller-abort code and pr
     } finally { release.resolve("allowed-once"); await f.dispose(); }
   });
 });
-test("standing native full access does not require DSMM owner facts, while a known blacklist still denies", async () => {
-  const f = await permissionFixture(2000, { sandboxMode: "danger-full-access" });
-  try {
-    await f.mountManagedShell(); f.authorities.delete(f.root);
-    assert.equal((await f.execute(command)).isError, false); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 0);
-    await f.update({ rules: shellRule("deny") });
-    assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 1);
-  } finally { await f.dispose(); }
-});
 test("the original native escalation request survives permission-source changes and never authorizes a following call", async () => {
   const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: false } } });
   const ready = deferred<Parameters<typeof f.ctx.approval.request>[0]>(), release = deferred<"allowed-once">();
@@ -277,7 +287,7 @@ test("the original native escalation request survives permission-source changes 
     f.setAnswer(async request => { ready.resolve(request); return release.promise; });
     const call = f.execute(command, { sandbox_permissions: "danger-full-access", justification: "Native approval for this exact full-access invocation" });
     const request = await ready.promise;
-    await f.update({ rules: shellRule("deny") }); assert.equal(request.signal?.aborted, false); assert.equal(f.starts(), 0);
+    await f.update({ rules: exactShellRule("deny", command) }); assert.equal(request.signal?.aborted, false); assert.equal(f.starts(), 0);
     release.resolve("allowed-once"); assert.equal((await call).isError, false); assert.equal(f.nativeAnswers(), 1);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
     await f.update({ nativeCommands: { enabled: false } }); f.setAnswer(undefined);
@@ -324,7 +334,7 @@ test("A official escalation owns override and same-purpose asks; configured allo
     const asks = () => f.root.session.snapshotEvents().filter(event => event.type === "approval/asked").length;
     assert.equal(asks(), 1);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    await f.update({ rules: shellRule("ask"), nativeCommands: { enabled: true, entries: [commandEntry("allow")] } });
+    await f.update({ rules: exactShellRule("ask", command), nativeCommands: { enabled: true, entries: [commandEntry("allow")] } });
     assert.equal((await f.execute(command, extra)).isError, false); assert.equal(f.nativeAnswers(), 1); assert.equal(f.starts(), 2);
     assert.equal(asks(), 2);
     f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "same invocation native gate" }; }, { global: true });
@@ -343,7 +353,7 @@ test("official escalation uses the current native approval service after replace
   } finally { await f.dispose(); }
 });
 test("configured deny, absolute readonly/role and scoped tool restrictions precede any enhancement", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("allow")] }, rules: shellRule("deny") } });
+  const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("allow")] }, rules: exactShellRule("deny", command) } });
   try {
     await f.mountManagedShell(); assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 0);
     await f.update({ nativeCommands: { enabled: true, entries: [commandEntry("allow")] } });
