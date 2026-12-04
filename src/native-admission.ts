@@ -627,7 +627,7 @@ export class NativeAdmission {
         if (this.dependencies(member).some(value => value === undefined)) return "runtime-unavailable";
         if (member.status !== "idle" || hasOpenTurn(sessionEvents(member.session)) || (this.calls.get(member) ?? 0) !== 0
           || (this.executions.get(member)?.size ?? 0) !== 0 || [...this.pending.values()].some(row => row.parent === member)
-          || !allowQueued && (member.inbox.nextTurn.length !== 0 || member.inbox.nextStep.length !== 0)) return "busy";
+          || !allowQueued && member === agent && (member.inbox.nextTurn.length !== 0 || member.inbox.nextStep.length !== 0)) return "busy";
         if (member.runMaintenance === undefined) return "maintenance";
       }
     } catch { return "runtime-unavailable"; }

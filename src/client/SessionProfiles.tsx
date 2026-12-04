@@ -182,7 +182,11 @@ export function SessionProfiles(props: SessionProfilesProps) {
   return <div className="dsmm-header-profiles" data-dsmm-header-profile aria-busy={committing}>
     <Menu open={open} autoFocus portal align="start" className="dsmm-profile-anchor" listClassName="dsmm-profile-menu" items={entries} selectedId={current}
       footer={[{ id: "@refresh", label: t("headerCompactRefresh"), disabled: committing || state.busy !== null }]}
-      anchor={<Button type="button" size="sm" variant="toolbar" className="dsmm-profile-trigger" icon={<IconBranchOutlineRegular />} aria-label={t("headerProfileLabel")} aria-haspopup="menu" aria-expanded={open} aria-describedby={`${prefix}-feedback`} onClick={() => setOpenFor(open ? undefined : id)} />}
+      anchor={<Button type="button" size="sm" variant="toolbar" className="dsmm-profile-trigger" icon={<IconBranchOutlineRegular />} aria-label={t("headerProfileLabel")} aria-haspopup="menu" aria-expanded={open} aria-describedby={`${prefix}-feedback`} onClick={() => {
+        if (!open && id !== null && !committing && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
+          || session?.toggleModeUnavailableReason === "busy" || session?.toggleModeUnavailableReason === "maintenance")) void props.refreshSession();
+        setOpenFor(open ? undefined : id);
+      }} />}
       onClose={() => setOpenFor(undefined)} onSelect={(value) => {
          const live = props.readProfileView();
          if (live.currentSessionId !== id || live.sessionViewEpoch !== state.sessionViewEpoch || live.session !== session) return;

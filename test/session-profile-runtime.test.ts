@@ -625,7 +625,7 @@ test("resident child maintenance preserves captured admission and ceilings and r
   });
 });
 
-test("running, queued, open-turn and separately reserved resident descendants refuse a root switch", async () => {
+test("running, open-turn and separately reserved resident descendants refuse a root switch", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true });
   const entered = gate(), blocked = gate();
   try {
@@ -634,8 +634,6 @@ test("running, queued, open-turn and separately reserved resident descendants re
     const maintenance = child.runMaintenance(() => blocked.promise);
     await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "maintenance" });
     blocked.release(); await maintenance;
-    child.inject(createUserMessage({ content: [{ type: "text", text: "Queued before selection" }], source: { kind: "user" } }));
-    await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "busy" });
     f.adapter.beforeStream = async options => { if (options.sessionId === child.id) { entered.release(); await blockedRunning.promise; } };
     const blockedRunning = gate();
     try {
@@ -649,6 +647,46 @@ test("running, queued, open-turn and separately reserved resident descendants re
     assert.equal((await runtime.selectSession(choice, structural(parent))).scope, "deployment-baseline");
     await f.releaseAuxiliary(child);
   } finally { blocked.release(); await f.dispose(); }
+});
+
+test("an idle resident descendant with a parked inbox after parent interrupt does not keep the root busy", async () => {
+  const f = await nativeRoutingFixture({ defaultActive: true, locale: "en" }, { nativePermissionSettings: true });
+  const entered = gate();
+  try {
+    const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" });
+    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: root.id }, undefined, { parentAgent: root });
+    const grandchild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: child.id }, undefined, { parentAgent: child });
+    const childCapture = runtime.admission(structural(child)), grandchildCapture = runtime.admission(structural(grandchild));
+    const saved = await runtime.save({ id: "after-interrupt", expectedRevision: null, content: JSON.stringify({ version: 1, id: "after-interrupt", settings: { defaultActive: true, locale: "ja" } }) });
+    f.adapter.beforeStream = async options => {
+      if (options.sessionId !== grandchild.id) return;
+      await new Promise<void>(resolve => {
+        options.signal!.addEventListener("abort", () => resolve(), { once: true });
+        entered.release();
+      });
+    };
+    const interruptedTurn = runFixtureTurn(grandchild);
+    await entered.promise;
+    grandchild.steer(createUserMessage({ content: [{ type: "text", text: "Stop and hand over" }], source: { kind: "user" } }));
+    grandchild.cancel({ kind: "parent" }, { keepInbox: true });
+    await interruptedTurn; await grandchild.whenIdle();
+    f.adapter.beforeStream = undefined;
+    assert.equal(grandchild.status, "idle");
+    assert.equal(grandchild.inbox.nextStep.length, 1);
+
+    const state = await runtime.getSession(structural(root));
+    assert.equal(state.canApplyOverlay, true);
+    assert.equal(state.applyOverlayUnavailableReason, undefined);
+    const callsBefore = f.adapter.calls.length;
+    await runtime.selectSession(await request(runtime, root, saved.id, saved.revision), structural(root));
+    assert.equal(grandchild.status, "idle");
+    assert.equal(grandchild.inbox.nextStep.length, 1);
+    assert.equal(f.adapter.calls.length, callsBefore, "root switch must not wake a parked descendant inbox");
+    assert.equal(runtime.admission(structural(child)), childCapture);
+    assert.equal(runtime.admission(structural(grandchild)), grandchildCapture);
+    await runFixtureTurn(root);
+    assert.match(JSON.stringify(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.messages), /capturedLocale\\":\\"ja/u);
+  } finally { f.adapter.beforeStream = undefined; await f.dispose(); }
 });
 
 test("a running grandchild blocks the root while completed resident descendants keep their own captures", async () => {

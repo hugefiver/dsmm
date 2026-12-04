@@ -797,7 +797,11 @@ test("header distinguishes unknown captured defaults from explicit baseline and 
 
 test("busy-session menu keeps its trigger inspectable, explains refusal inside and disables mutation rows", async () => {
   const component = await nativeHeaderComponent();
-  const f = fixture({ describeSession: async (id) => success({ ...session(id), switchAllowed: false, switchUnavailableReason: "busy", canApplyOverlay: false, applyOverlayUnavailableReason: "busy" }) });
+  let busy = true, reads = 0;
+  const f = fixture({ describeSession: async (id) => {
+    reads++;
+    return busy ? success({ ...session(id), switchAllowed: false, switchUnavailableReason: "busy", canApplyOverlay: false, applyOverlayUnavailableReason: "busy" }) : success(session(id));
+  } });
   await f.controller.refresh(); f.controller.setSession("busy-header"); await settle(f.controller);
   const tree = headerTree(component, f.controller);
   assert.equal(menuRowDisabled(tree), true);
@@ -805,6 +809,10 @@ test("busy-session menu keeps its trigger inspectable, explains refusal inside a
   const trigger = elements(tree).find((node) => node.type === NativeProfileButton); assert.ok(trigger); assert.notEqual(trigger.props.disabled, true);
   headerMenu(tree).props.onSelect("p"); await settle(f.controller);
   assert.deepEqual(f.selections, []);
+  busy = false;
+  (trigger.props.onClick as () => void)(); await settle(f.controller);
+  assert.equal(reads, 2);
+  assert.equal(menuRowDisabled(headerTree(component, f.controller)), false);
   f.controller.dispose();
 });
 
