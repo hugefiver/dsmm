@@ -80,7 +80,7 @@ async function fixture() {
     let unregisterDispatcher!: () => Promise<void>;
     for (const id of ["dsmm-orchestrator", "dsmm-planner", "dsmm-builder"]) {
       const role = DSMM_ROLES.find(row => row.id === id)!;
-      const plugins = rolePluginRows(role).map(row => ({ ...row,
+      const plugins = rolePluginRows(role, undefined, undefined, undefined, []).map(row => ({ ...row,
         isolate: row.isolate === undefined ? undefined : Object.fromEntries(Object.entries(row.isolate).map(([name, value]) => {
           assert.equal(value, true);
           return [name, true] as const;

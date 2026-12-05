@@ -79,7 +79,7 @@ function surfaceStyles(styles: Set<StyleNode>) {
   return { core, profiles, roleTool };
 }
 
-async function nativeClient<T>(packageName: string, document: ReturnType<typeof startupDocument>["document"], sourceOverride?: string, wireRealm?: (parse: (text: string) => unknown) => void): Promise<T> {
+async function nativeClient<T>(packageName: string, document: ReturnType<typeof startupDocument>["document"], sourceOverride?: string, wireRealm?: (parse: (text: string) => unknown) => void, externals?: Readonly<Record<string, unknown>>): Promise<T> {
   const loadBrowser = async () => {
     const manifestPath = require.resolve(`${packageName}/package.json`);
     const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
@@ -104,6 +104,7 @@ async function nativeClient<T>(packageName: string, document: ReturnType<typeof 
     if (id === "react-dom/client") return { createRoot: notRendering, hydrateRoot: notRendering };
     if (id === "@deepseek-ai/dsh-client-ui-primitives") return { Button: notRendering, Input: notRendering };
     if (id === "@deepseek-ai/dsh-client-store") return require(id);
+    if (externals !== undefined && Object.hasOwn(externals, id)) return externals[id];
     assert.ok(["react", "react/jsx-runtime"].includes(id), `unexpected native runtime dependency ${id}`);
     return require(id);
   });
@@ -116,7 +117,7 @@ const RoleToolsShell: SlotComponent<ComposedProps<"root", string, "tool.call.too
 let sourceBundle: Promise<string> | undefined;
 function currentClientSource(): Promise<string> {
   return sourceBundle ??= build({ entryPoints: [fileURLToPath(new URL("../src/client/index.ts", import.meta.url))], bundle: true, write: false, platform: "browser", format: "cjs", target: "es2022",
-    external: ["@deepseek-ai/cordis", "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-store", "react", "react/jsx-runtime", "react-dom", "react-dom/client"] })
+    external: ["@deepseek-ai/cordis", "@deepseek-ai/dsh-api-gateway/client", "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-ui-primitives", "@deepseek-ai/dsh-client-store", "react", "react/jsx-runtime", "react-dom", "react-dom/client"] })
     .then(result => `window.__ModuleLoader__.load({factory(require){const module={exports:{}};const exports=module.exports;${result.outputFiles[0].text}\nreturn module.exports;}});`);
 }
 
@@ -203,7 +204,7 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
     const renderer = await nativeClient<typeof RendererClient>("@deepseek-ai/dsh-client-ui-renderer", dom.document);
     const locale = await nativeClient<typeof LocaleClient>("@deepseek-ai/dsh-client-locale", dom.document);
     const productionSource = await currentClientSource();
-    const production = await nativeClient<ClientPlugin>("@dsmm/dsmm", dom.document, productionSource);
+    const production = await nativeClient<ClientPlugin>("@dsmm/dsmm", dom.document, productionSource, undefined, { "@deepseek-ai/dsh-api-gateway/client": remoteModule });
     async function installUi() {
       await client.plugin(renderer).await();
       await client.plugin({ name: "native-standalone-locale", apply(ctx: Context) { ctx.provide("locale", new locale.LocaleRuntime(ctx)); } }).await();
