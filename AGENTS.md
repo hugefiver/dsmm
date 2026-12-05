@@ -49,6 +49,29 @@ raise timeouts to make a suite faster. See `docs/testing.md`.
 `generate:roles` is the only writer for `agent-presets/` and
 `prompts/deepwork.md`; follow it with `check:roles`.
 
+## Unit tests, test suites, and cleanup
+
+- **Writing tests and suites**: Extend existing module test files and table-drive
+  related cases instead of adding fragmented single-case files or duplicate
+  fixtures. Test observable behavior, public/RPC/protocol contracts, and real
+  permission, safety, or input boundaries. Avoid prose/doc/constant-table locks,
+  self-proving assertions that recompute production helpers, pixel/RGB-literal
+  UI locks, and production hooks added solely for tests. Use `.typecheck.ts`
+  files for pure compile-time type contracts. Keep `test/suites.mjs` in sync
+  when adding, renaming, or removing suites.
+- **Retaining and updating tests**: Retain tests that provide non-redundant
+  coverage of active behavior, Host/RPC/protocol contracts, permission ceilings,
+  and real regressions. When production interfaces, client build externals, or
+  preset/role contracts change, update affected test fixtures in the same change
+  so suites do not silently rot. Delete tests and fixtures dedicated to removed
+  features or obsolete internal modules rather than asserting their absence.
+- **Cleaning up one-off tests and scripts**: Never commit one-off repros,
+  ad-hoc smoke/probe scripts, debug harnesses, or unreferenced fixtures under
+  `test/` or `scripts/`. Do not persist screenshots, traces, or scratch evidence
+  files from routine test runs; run disposable probes in isolated temporary
+  directories (or designated gitignored paths) and delete temporary scripts and
+  artifacts once verification completes.
+
 ## Resources and release
 
 - Preserve third-party licenses, notices and attribution. Frontend resources use
