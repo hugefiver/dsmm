@@ -14,6 +14,8 @@ import type { DsmmTuiClock } from "../lib/tui-adapter.js";
 import { DSMM_TUI_CONTRIBUTIONS } from "../lib/tui-actions.js";
 import { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { ProfileStore } from "../lib/profile-store.js";
+import { DsmmSubagentRoutingRuntime } from "../lib/subagent-routing-runtime.js";
+import { SubagentRoutingProfileStore } from "../lib/subagent-routing-store.js";
 import { resolveConfig } from "../lib/settings.js";
 import type { DsmmDeploymentConfig, GlobalConfigSaveRequest, GlobalConfigSnapshot } from "../lib/deployment-config.js";
 import type { DsmmCommandDefinition } from "../lib/commands.js";
@@ -113,7 +115,7 @@ function fixture(dialogs?: object, settings = DEFAULT_DSMM_SETTINGS) {
 }
 
 async function managedFixture(t: TestContext, dialogs?: object, options: {
-  settings?: DsmmSettings; agent?: Partial<DshAgent>; roster?: boolean; profiles?: DsmmProfileRuntime; deployment?: DsmmDeploymentConfig;
+  settings?: DsmmSettings; agent?: Partial<DshAgent>; roster?: boolean; profiles?: DsmmProfileRuntime; subagentRouting?: DsmmSubagentRoutingRuntime; deployment?: DsmmDeploymentConfig;
   clock?: DsmmTuiClock; allowed?: boolean; admitted?: boolean;
 } = {}) {
   const f = fixture(dialogs, options.settings);
@@ -127,6 +129,7 @@ async function managedFixture(t: TestContext, dialogs?: object, options: {
     ? { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false }
     : { get: () => agent });
   const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: options.profiles ?? f.profiles,
+    ...(options.subagentRouting === undefined ? {} : { subagentRouting: options.subagentRouting }),
     deployment: options.deployment ?? f.deployment, ...(options.clock ? { clock: options.clock } : {}) });
   t.after(() => adapter.dispose());
   await adapter.settled();
@@ -139,7 +142,8 @@ test("TUI settings use the exact native namespace and typed inherit clears", () 
   const section = createDsmmTuiSettingsSection("real-native-entry");
   assert.equal(section.ns, "real-native-entry");
   assert.deepEqual(section.fields.map(field => field.path.join(".")), [
-    "rootModelPolicy", "defaultActive", "locale", "workflow.policy", "subagents.toolTopology"
+    "rootModelPolicy", "defaultActive", "locale", "workflow.policy", "subagents.toolTopology",
+    "subagents.nativeModelRouting.enabled", "subagents.nativeModelRouting.orchestratorEnabled"
   ]);
   assert.equal(section.fields.some(field => field.path.includes("profile") || field.path.includes("model")), false);
   const policy = section.fields[0]!;
@@ -149,6 +153,10 @@ test("TUI settings use the exact native namespace and typed inherit clears", () 
   assert.equal(enabled.format?.(false), "false");
   assert.deepEqual(enabled.parse?.("false"), { kind: "set", value: false });
   assert.deepEqual(enabled.parse?.("inherit"), { kind: "clear" });
+  const nativeRouting = section.fields[5]!;
+  assert.equal(nativeRouting.format?.(true), "true");
+  assert.deepEqual(nativeRouting.parse?.("true"), { kind: "set", value: true });
+  assert.deepEqual(nativeRouting.parse?.("inherit"), { kind: "clear" });
 });
 
 test("late TUI ownership disposes raw commands and never restores them after service loss", async () => {
@@ -226,7 +234,7 @@ test("single managed command dispatches Deepwork messages, off and menu actions"
 test("the single exact grant gates every managed subcommand and never enables raw fallback", async t => {
   let dialogs = 0;
   const f = await managedFixture(t, { select: async () => { dialogs++; return undefined; }, input: async () => undefined, confirm: async () => { dialogs++; return true; } }, { allowed: false });
-  for (const rawInput of ["", "status", "status json", "deepwork", "deepwork off", "config", "profiles"]) {
+  for (const rawInput of ["", "status", "status json", "deepwork", "deepwork off", "config", "profiles", "routing"]) {
     assert.equal((await f.run(rawInput)).kind, "error");
   }
   assert.equal(dialogs, 0);
@@ -555,4 +563,82 @@ test("mode authority is checked inside maintenance immediately before commit", a
   }), /authority revoked/u);
   assert.equal(checks, 3);
   assert.equal(session.snapshotEvents().length, 0);
+});
+
+test("managed TUI config, status, and routing manage independent subagent routing profiles", async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), "dsmm-tui-routing-"));
+  const store = new SubagentRoutingProfileStore(join(rootDir, "dsmm-subagent-routing-profiles"));
+  const routingSettings = resolveConfig({ subagents: { nativeModelRouting: { enabled: true, orchestratorEnabled: false } } });
+  const runtime = new DsmmSubagentRoutingRuntime({}, store, { getSettings: () => routingSettings });
+  try {
+    await runtime.initialize();
+    const saved = await runtime.save({
+      id: "tiered",
+      content: JSON.stringify({
+        version: 1,
+        id: "tiered",
+        label: "Tiered Routing",
+        categories: {
+          quick: { description: "Fast checks", chain: [{ provider: "openai", model: "gpt-4.1-mini" }] }
+        }
+      }),
+      expectedRevision: null
+    });
+
+    const selections: (string | undefined)[] = [
+      "native-subagent-routing", "true",
+      "browse",
+      "future", "routing:0",
+      "future", "none",
+      "future", "routing:0"
+    ];
+    let revokeOnConfirm = false;
+    const dialogs = {
+      select: async () => selections.shift(),
+      input: async () => undefined,
+      confirm: async () => {
+        if (revokeOnConfirm) f.host.allowed = false;
+        return true;
+      }
+    };
+    const f = await managedFixture(t, dialogs, { roster: true, settings: routingSettings, subagentRouting: runtime });
+    runtime.captureForAgent(f.agent);
+
+    const cfg = await f.run("config");
+    assert.equal(cfg.kind, "success");
+    assert.deepEqual(f.globalSave(), {
+      expectedRevision: "global-1",
+      edits: [{ op: "set", path: ["subagents", "nativeModelRouting", "enabled"], value: true }]
+    });
+
+    const browse = await f.run("routing");
+    assert.equal(browse.kind, "success");
+    assert.match(browse.text ?? "", /Captured in this session: none/u);
+    assert.match(browse.text ?? "", /tiered \| Tiered Routing/u);
+
+    const selectFuture = await f.run("routing");
+    assert.equal(selectFuture.kind, "success");
+    assert.equal((await runtime.describe()).selectedId, saved.id);
+    assert.equal(runtime.admission(f.agent).selectedId, null, "running session keeps its captured routing profile");
+
+    const status = await f.run("status");
+    assert.equal(status.kind, "success");
+    assert.match(status.text ?? "", /Native subagent routing \(admitted\): enabled=true; orchestrator=false; captured=none/u);
+    assert.match(status.text ?? "", /Future subagent routing default: tiered/u);
+
+    const clearFuture = await f.run("routing");
+    assert.equal(clearFuture.kind, "success");
+    assert.equal((await runtime.describe()).selectedId, null);
+
+    revokeOnConfirm = true;
+    const revoked = await f.run("routing");
+    assert.equal(revoked.kind, "error");
+    assert.equal((await runtime.describe()).selectedId, null);
+
+    const unavailable = await managedFixture(t, { select: async () => "browse", input: async () => undefined, confirm: async () => true }, { roster: true });
+    assert.equal((await unavailable.run("routing")).kind, "error");
+    assert.equal((await unavailable.run("routing extra")).kind, "error");
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true });
+  }
 });

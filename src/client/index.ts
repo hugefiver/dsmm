@@ -23,6 +23,10 @@ import { deploymentWorkspace } from "./deployment-workspace.js";
 import { DEPLOYMENT_NS, deploymentEn, deploymentZh } from "./deployment-locales.js";
 import type { ConnectionHandle } from "@deepseek-ai/dsh-client-connection/client";
 import { ROLE_CONTROL_REMOTE } from "../role-control-remote.js";
+import { SUBAGENT_ROUTING_REMOTE } from "../subagent-routing-remote.js";
+import { SubagentRoutingController } from "./subagent-routing-controller.js";
+import { SubagentRoutingSection } from "./SubagentRoutingSection.js";
+import { SUBAGENT_ROUTING_NS, subagentRoutingEn, subagentRoutingZh } from "./subagent-routing-locales.js";
 import { PERMISSION_REMOTE } from "../permission-remote.js";
 import { permissionClient } from "./permission-client.js";
 import { bindPermissionSession } from "./permission-session.js";
@@ -45,6 +49,13 @@ export { ChildrenController } from "./children-controller.js";
 export type { ChildrenActions, ChildrenSnapshot, ChildrenIssue } from "./children-controller.js";
 export { ChildrenPanel } from "./ChildrenPanel.js";
 export { ROLE_CONTROL_REMOTE } from "../role-control-remote.js";
+export { SUBAGENT_ROUTING_REMOTE } from "../subagent-routing-remote.js";
+export { SubagentRoutingController, createStarterRoutingJsonc } from "./subagent-routing-controller.js";
+export type { SubagentRoutingActions, SubagentRoutingViewSnapshot, SubagentRoutingIssue, SubagentRoutingNotice, DifficultyOverrideMode } from "./subagent-routing-controller.js";
+export { SubagentRoutingSection } from "./SubagentRoutingSection.js";
+export type { SubagentRoutingSectionProps, SubagentRoutingInjected } from "./SubagentRoutingSection.js";
+export { SUBAGENT_ROUTING_NS, subagentRoutingEn, subagentRoutingZh } from "./subagent-routing-locales.js";
+export { parseStructuredRoutingDocument, editRoutingPath, moveRoutingChainItem, editRoutingRouteModel } from "./subagent-routing-structured.js";
 
 /** No self-dependency on a namespace that this contribution has not mounted. */
 export const inject = ["slots", "locale", "remote"] as const;
@@ -55,6 +66,7 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.effect(() => () => roleCalls.dispose(), "dsmm: role call observations");
   await ctx.remote.$mount(TYPERT_REMOTE);
   await ctx.remote.$mount(ROLE_CONTROL_REMOTE);
+  await ctx.remote.$mount(SUBAGENT_ROUTING_REMOTE);
   await ctx.remote.$mount(PERMISSION_REMOTE);
   const permissions = new PermissionController();
   ctx.effect(() => () => permissions.dispose(), "dsmm: permission controls");
@@ -209,6 +221,35 @@ export async function apply(ctx: Context): Promise<void> {
         modelCtx.effect(() => source.subscribe(updateInteraction), "dsmm: native model interaction binding");
         modelCtx.effect(() => () => controller.attachModelInteractionSource(null, null), "dsmm: native model interaction withdrawal");
       });
+    });
+  });
+  // Independent non-role subagent model routing profiles (isolated from Deepwork Profiles).
+  void ctx.inject(["remote.dsmmSubagentRouting"], (routingCtx) => {
+    const controller = new SubagentRoutingController(routingCtx.remote.dsmmSubagentRouting);
+    void routingCtx.inject(["connection"], connectionCtx => {
+      const generation = (connectionCtx.connection as unknown as ConnectionHandle).generation;
+      controller.bindConnection(generation);
+      if (generation.getSnapshot() !== undefined) void controller.refresh();
+      connectionCtx.effect(() => () => controller.bindConnection(null), "dsmm: subagent routing connection withdrawal");
+    });
+    routingCtx.effect(() => () => controller.dispose(), "dsmm: subagent routing editor");
+    routingCtx.effect(() => routingCtx.locale.register(SUBAGENT_ROUTING_NS, { en: subagentRoutingEn, zh: subagentRoutingZh }), "dsmm: subagent routing locale");
+    routingCtx.effect(() => {
+      const style = document.createElement("style");
+      style.dataset.dsmmSubagentRouting = "";
+      style.textContent = PROFILE_STYLES;
+      document.head.append(style);
+      return () => style.remove();
+    }, "dsmm: subagent routing styles");
+    const t = routingCtx.locale.bind(SUBAGENT_ROUTING_NS);
+    routingCtx.slots.inject("settings.section", () => routingCtx.slots.register({
+      name: "settings.section", id: "dsmm-subagent-routing-profiles", order: 31,
+      label: () => t("title"), locale: SUBAGENT_ROUTING_NS,
+      inject: () => ({ hooks: { routing: controller.store }, ...controller.actions }),
+    }, SubagentRoutingSection));
+    void routingCtx.inject(["remote.session"], (catalogCtx) => {
+      controller.attachCatalog(catalogCtx.remote.session);
+      catalogCtx.effect(() => () => controller.attachCatalog(null), "dsmm: subagent routing catalog lifetime");
     });
   });
 }

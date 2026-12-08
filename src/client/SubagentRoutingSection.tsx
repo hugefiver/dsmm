@@ -1,0 +1,565 @@
+import { useId, useState } from "react";
+import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
+import type { InjectFace, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-session-controller";
+import { EditableChoice } from "./EditableChoice.js";
+import type {
+  DifficultyOverrideMode,
+  SubagentRoutingActions,
+  SubagentRoutingController,
+  SubagentRoutingViewSnapshot,
+} from "./subagent-routing-controller.js";
+import { parseStructuredRoutingDocument } from "./subagent-routing-structured.js";
+import { SUBAGENT_ROUTING_DIFFICULTIES } from "../subagent-routing-types.js";
+import type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingRouteEntry } from "../subagent-routing-types.js";
+
+export type SubagentRoutingInjected = SubagentRoutingActions & { hooks: { routing: SubagentRoutingController["store"] } };
+export type SubagentRoutingSectionProps = InjectFace<SubagentRoutingInjected> & PropsLocale<"settings.dsmm-subagent-routing-profiles">;
+
+type TFunc = SubagentRoutingSectionProps["t"];
+
+function RouteRow(props: {
+  idPrefix: string;
+  route: SubagentRoutingRouteEntry;
+  catalog: ModelCatalog | null;
+  disabled: boolean;
+  t: TFunc;
+  onChangeRoute: (provider: string, model: string) => void;
+  onChangeEffort: (effort: string | undefined) => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
+  onRemove?: () => void;
+}) {
+  const { idPrefix, route, catalog, disabled, t, onChangeRoute, onChangeEffort, onMoveUp, onMoveDown, onRemove } = props;
+  const providers = catalog?.groups ?? [];
+  const group = providers.find(candidate => candidate.id === route.provider);
+  const model = group?.models.find(candidate => candidate.id === route.model);
+  const efforts = model?.reasoning?.efforts ?? [];
+
+  return (
+    <div className="dsmm-route-fields">
+      <div className="dsmm-field">
+        <label htmlFor={`${idPrefix}-provider`}>{t("provider")}</label>
+        <EditableChoice
+          id={`${idPrefix}-provider`}
+          label={t("provider")}
+          value={route.provider}
+          options={providers}
+          disabled={disabled}
+          onChange={provider => onChangeRoute(provider, route.model)}
+          onSelect={provider => onChangeRoute(provider, "")}
+        />
+      </div>
+      <div className="dsmm-field">
+        <label htmlFor={`${idPrefix}-model`}>{t("model")}</label>
+        <EditableChoice
+          id={`${idPrefix}-model`}
+          label={t("model")}
+          value={route.model}
+          options={group?.models ?? []}
+          disabled={disabled}
+          onChange={modelId => onChangeRoute(route.provider, modelId)}
+        />
+      </div>
+      <div className="dsmm-field">
+        <label htmlFor={`${idPrefix}-effort`}>{t("reasoningEffort")}</label>
+        <EditableChoice
+          id={`${idPrefix}-effort`}
+          label={t("reasoningEffort")}
+          value={route.reasoningEffort ?? ""}
+          options={efforts}
+          disabled={disabled}
+          placeholder={t("effortDefault")}
+          onChange={effort => onChangeEffort(effort || undefined)}
+        />
+      </div>
+      {(onMoveUp || onMoveDown || onRemove) && (
+        <div className="dsmm-actions">
+          {onMoveUp && <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onMoveUp}>{t("moveUp")}</Button>}
+          {onMoveDown && <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={onMoveDown}>{t("moveDown")}</Button>}
+          {onRemove && <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={onRemove}>{t("removeRoute")}</Button>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function difficultyLabel(t: TFunc, level: SubagentRoutingDifficulty): string {
+  if (level === "low") return t("difficultyLow");
+  if (level === "medium") return t("difficultyMedium");
+  return t("difficultyHigh");
+}
+
+function CategoryCard(props: {
+  prefix: string;
+  categoryId: string;
+  category: SubagentRoutingCategory;
+  canRemove: boolean;
+  catalog: ModelCatalog | null;
+  disabled: boolean;
+  actions: SubagentRoutingActions;
+  t: TFunc;
+}) {
+  const { prefix, categoryId, category, canRemove, catalog, disabled, actions, t } = props;
+  const catPrefix = `${prefix}-cat-${categoryId}`;
+  const firstRoute = category.chain[0];
+  const firstGroup = catalog?.groups.find(group => group.id === firstRoute?.provider);
+  const firstModel = firstGroup?.models.find(model => model.id === firstRoute?.model);
+  const defaultEfforts = firstModel?.reasoning?.efforts ?? [];
+
+  return (
+    <fieldset data-dsmm-routing-category={categoryId}>
+      <legend>
+        <code>{categoryId}</code>
+        {category.label?.trim() ? ` · ${category.label.trim()}` : ""}
+      </legend>
+
+      <div className="dsmm-route-fields">
+        <div className="dsmm-field">
+          <label htmlFor={`${catPrefix}-label`}>{t("categoryLabel")}</label>
+          <Input
+            id={`${catPrefix}-label`}
+            className="dsmm-input"
+            disabled={disabled}
+            value={category.label ?? ""}
+            placeholder={categoryId}
+            onChange={event => {
+              const next = event.currentTarget.value;
+              actions.editPath(["categories", categoryId, "label"], next === "" ? undefined : next);
+            }}
+          />
+        </div>
+        <div className="dsmm-field">
+          <label htmlFor={`${catPrefix}-desc`}>{t("categoryDescription")}</label>
+          <Input
+            id={`${catPrefix}-desc`}
+            className="dsmm-input"
+            disabled={disabled}
+            value={category.description}
+            onChange={event => actions.editPath(["categories", categoryId, "description"], event.currentTarget.value)}
+          />
+        </div>
+      </div>
+
+      <div className="dsmm-field">
+        <h3>{t("chainHeading")}</h3>
+        {category.chain.length === 0 ? (
+          <p className="dsmm-hint">{t("chainEmpty")}</p>
+        ) : (
+          category.chain.map((route, idx) => (
+            <RouteRow
+              key={`${catPrefix}-chain-${idx}`}
+              idPrefix={`${catPrefix}-chain-${idx}`}
+              route={route}
+              catalog={catalog}
+              disabled={disabled}
+              t={t}
+              onChangeRoute={(provider, model) => actions.editChainRoute(categoryId, idx, provider, model)}
+              onChangeEffort={effort => actions.editPath(["categories", categoryId, "chain", idx, "reasoningEffort"], effort)}
+              onMoveUp={idx > 0 ? () => actions.moveChainRoute(categoryId, idx, idx - 1) : undefined}
+              onMoveDown={idx + 1 < category.chain.length ? () => actions.moveChainRoute(categoryId, idx, idx + 1) : undefined}
+              onRemove={() => actions.removeChainRoute(categoryId, idx)}
+            />
+          ))
+        )}
+        <div className="dsmm-actions">
+          <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => actions.addChainRoute(categoryId)}>
+            {t("addRoute")}
+          </Button>
+          {canRemove && (
+            <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => actions.removeCategory(categoryId)}>
+              {t("removeCategory")}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <details className="dsmm-advanced">
+        <summary>{t("difficultiesHeading")}</summary>
+        <div className="dsmm-structured">
+          {SUBAGENT_ROUTING_DIFFICULTIES.map(level => {
+            const override = category.difficulties?.[level];
+            const mode: DifficultyOverrideMode = override === undefined
+              ? "unset"
+              : "provider" in override && override.provider !== undefined
+                ? "route"
+                : "effort";
+            const diffPrefix = `${catPrefix}-diff-${level}`;
+            return (
+              <div key={level} className="dsmm-field">
+                <label htmlFor={`${diffPrefix}-mode`}>{difficultyLabel(t, level)}</label>
+                <select
+                  id={`${diffPrefix}-mode`}
+                  className="dsmm-input"
+                  disabled={disabled}
+                  value={mode}
+                  onChange={event => actions.setDifficultyMode(categoryId, level, event.currentTarget.value as DifficultyOverrideMode)}
+                >
+                  <option value="unset">{t("difficultyModeUnset")}</option>
+                  <option value="effort">{t("difficultyModeEffort")}</option>
+                  <option value="route">{t("difficultyModeRoute")}</option>
+                </select>
+                {mode === "effort" && override !== undefined && (
+                  <EditableChoice
+                    id={`${diffPrefix}-effort`}
+                    label={`${difficultyLabel(t, level)} ${t("reasoningEffort")}`}
+                    value={override.reasoningEffort ?? ""}
+                    options={defaultEfforts}
+                    disabled={disabled}
+                    placeholder={t("effortDefault")}
+                    onChange={effort => actions.editPath(["categories", categoryId, "difficulties", level, "reasoningEffort"], effort)}
+                  />
+                )}
+                {mode === "route" && override !== undefined && "provider" in override && override.provider !== undefined && override.model !== undefined && (
+                  <RouteRow
+                    idPrefix={diffPrefix}
+                    route={{ provider: override.provider, model: override.model, reasoningEffort: override.reasoningEffort }}
+                    catalog={catalog}
+                    disabled={disabled}
+                    t={t}
+                    onChangeRoute={(provider, model) => actions.editDifficultyRoute(categoryId, level, provider, model)}
+                    onChangeEffort={effort => actions.editPath(["categories", categoryId, "difficulties", level, "reasoningEffort"], effort)}
+                  />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </details>
+    </fieldset>
+  );
+}
+
+export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
+  const { t } = props;
+  const state: SubagentRoutingViewSnapshot = props.useRouting(snapshot => snapshot);
+  const prefix = useId();
+  const [newCatId, setNewCatId] = useState("");
+  const [newCatLabel, setNewCatLabel] = useState("");
+  const [newCatDesc, setNewCatDesc] = useState("");
+  const [catError, setCatError] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  const snapshot = state.snapshot;
+  const editor = state.editor;
+  const disabled = state.busy !== null || state.pendingEditor !== null;
+  const readOnly = snapshot?.readOnly === true;
+  const editorDisabled = disabled || readOnly || editor?.refreshRequired === true;
+  const doc = editor === null ? null : parseStructuredRoutingDocument(editor.content);
+  const rawInvalid = editor !== null && doc === null;
+  const canSave = !editorDisabled && state.dirty && !rawInvalid && editor !== null;
+  const isSelected = editor !== null && editor.revision !== null && snapshot?.selectedId === editor.id;
+  const canApply = !editorDisabled && !state.dirty && editor !== null && editor.revision !== null && !isSelected;
+  const canDelete = !editorDisabled && editor !== null && editor.revision !== null && !isSelected;
+
+  const issueMessage = state.issue === null
+    ? null
+    : state.issue.kind === "transport"
+      ? t("errorTransport")
+      : state.issue.code === "conflict"
+        ? t("errorConflict")
+        : state.issue.message
+          ? t("errorValidation", { message: state.issue.message })
+          : t("errorGeneric");
+
+  const noticeMessage = state.notice === null
+    ? null
+    : state.notice.key === "saved"
+      ? t("noticeSaved", { id: state.notice.id ?? "" })
+      : state.notice.key === "applied"
+        ? t("noticeApplied", { id: state.notice.id ?? "" })
+        : state.notice.key === "deleted"
+          ? t("noticeDeleted", { id: state.notice.id ?? "" })
+          : t("noticeCleared");
+
+  const handleAddCategory = () => {
+    const ok = props.addCategory(newCatId, newCatLabel, newCatDesc);
+    if (ok) {
+      setNewCatId("");
+      setNewCatLabel("");
+      setNewCatDesc("");
+      setCatError(false);
+    } else {
+      setCatError(true);
+    }
+  };
+
+  const categoryEntries = doc ? Object.entries(doc.categories) : [];
+
+  return (
+    <section className="dsmm-profiles dsmm-named-profiles" aria-labelledby={`${prefix}-heading`}>
+      <h2 id={`${prefix}-heading`}>{t("title")}</h2>
+      <p className="dsmm-hint">{t("description")}</p>
+
+      <div className="dsmm-effective-summary">
+        <div className="dsmm-summary-row">
+          <span className="dsmm-summary-label">{t("defaultSummary")}</span>
+          <span className="dsmm-summary-val">
+            {snapshot?.selectedId ? t("activeDefault", { id: snapshot.selectedId }) : t("noDefault")}
+          </span>
+        </div>
+        {snapshot?.routingEnabled !== undefined && (
+          <div className="dsmm-summary-row">
+            <span className="dsmm-summary-label">{t("routingStatusLabel")}</span>
+            <span className="dsmm-summary-val">
+              {snapshot.routingEnabled ? t("routingStatusOn") : t("routingStatusOff")}
+            </span>
+          </div>
+        )}
+        {snapshot?.orchestratorEnabled !== undefined && (
+          <div className="dsmm-summary-row">
+            <span className="dsmm-summary-label">{t("orchestratorStatusLabel")}</span>
+            <span className="dsmm-summary-val">
+              {snapshot.orchestratorEnabled ? t("orchestratorStatusOn") : t("orchestratorStatusOff")}
+            </span>
+          </div>
+        )}
+        <p className="dsmm-hint">{t("newSessionsHint")}</p>
+      </div>
+
+      {issueMessage && <p role="alert">{issueMessage}</p>}
+      {noticeMessage && <p role="status">{noticeMessage}</p>}
+
+      {state.pendingEditor !== null && (
+        <div role="alertdialog" className="dsmm-effective-summary">
+          <p>{t("discardPrompt")}</p>
+          <div className="dsmm-actions">
+            <Button type="button" size="sm" variant="primary" onClick={() => void props.discardAndOpen()}>{t("discard")}</Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => props.cancelDiscard()}>{t("cancel")}</Button>
+          </div>
+        </div>
+      )}
+
+      {confirmDeleteId !== null && (
+        <div role="alertdialog" className="dsmm-effective-summary">
+          <p>{t("deleteConfirm", { id: confirmDeleteId })}</p>
+          <div className="dsmm-actions">
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={disabled}
+              onClick={() => {
+                const target = confirmDeleteId;
+                setConfirmDeleteId(null);
+                void props.remove(target);
+              }}
+            >
+              {t("confirm")}
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDeleteId(null)}>{t("cancel")}</Button>
+          </div>
+        </div>
+      )}
+
+      <div className="dsmm-browse-row">
+        <label htmlFor={`${prefix}-select`}>{t("selectProfile")}</label>
+        <select
+          id={`${prefix}-select`}
+          className="dsmm-input"
+          disabled={disabled || !snapshot}
+          value={editor === null ? "" : editor.revision === null ? "__new__" : editor.id}
+          onChange={event => {
+            const val = event.currentTarget.value;
+            if (val && val !== "__new__") void props.open(val);
+          }}
+        >
+          <option value="">{t("chooseProfile")}</option>
+          {editor !== null && editor.revision === null && <option value="__new__">{t("newDraftLabel")}</option>}
+          {(snapshot?.profiles ?? []).map(item => (
+            <option key={item.id} value={item.id}>
+              {item.label ? `${item.label} (${item.id})` : item.id}
+            </option>
+          ))}
+        </select>
+        <Button type="button" size="sm" variant="outline" disabled={disabled || readOnly} onClick={() => void props.create()}>
+          {t("newProfile")}
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void props.refresh()}>
+          {state.busy === "refresh" ? t("refreshing") : t("refresh")}
+        </Button>
+        {snapshot?.selectedId !== null && snapshot?.selectedId !== undefined && (
+          <Button type="button" size="sm" variant="ghost" disabled={disabled || readOnly} onClick={() => void props.clearDefault()}>
+            {state.busy === "clear" ? t("clearing") : t("clearDefault")}
+          </Button>
+        )}
+      </div>
+
+      {snapshot !== null && snapshot.profiles.length === 0 && editor === null && (
+        <p className="dsmm-hint">{t("empty")}</p>
+      )}
+
+      {editor !== null && (
+        <div className="dsmm-structured">
+          <div className="dsmm-save-bar">
+            <div className="dsmm-actions">
+              <Button type="button" size="sm" variant="primary" disabled={!canSave} onClick={() => void props.save()}>
+                {state.busy === "save" ? t("saving") : t("save")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={!canApply} onClick={() => void props.apply()}>
+                {state.busy === "apply" ? t("applying") : t("apply")}
+              </Button>
+              {state.dirty && (
+                <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => props.discard()}>
+                  {t("discard")}
+                </Button>
+              )}
+              {editor.revision !== null && (
+                <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => void props.reload()}>
+                  {t("reload")}
+                </Button>
+              )}
+              {editor.revision !== null && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canDelete}
+                  title={isSelected ? t("deleteBlockedSelected") : undefined}
+                  onClick={() => setConfirmDeleteId(editor.id)}
+                >
+                  {state.busy === "delete" ? t("deleting") : t("deleteProfile")}
+                </Button>
+              )}
+            </div>
+            <p className="dsmm-hint">
+              {state.dirty ? t("dirty") : isSelected ? t("savedApplied") : t("savedNotApplied")}
+            </p>
+          </div>
+
+          <div className="dsmm-basic-settings">
+            <div className="dsmm-field">
+              <label htmlFor={`${prefix}-id`}>{t("profileId")}</label>
+              <Input
+                id={`${prefix}-id`}
+                className="dsmm-input"
+                disabled={editorDisabled || editor.revision !== null}
+                value={editor.id}
+                onChange={event => props.editId(event.currentTarget.value)}
+              />
+              <p className="dsmm-hint">{t("profileIdHint")}</p>
+            </div>
+
+            {doc !== null && (
+              <>
+                <div className="dsmm-field">
+                  <label htmlFor={`${prefix}-label`}>{t("profileLabel")}</label>
+                  <Input
+                    id={`${prefix}-label`}
+                    className="dsmm-input"
+                    disabled={editorDisabled}
+                    value={doc.label ?? ""}
+                    placeholder={t("profileLabelPlaceholder")}
+                    onChange={event => {
+                      const val = event.currentTarget.value;
+                      props.editPath(["label"], val === "" ? undefined : val);
+                    }}
+                  />
+                </div>
+                <div className="dsmm-field">
+                  <label htmlFor={`${prefix}-notes`}>{t("profileNotes")}</label>
+                  <Input
+                    id={`${prefix}-notes`}
+                    className="dsmm-input"
+                    disabled={editorDisabled}
+                    value={doc.notes ?? ""}
+                    placeholder={t("profileNotesPlaceholder")}
+                    onChange={event => {
+                      const val = event.currentTarget.value;
+                      props.editPath(["notes"], val === "" ? undefined : val);
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
+
+          {state.catalogUnavailable && <p className="dsmm-hint">{t("catalogUnavailable")}</p>}
+
+          {rawInvalid ? (
+            <p role="alert">{t("rawInvalidNotice")}</p>
+          ) : (
+            <div className="dsmm-structured">
+              <h3>{t("categoriesHeading")}</h3>
+              <p className="dsmm-hint">{t("categoriesHint")}</p>
+
+              {categoryEntries.map(([catId, category]) => (
+                <CategoryCard
+                  key={catId}
+                  prefix={prefix}
+                  categoryId={catId}
+                  category={category}
+                  canRemove={categoryEntries.length > 1}
+                  catalog={state.catalog}
+                  disabled={editorDisabled}
+                  actions={props}
+                  t={t}
+                />
+              ))}
+
+              <fieldset>
+                <legend>{t("addCategoryTitle")}</legend>
+                <div className="dsmm-route-fields">
+                  <div className="dsmm-field">
+                    <label htmlFor={`${prefix}-new-cat-id`}>{t("newCategoryId")}</label>
+                    <Input
+                      id={`${prefix}-new-cat-id`}
+                      className="dsmm-input"
+                      disabled={editorDisabled}
+                      value={newCatId}
+                      placeholder={t("newCategoryIdPlaceholder")}
+                      onChange={event => { setNewCatId(event.currentTarget.value); setCatError(false); }}
+                    />
+                  </div>
+                  <div className="dsmm-field">
+                    <label htmlFor={`${prefix}-new-cat-label`}>{t("newCategoryLabel")}</label>
+                    <Input
+                      id={`${prefix}-new-cat-label`}
+                      className="dsmm-input"
+                      disabled={editorDisabled}
+                      value={newCatLabel}
+                      placeholder={t("newCategoryLabelPlaceholder")}
+                      onChange={event => setNewCatLabel(event.currentTarget.value)}
+                    />
+                  </div>
+                  <div className="dsmm-field">
+                    <label htmlFor={`${prefix}-new-cat-desc`}>{t("newCategoryDescription")}</label>
+                    <Input
+                      id={`${prefix}-new-cat-desc`}
+                      className="dsmm-input"
+                      disabled={editorDisabled}
+                      value={newCatDesc}
+                      placeholder={t("newCategoryDescriptionPlaceholder")}
+                      onChange={event => setNewCatDesc(event.currentTarget.value)}
+                    />
+                  </div>
+                </div>
+                {catError && <p role="alert">{t("invalidCategoryId")}</p>}
+                <div className="dsmm-actions">
+                  <Button type="button" size="sm" variant="outline" disabled={editorDisabled} onClick={handleAddCategory}>
+                    {t("addCategory")}
+                  </Button>
+                </div>
+              </fieldset>
+            </div>
+          )}
+
+          <details className="dsmm-advanced" open={rawInvalid || undefined}>
+            <summary>{t("jsoncSection")}</summary>
+            <div className="dsmm-field">
+              <p className="dsmm-hint">{t("jsoncHint")}</p>
+              <textarea
+                id={`${prefix}-jsonc`}
+                className="dsmm-input"
+                rows={16}
+                disabled={editorDisabled}
+                value={editor.content}
+                onChange={event => props.editContent(event.currentTarget.value)}
+              />
+            </div>
+          </details>
+        </div>
+      )}
+    </section>
+  );
+}

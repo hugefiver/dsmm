@@ -5,6 +5,7 @@ import type { DsmmSettingsGetter } from "./settings.js";
 import { DSMM_LOCALES } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
+import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
 import { validateAdmissionEpoch } from "./profiles.js";
 import type { DsmmDeploymentConfig } from "./deployment-config.js";
 import { createDsmmManagementCommandDefinition, DIALOG_TIMEOUT_MS, DSMM_TUI_CONTRIBUTIONS } from "./tui-actions.js";
@@ -14,6 +15,7 @@ export interface DsmmTuiAdapterOptions {
   controller: DeepworkModeController;
   getSettings: DsmmSettingsGetter;
   profiles: DsmmProfileRuntime;
+  subagentRouting?: DsmmSubagentRoutingRuntime;
   deployment: DsmmDeploymentConfig;
   clock?: DsmmTuiClock;
 }
@@ -91,7 +93,9 @@ export function createDsmmTuiSettingsSection(namespace: string): TuiSettingsSect
       { ...boolean(["defaultActive"], "Deepwork default", { zh: "Deepwork 默认状态" }), group: "deployment" },
       { ...select(["locale"], "Locale", DSMM_LOCALES, { zh: "语言" }), group: "deployment" },
       { ...select(["workflow", "policy"], "Workflow policy", ["risk-based", "legacy"], { zh: "工作流策略" }), group: "deployment" },
-      { ...select(["subagents", "toolTopology"], "Subagent tool topology", ["per-role", "parameterized"], { zh: "子 Agent 工具拓扑" }), group: "deployment" }
+      { ...select(["subagents", "toolTopology"], "Subagent tool topology", ["per-role", "parameterized"], { zh: "子 Agent 工具拓扑" }), group: "deployment" },
+      { ...boolean(["subagents", "nativeModelRouting", "enabled"], "Native subagent routing", { zh: "原生子 Agent 模型路由" }), group: "deployment" },
+      { ...boolean(["subagents", "nativeModelRouting", "orchestratorEnabled"], "Orchestrator native routing", { zh: "Orchestrator 原生路由" }), group: "deployment" }
     ]
   };
 }

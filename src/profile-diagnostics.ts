@@ -25,11 +25,13 @@ export interface ProfileDiagnostic {
   location?: ProfileDiagnosticLocation;
 }
 export const DEPRECATED_DSMM_FIELDS = ["deepseekV4ProMaxReasoningPresets", "deepseekFlashMaxReasoningPresets", "deepseekV4ProCalibration", "deepseekV4ProDefaultReasoningEffort", "deepseekFlashCalibration", "deepseekFlashDefaultReasoningEffort"] as const;
-type FieldShape = { [key: string]: FieldShape } | readonly [FieldShape] | "roles" | "role-routing" | "skills" | null;
+type FieldShape = { [key: string]: FieldShape } | readonly [FieldShape] | "roles" | "role-routing" | "skills" | "subagent-routing-categories" | null;
 // Closed wire grammar: dynamic role/skill names are declared identifiers, not arbitrary object keys.
 const roleId = /^dsmm-(?:orchestrator|planner|plan-critic|builder|reviewer|oracle|oracle-2nd|creative|code-search|doc-search|clarifier|media-reader|frontend|hard-reasoning|research|quick|coding|normal-task|complex|deep|documenting|cross-cutting)$/u;
 const skillId = /^(?:brainstorming|writing-plans|requesting-code-review|receiving-code-review|subagent-driven-development|dispatching-parallel-agents|avoid-ai-slop|remove-ai-slops|debugging|frontend|git-master|ast-grep|coding-agent-sessions|init-deep|using-git-worktrees|report-fidelity)$/u;
+const routingCategoryId = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
 const route: FieldShape = { provider: null, model: null, reasoningEffort: null };
+const subagentCategory: FieldShape = { label: null, description: null, chain: [route], difficulties: { low: route, medium: route, high: route } };
 const rateLimit: FieldShape = Object.fromEntries(Object.keys(DSMM_RATE_LIMIT_BOUNDS).map(key => [key, null]));
 const roleRouting: FieldShape = { primary: route, fallbackRoutes: [route], strategy: null, rateLimit, levels: { low: route, high: route, max: route } };
 const configFields: Record<string, FieldShape> = {
@@ -41,13 +43,13 @@ const configFields: Record<string, FieldShape> = {
   deepseekV4ProMaxReasoningPresets: null, deepseekFlashMaxReasoningPresets: null,
   modules: { deepwork: { enabled: null } },
   skills: "skills", roles: "roles", roleRouting: "role-routing", runtimePolicy: { strategy: null, rateLimit },
-  presets: { materialize: null, root: null }, subagents: { toolTopology: null, allowRouteOverride: null, enableRunInBackground: null, forceBackground: null, backgroundMode: null, maxDepth: null },
+  presets: { materialize: null, root: null }, subagents: { toolTopology: null, allowRouteOverride: null, enableRunInBackground: null, forceBackground: null, backgroundMode: null, maxDepth: null, nativeModelRouting: { enabled: null, orchestratorEnabled: null } },
   workflow: { policy: null, strictGates: null, reviewCap: null, finalReviewPolicy: null },
   guards: { scope: null, shellCommandSafety: null, gitWriteGuard: null, gitWriteScope: null, toolOutputTruncation: { enabled: null, maxInlineBytes: null }, planFormatValidation: null, questionLabelHelper: { enabled: null, maxLabelChars: null }, todoDisciplineHelper: null },
   runtimeRecovery: { enabled: null, retryOnStatusCodes: [null], retryOnCodes: [null], fallbackRoutes: [route], maxFallbackAttempts: null, idleContinuation: { enabled: null, maxContinuations: null, prompt: null } },
   lsp: { enabled: null, serverName: null, command: null, args: [null], cwd: null, env: {}, toolCallTimeoutMs: null, failOnStartupError: null }
 };
-const documentFields: FieldShape = { version: null, id: null, label: null, settings: configFields };
+const documentFields: FieldShape = { version: null, id: null, label: null, notes: null, categories: "subagent-routing-categories", settings: configFields };
 const rootFields: FieldShape = { ...configFields, ...documentFields as Record<string, FieldShape>, document: documentFields, content: null, expectedRevision: null, expectedSelectionRevision: null, expectedAdmissionEpoch: null, expectedModeRevision: null, sessionId: null, route };
 function childShape(shape: FieldShape | undefined, key: string | number): FieldShape | undefined {
   if (typeof key === "number") return Number.isSafeInteger(key) && key >= 0 && key <= 999999 && Array.isArray(shape) ? shape[0] : undefined;
@@ -55,6 +57,7 @@ function childShape(shape: FieldShape | undefined, key: string | number): FieldS
   if (shape === "roles") return roleId.test(key) ? null : undefined;
   if (shape === "role-routing") return roleId.test(key) ? roleRouting : undefined;
   if (shape === "skills") return skillId.test(key) ? null : undefined;
+  if (shape === "subagent-routing-categories") return routingCategoryId.test(key) ? subagentCategory : undefined;
   return shape !== null && typeof shape === "object" && !Array.isArray(shape) && Object.hasOwn(shape, key) ? (shape as Record<string, FieldShape>)[key] : undefined;
 }
 function fieldParts(field: string): (string | number)[] {

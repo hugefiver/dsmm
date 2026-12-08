@@ -3,6 +3,7 @@ import type { DshAgent } from "./dsh-types.js";
 import { buildDsmmLocaleGuidance } from "./locale-guidance.js";
 import { agentScopeService } from "./native-scope.js";
 import { registerRoleHarnessIdentity } from "./role-identity.js";
+import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import type { DsmmRolePolicy } from "./role-policy.js";
@@ -15,6 +16,7 @@ interface AgentPromptState {
   identity?: () => void;
   role?: DsmmRoleId;
   child?: boolean;
+  stripRolePersona?: boolean;
   stopMode?: () => void;
 }
 
@@ -31,7 +33,7 @@ export function registerAgentPromptScope(ctx: Context, controller: DeepworkModeC
     const realm: object = Reflect.get(prompt, symbols.original) ?? prompt;
     if (state.promptRealm !== realm) {
       state.identity?.(); state.locale?.();
-      state.identity = undefined; state.role = undefined; state.child = undefined;
+      state.identity = undefined; state.role = undefined; state.child = undefined; state.stripRolePersona = undefined;
       state.locale = prompt.section({ name: "dsmm:locale", order: 49, text(context) {
         if (context.scope !== agent) return "";
         const settings = getSettings(agent);
@@ -40,10 +42,21 @@ export function registerAgentPromptScope(ctx: Context, controller: DeepworkModeC
       state.promptRealm = realm;
     }
     const identity = policy.identity(agent);
-    if (state.role === identity.role && state.child === identity.child) return;
+    const stripRolePersona = identity.child && identity.role === undefined && isDsmmRoleId(identity.preset);
+    if (state.role === identity.role && state.child === identity.child && state.stripRolePersona === stripRolePersona) return;
     state.identity?.();
-    state.identity = identity.role === undefined ? undefined : registerRoleHarnessIdentity(prompt, identity.role, identity.child);
-    state.role = identity.role; state.child = identity.child;
+    state.identity = identity.role !== undefined
+      ? registerRoleHarnessIdentity(prompt, identity.role, identity.child)
+      : stripRolePersona
+        ? (() => {
+          const prefix = prompt.section({ name: "deployment:persona-prefix", order: prompt.getSectionOrder("DEPLOYMENT_PERSONA_PREFIX"), text: "" });
+          try {
+            const suffix = prompt.section({ name: "deployment:persona-suffix", order: prompt.getSectionOrder("DEPLOYMENT_PERSONA_SUFFIX"), text: "" });
+            return () => { suffix(); prefix(); };
+          } catch (error) { prefix(); throw error; }
+        })()
+        : undefined;
+    state.role = identity.role; state.child = identity.child; state.stripRolePersona = stripRolePersona;
   } };
   const retire = () => {
     if (retired) return;

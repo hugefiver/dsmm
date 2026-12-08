@@ -253,7 +253,7 @@ export function readOnlySettings(settings: DsmmSettings): DsmmSettings {
     }])),
     runtimePolicy: { strategy: settings.runtimePolicy.strategy, rateLimit: { ...settings.runtimePolicy.rateLimit } },
     presets: { ...settings.presets, ...(settings.presets.root === undefined ? {} : { root: "<configured>" }) },
-    subagents: { ...settings.subagents },
+    subagents: { ...settings.subagents, nativeModelRouting: { ...settings.subagents.nativeModelRouting } },
     workflow: { ...settings.workflow },
     guards: {
       ...settings.guards,

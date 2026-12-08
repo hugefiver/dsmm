@@ -30,6 +30,9 @@ import { nativeStandingFullAccess } from "./permission-native-access.js";
 import { DsmmProfileError } from "./profiles.js";
 import { configureLspLifecycle } from "./lsp.js";
 import { registerAgentPromptScope } from "./agent-prompt-scope.js";
+import { createSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
+import { registerSubagentRoutingPrompt } from "./subagent-routing-guidance.js";
+import { registerSubagentRoutingRpc } from "./subagent-routing-rpc.js";
 
 export const name = "dsmm";
 export const inject = ["profileContext", "agents"] as const;
@@ -55,7 +58,23 @@ export type * from "./dsh-types.js";
 export { DSMM_SKILL_NAMES, DSMM_SETTINGS_SCHEMA, DEFAULT_DSMM_SETTINGS, MVP_SKILL_NAMES, deploymentEditorSchema, isRoleEnabled, resolveConfig, resolveDeployment, resolveRoleRouting, registerSettings, validateNativeConfig } from "./settings.js";
 export type { DsmmFinalReviewPolicy, DsmmGitWritePolicy, DsmmGitWriteScope, DsmmGuardScope, DsmmGuardSettings, DsmmPluginConfig, DsmmNativeConfig,
   DsmmModelRoute, DsmmRootModelPolicy, DsmmRoleRoutingConfig, DsmmRoleRouting, DsmmRecoveryRoute, DsmmRuntimeRecoverySettings, DsmmSettings,
-  DsmmSettingsGetter, DsmmSkillName, DsmmWorkflowSettings, MvpSkillName, DsmmSubagentSettings, DsmmDeploymentSnapshot } from "./settings.js";
+  DsmmSettingsGetter, DsmmSkillName, DsmmWorkflowSettings, MvpSkillName, DsmmSubagentSettings, DsmmNativeModelRoutingSettings, DsmmDeploymentSnapshot } from "./settings.js";
+export { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
+export type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingProfileDeleteRequest,
+  SubagentRoutingProfileDocument, SubagentRoutingProfileReadResult, SubagentRoutingProfileSaveRequest, SubagentRoutingProfileSelectRequest,
+  SubagentRoutingProfileSelectionState, SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary, SubagentRoutingRouteEntry,
+  SubagentRoutingStarterCategory } from "./subagent-routing-types.js";
+export { createStarterSubagentRoutingProfile, formatSubagentRoutingProfileJsonc, isSubagentRoutingCategoryId,
+  normalizeSubagentRoutingDocument, parseSubagentRoutingProfileDocument, subagentRoutingProfileWarnings,
+  validateSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
+export { SubagentRoutingProfileStore } from "./subagent-routing-store.js";
+export { createSubagentRoutingRuntime, DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
+export type { SubagentRoutingProfileAdmission, SubagentRoutingRuntimeOptions, SubagentRoutingRuntimeStore } from "./subagent-routing-runtime.js";
+export { buildSubagentRoutingGuidance, readSessionAllowedSubagentModels, registerSubagentRoutingPrompt } from "./subagent-routing-guidance.js";
+export type { AllowedSubagentModelRoute, SubagentRoutingGuidanceContext } from "./subagent-routing-guidance.js";
+export { SUBAGENT_ROUTING_HOST, SUBAGENT_ROUTING_REMOTE } from "./subagent-routing-remote.js";
+export type { DsmmSubagentRoutingRemote } from "./subagent-routing-remote.js";
+export { DsmmSubagentRoutingHost, registerSubagentRoutingRpc } from "./subagent-routing-rpc.js";
 export { createProfileRuntime, DsmmProfileRuntime } from "./profile-runtime.js";
 export type { DsmmProfileRuntimeStore, DsmmProfileRuntimeOptions } from "./profile-runtime.js";
 export { resolveDshHome } from "./dsh-home.js";
@@ -100,11 +119,14 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   };
   const profiles = await createProfileRuntime(ctx as DshContext, startup.settings, { startup, readDesired: () => deployment.readDesired(), modeController: controller,
     runtimeView: () => runtimeAdmissionView(ctx), getMountedPermission: mountedPermission });
+  const subagentRouting = await createSubagentRoutingRuntime(ctx as DshContext, { entryId: startup.entryId,
+    getSettings: async () => (await deployment.readDesired()).settings });
   lifetime.signal.throwIfAborted();
   admission = new NativeAdmission(ctx, profiles, policy, agents => { for (const agent of agents) commandApprovals.clearAgent(agent); });
   admission.bindAdmissionModelSelection((agent, info) => installAdmissionModelRoute(ctx as DshContext, controller, agent as DshAgent, info));
   ctx.provide("dsmmNativeAdmission", admission);
   ctx.provide("dsmmProfileRuntime", profiles);
+  ctx.provide("dsmmSubagentRoutingRuntime", subagentRouting);
   ctx.provide("dsmmDeploymentConfig", deployment);
   ctx.provide("dsmmCoreLlmOwner", { async admit(frame) {
     if (!admission!.owns(frame.agent)) return undefined;
@@ -147,13 +169,17 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   const installed = new WeakSet<Context>();
   admission.activate(async (agent, candidate, scope) => {
     candidate.subagentRuntime = () => runtimeAdmissionView(ctx);
+    const routingIdentity = policy.identity(agent as DshAgent);
+    subagentRouting.captureForAgent(agent as DshAgent, routingIdentity.parent ?? routingIdentity.owner);
     registerAgentPromptScope(scope, controller, candidate, policy, agent as DshAgent);
+    registerSubagentRoutingPrompt(scope, candidate, policy, subagentRouting, agent as DshAgent);
     if (startup.settings.modules.deepwork.enabled) {
       await admitDispatcherGoal(scope, agent);
       registerAgentSkills(scope, controller, candidate, agent as DshAgent, () => !nativeAdmission.isSelecting(agent));
       registerDeepworkPrompt(scope, controller, candidate, { section: startup.profile.section ?? startup.global.section }, agent as DshAgent);
     }
     if (!installed.has(scope)) {
+      scope.effect(() => () => subagentRouting.release(agent as DshAgent));
       registerModelRouting(scope as DshContext, controller, candidate, agent as DshAgent);
       registerSafetyGuards(scope as DshContext, controller, candidate, policy, commandApprovals);
       installed.add(scope);
@@ -162,8 +188,13 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
       registerHeadlessRoleTools(scope, controller, candidate, policy, nativeAdmission, agent as DshAgent);
     }
   });
-  registerDsmmTuiAdapter(ctx, { controller, getSettings, profiles, deployment });
-  ctx.inject(["typert"], scope => { registerConfigRpc(scope, deployment, startup.settings, () => profiles, startup.sources, mountedPermission); new DsmmProfilesHost(scope, profiles); registerRoleControlRpc(scope, nativeAdmission); });
+  registerDsmmTuiAdapter(ctx, { controller, getSettings, profiles, subagentRouting, deployment });
+  ctx.inject(["typert"], scope => {
+    registerConfigRpc(scope, deployment, startup.settings, () => profiles, startup.sources, mountedPermission);
+    new DsmmProfilesHost(scope, profiles);
+    registerSubagentRoutingRpc(scope, subagentRouting);
+    registerRoleControlRpc(scope, nativeAdmission);
+  });
   const permissions = createCorePermissionAuthority(ctx, { getSettings, rolePolicy: policy, signal: lifetime.signal });
   const installPermissions = () => ctx.inject(["tools", ...(ctx.fiber.entry === undefined ? [] : ["settings"])], scope => {
     const installed = installCorePermissions(scope, deployment, permissions.authority, permissions.assertWritable, commandApprovals,

@@ -33,6 +33,7 @@ import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
 import { captureSetupModelSelections, latestModelSelectionSeq, latestNativeModelSelection } from "./role-routing.js";
 import { hasOpenTurn } from "./state.js";
+import { readSessionAllowedSubagentModels } from "./subagent-routing-guidance.js";
 import { modelRouteFromCall } from "./role-llm.js";
 import type { DsmmInvocationView } from "./profile-types.js";
 import { ROLE_CALL_STOP_REASONS } from "./role-control-types.js";
@@ -925,7 +926,13 @@ export class NativeAdmission {
           manual === undefined ? undefined : { provider: manual.provider, model: manual.model,
             ...(manual.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(manual.reasoningEffort) }) }, resolvedModelParameterPolicy(admission));
         check();
-      } else if (isDsmmRoleId(preset)) throw new SubagentError("Native continuation cannot acquire a DSMM role", "UNAUTHORIZED");
+      } else if (isDsmmRoleId(preset) && !(
+        preset === "dsmm-orchestrator"
+        && !independent
+        && this.policy.identity(owner as DshAgent).role === "dsmm-orchestrator"
+        && admission.settings.subagents.nativeModelRouting.enabled
+        && admission.settings.subagents.nativeModelRouting.orchestratorEnabled
+      )) throw new SubagentError("Native continuation cannot acquire a DSMM role", "UNAUTHORIZED");
     } else if (parent) {
       const parentAdmission = this.assert(parent), controlled = this.policy.identity(parent as DshAgent).role !== undefined;
       if (agent.session.header.parentSession !== parent.id || agent.session.header.origin !== "subagent") throw new SubagentError("Invalid native child header", "UNAUTHORIZED");
@@ -969,7 +976,14 @@ export class NativeAdmission {
           check();
         }
       } else {
-        if (controlled || preset?.startsWith("dsmm-")) throw new SubagentError("Use an admitted DSMM role tool", "UNAUTHORIZED");
+        const ownPresetSelection = own.some(event => event.type === "agent-preset/selected");
+        const allowOrchestratorNativeChild = this.policy.identity(parent as DshAgent).role === "dsmm-orchestrator"
+          && parentAdmission.settings.subagents.nativeModelRouting.enabled
+          && parentAdmission.settings.subagents.nativeModelRouting.orchestratorEnabled
+          && readSessionAllowedSubagentModels(this.ctx, parent.session) !== undefined
+          && (descriptor === undefined || roleFromProviderName(descriptor.provider) === undefined)
+          && (!preset?.startsWith("dsmm-") || (preset === "dsmm-orchestrator" && !ownPresetSelection));
+        if (!allowOrchestratorNativeChild && (controlled || preset?.startsWith("dsmm-"))) throw new SubagentError("Use an admitted DSMM role tool", "UNAUTHORIZED");
         admission = parentAdmission;
       }
     } else {

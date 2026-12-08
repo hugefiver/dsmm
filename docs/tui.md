@@ -15,9 +15,10 @@ DSMM 通过原生 bundle 加载核心服务，再通过 TUI 的托管接口注�
 | `/dsmm` | 打开操作菜单 |
 | `/dsmm status`、`/dsmm status json` | 查看当前会话状态和部署中的待生效设置，或输出结构化快照 |
 | `/dsmm deepwork`、`/dsmm deepwork off` | 开启或关闭当前会话的 Deepwork 模式 |
-| `/dsmm config` | 修改少量 Global 选项，包括模块开关、默认模式、语言、工作流和根模型策略 |
+| `/dsmm config` | 修改少量 Global 选项，包括模块开关、默认模式、语言、工作流、根模型策略与原生子代理模型路由开关 |
 | `/dsmm profiles` | 浏览已保存方案，选择未来默认方案，或在当前符合条件的根会话中应用方案 |
-| `/settings` 中的 DSMM 区块 | 修改当前原生 profile 的简单覆盖项 |
+| `/dsmm routing` | 浏览独立的非角色子代理路由配置档，或选择/清除新会话的未来默认路由配置档 |
+| `/settings` 中的 DSMM 区块 | 修改当前原生 profile 的简单覆盖项（含原生子代理模型路由及 Orchestrator 联动开关） |
 
 TUI 使用单一 `/dsmm` 入口，命令权限整体启用或撤销，不分别授权各个子命令。Desktop 的 `/dsmm-status` 和可配置名称的 `/deepwork` 命令保持原样。
 
@@ -30,6 +31,7 @@ TUI 使用单一 `/dsmm` 入口，命令权限整体启用或撤销，不分别�
 - **`/settings` 写当前原生 profile。** 选择值后即保存，没有额外的 Save 步骤；按 Esc 不会撤销已保存的值。布尔选项包含继承、开启和关闭。选择继承只清除本层覆盖，不把默认值写回。冲突处理由原生设置服务负责。
 - **`/dsmm config` 写 Global。** 这是同一 DSH Home 共享的配置，可能影响其他部署的后续激活。保存前会显示字段、值和范围。原生 profile 的显式覆盖仍优先于 Global。
 - **具名方案仍用现有存储。** 在支持的配置界面准备好复杂的角色模型、备用路由和工作流设置，再在 TUI 中选择。TUI 不编辑任意 JSON、文件路径或凭据。未来默认选择按当前原生 profile 与 DSMM 条目作用域保存，不等于为所有部署设默认。
+- **非角色子代理路由配置档独立存储。** 通过 `/dsmm routing` 浏览已保存配置档并设置或清除新会话的未来默认配置档，通过 `/settings` 或 `/dsmm config` 切换 `subagents.nativeModelRouting.enabled` 与 `subagents.nativeModelRouting.orchestratorEnabled`；运行中会话保留启动时捕获的路由配置档。
 
 保存配置不等于修改正在运行的会话。状态会区分待生效配置和当前会话实际捕获的配置。应用方案仍要求根会话及相关子任务真正空闲，遵守原有 revision、权限和维护检查；不能用终端确认绕过活动任务保护。
 

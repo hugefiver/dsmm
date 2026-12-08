@@ -126,7 +126,7 @@ reasons and polite commit announcements. Reduced motion retains the same hierarc
 The contribution runs inside the native Plugins owner, not a separate application
 shell.
 
-A quiet, practical part of DSH: system typography, compact controls, a readable configuration editor, clear selection and explicit save outcomes. The independent named-profile section is displayed as **Deepwork Profiles** / **Deepwork 配置档**, without replacing navigation, opening another application shell or relabeling native agent presets as configuration profiles. Native role display names use `DW …`; technical section, RPC, package and role IDs retain their DSMM identity.
+A quiet, practical part of DSH: system typography, compact controls, a readable configuration editor, clear selection and explicit save outcomes. The independent named-profile section is displayed as **Deepwork Profiles** / **Deepwork 配置档**, without replacing navigation, opening another application shell or relabeling native agent presets as configuration profiles. Non-role native subagent routing is mounted as its own Settings section (**Subagent Routing** / **子代理模型路由**, section ID `dsmm-subagent-routing-profiles`, separate Typert package `@dsmm/dsmm-subagent-routing`) providing structured category/chain/difficulty editing alongside a raw JSONC editor and global future-default selection, with no Conversation header override menu. Native role display names use `DW …`; technical section, RPC, package and role IDs retain their DSMM identity.
 
 A page whose selected section has no fields explains that the current scope exposes
 none and keeps the section reachable, rather than hiding it silently. Remember

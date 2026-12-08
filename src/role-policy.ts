@@ -17,6 +17,7 @@ import { captureRoleRuntimePolicy } from "./routing-policy.js";
 import type { DeepworkModeController } from "./state.js";
 import { resolveEffectiveDsmmRole, resolveSelectedAgentPreset } from "./session-scope.js";
 import { scopeParentOf } from "./native-scope.js";
+import { isNativeModelSelectableDelegationTool, readSessionAllowedSubagentModels } from "./subagent-routing-guidance.js";
 
 export interface DsmmRoleIdentity {
   readonly role?: DsmmRoleId;
@@ -34,7 +35,7 @@ export interface DsmmRoleIdentity {
 }
 const liveIdentities = new WeakMap<DshAgent, DsmmRoleIdentity>();
 export const READONLY_ROLE_DENIED_TOOLS = ["write", "edit", "bash", "pwsh"] as const;
-const readTools = new Set(["read", "glob", "grep", "read_image", "web_search", "web_fetch", "skill", "load_skill", "structured_output", "send_message", "interrupt_agent", "list_agents", "wait_agent", "team_task_list", "team_task_get", "exit_plan_mode", "ask_user_question", "todo_write", "job_output", "job_list", "job_kill"]);
+const readTools = new Set(["read", "glob", "grep", "read_image", "web_search", "web_fetch", "skill", "load_skill", "structured_output", "send_message", "interrupt_agent", "list_agents", "wait_agent", "list_subagent_models", "team_task_list", "team_task_get", "exit_plan_mode", "ask_user_question", "todo_write", "job_output", "job_list", "job_kill"]);
 const readLsp = new Set(["status", "diagnostics", "goto_definition", "find_references", "find_symbol_related", "symbols", "prepare_rename"]);
 export function roleToolName(role: DsmmRoleId): string { return role.replace(/-/gu, "_"); }
 export function roleFromToolName(name: string): DsmmRoleId | undefined { return name === "explore" ? "dsmm-code-search" : DSMM_ROLES.find(row => roleToolName(row.id) === name)?.id; }
@@ -127,7 +128,11 @@ export class DsmmRolePolicy {
   bindInheritedChild(agent: DshAgent, parent: DshAgent, admission: DsmmProfileAdmission, continuation = false, maximum?: number): void {
     this.assertLive(agent); this.assertModuleAdmission(parent);
     const upstream = this.identity(parent), preset = this.selected(agent);
-    if (!continuation && (upstream.role !== undefined || preset?.startsWith("dsmm-")) || !nativeIsOwnedBy(this.agents(), agent.id!, parent)
+    const allowOrchestratorNativeChild = upstream.role === "dsmm-orchestrator"
+      && admission.settings.subagents.nativeModelRouting.enabled
+      && admission.settings.subagents.nativeModelRouting.orchestratorEnabled
+      && (!preset?.startsWith("dsmm-") || preset === "dsmm-orchestrator");
+    if (!continuation && (!allowOrchestratorNativeChild && (upstream.role !== undefined || preset?.startsWith("dsmm-"))) || !nativeIsOwnedBy(this.agents(), agent.id!, parent)
       || agent.session.header?.origin !== "subagent" || agent.session.header.parentSession !== parent.id) throw new SubagentError("Ordinary inheritance requires its exact non-controlled parent", "UNAUTHORIZED");
     const maxDepth = this.maximumDepth(parent, maximum);
     if (maxDepth !== undefined && delegationDepthOf(agent as Agent) > maxDepth) throw new SubagentError("Delegation depth exceeded", "UNAUTHORIZED");
@@ -148,7 +153,7 @@ export class DsmmRolePolicy {
         throw new SubagentError("Child admission no longer matches composition", "UNAUTHORIZED");
       }
     } else if (agent.session.header?.origin !== "subagent") this.validateRootRole(agent, this.getSettings.admission!(agent));
-    const role = identity?.role ?? (isDsmmRoleId(selected) ? selected : undefined);
+    const role = identity?.child ? identity.role : (identity?.role ?? (isDsmmRoleId(selected) ? selected : undefined));
     if (role && (!settings.modules.deepwork.enabled || !settings.roles[role])) throw new SubagentError("Role is disabled in the immutable admission", "UNAUTHORIZED");
   }
   identity(agent: DshAgent): DsmmRoleIdentity {
@@ -249,7 +254,28 @@ export class DsmmRolePolicy {
       const requested = args?.[kind]; return isDsmmRoleId(requested) && !this.targets(agent).includes(requested) ? "Requested role is not admitted" : undefined;
     }
     if (this.readOnly(identity) && !readonlyRoleTool(name, settings)) return "Read-only role does not permit this tool";
-    if (identity.role && ["subagent", "spawn", "fork"].includes(name)) return "Use admitted DSMM role tools";
+    let allowOrchestratorNativeSubagent = false;
+    if (identity.role === "dsmm-orchestrator"
+      && settings.subagents.nativeModelRouting.enabled
+      && settings.subagents.nativeModelRouting.orchestratorEnabled
+      && name === "subagent"
+      && definition !== undefined
+      && isNativeModelSelectableDelegationTool(definition)
+      && !definition.description.includes("This backend does not accept follow-up messages.")
+      && readSessionAllowedSubagentModels(native, agent.session) !== undefined) {
+      const subagents = native.get("subagents") as ({ list?: () => string[]; getProvider?: (name: string) => { prepareContinuable?: unknown } | undefined }) | undefined;
+      const hasLocalContinuableNativeProvider = subagents === undefined
+        ? true
+        : typeof subagents.list === "function"
+          ? subagents.list().some(providerName => {
+            if (providerName.startsWith("dsmm:")) return false;
+            const provider = subagents.getProvider?.(providerName);
+            return provider !== undefined && typeof provider.prepareContinuable === "function";
+          })
+          : typeof subagents.getProvider?.("spawn")?.prepareContinuable === "function";
+      allowOrchestratorNativeSubagent = hasLocalContinuableNativeProvider;
+    }
+    if (identity.role && ["subagent", "spawn", "fork"].includes(name) && !allowOrchestratorNativeSubagent) return "Use admitted DSMM role tools";
     return undefined;
   }
 }

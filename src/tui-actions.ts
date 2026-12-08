@@ -8,8 +8,10 @@ import type { DsmmCommandDefinition } from "./commands.js";
 import type { DsmmSettingsGetter, DsmmPluginConfig } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
+import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
 import type { DsmmDeploymentConfig, DeploymentPathEdit } from "./deployment-config.js";
 import type { ProfileSnapshot, ProfileSummary } from "./profile-types.js";
+import type { SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary } from "./subagent-routing-types.js";
 import type { BeginDsmmTuiAction, DsmmTuiActionAuthority, TuiDialogOption } from "./tui-types.js";
 
 export const DSMM_TUI_COMPONENT_ID = "com.hugefiver.dsmm";
@@ -24,6 +26,7 @@ export interface DsmmTuiActionDependencies {
   controller: DeepworkModeController;
   getSettings: DsmmSettingsGetter;
   profiles: DsmmProfileRuntime;
+  subagentRouting?: DsmmSubagentRoutingRuntime;
   deployment: DsmmDeploymentConfig;
   begin: BeginDsmmTuiAction;
 }
@@ -56,6 +59,8 @@ const GLOBAL_FIELDS: readonly GlobalField[] = Object.freeze([
   { id: "tool-topology", label: "Subagent tool topology", path: ["subagents", "toolTopology"], values: [
     { id: INHERIT, label: "Inherit" }, { id: "per-role", label: "Per role", value: "per-role" }, { id: "parameterized", label: "Parameterized", value: "parameterized" }
   ] },
+  { id: "native-subagent-routing", label: "Native subagent routing", path: ["subagents", "nativeModelRouting", "enabled"], values: BOOLEAN_VALUES },
+  { id: "orchestrator-native-routing", label: "Orchestrator native routing", path: ["subagents", "nativeModelRouting", "orchestratorEnabled"], values: BOOLEAN_VALUES },
   { id: "deepwork-module", label: "Deepwork module", path: ["modules", "deepwork", "enabled"], values: BOOLEAN_VALUES, restart: true }
 ]);
 
@@ -112,7 +117,7 @@ export function createDsmmManagementCommandDefinition(deps: DsmmTuiActionDepende
   return {
     name: "dsmm",
     description: "Manage DSMM status, Deepwork and simple configuration",
-    input: { hint: "[status [json]|deepwork [off|message]|config|profiles]" },
+    input: { hint: "[status [json]|deepwork [off|message]|config|profiles|routing]" },
     handler: invocation => handleManagement(deps, invocation)
   };
 }
@@ -122,10 +127,10 @@ async function handleManagement(deps: DsmmTuiActionDependencies, invocation: Dsh
   const match = /^(\S+)(?:\s+([\s\S]*))?$/u.exec(input);
   const subcommand = match?.[1] ?? "";
   const argument = match?.[2] ?? "";
-  if (!["", "status", "deepwork", "config", "profiles"].includes(subcommand)
+  if (!["", "status", "deepwork", "config", "profiles", "routing"].includes(subcommand)
     || (subcommand === "status" && argument !== "" && argument !== "json")
-    || (["config", "profiles"].includes(subcommand) && argument !== "")) {
-    return error("Usage: /dsmm [status [json]|deepwork [off|message]|config|profiles]");
+    || (["config", "profiles", "routing"].includes(subcommand) && argument !== "")) {
+    return error("Usage: /dsmm [status [json]|deepwork [off|message]|config|profiles|routing]");
   }
   let authority: DsmmTuiActionAuthority | undefined;
   try {
@@ -136,7 +141,8 @@ async function handleManagement(deps: DsmmTuiActionDependencies, invocation: Dsh
         { id: "status", label: "Status", description: "Show desired and admitted state" },
         { id: "deepwork", label: "Deepwork", description: "Enable Deepwork for this session" },
         { id: "config", label: "Global configuration", description: "Edit a limited shared scalar" },
-        { id: "profiles", label: "Named profiles", description: "Browse or select an existing profile" }
+        { id: "profiles", label: "Named profiles", description: "Browse or select an existing profile" },
+        { id: "routing", label: "Subagent routing profiles", description: "Browse or select a non-role subagent routing profile" }
       ]);
       if (selected === undefined) return error("DSMM menu cancelled.");
       action = selected;
@@ -149,6 +155,7 @@ async function handleManagement(deps: DsmmTuiActionDependencies, invocation: Dsh
     if (action === "deepwork") return await handleManagedDeepwork(deps, { ...invocation, rawInput: argument }, authority);
     if (action === "config") return await manageGlobal(deps, authority);
     if (action === "profiles") return await manageProfiles(deps, invocation, authority);
+    if (action === "routing") return await manageSubagentRouting(deps, invocation, authority);
     return error("The selected DSMM action is not available.");
   } catch (cause) {
     return actionError(cause);
@@ -164,8 +171,20 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
     modules: deps.getSettings.moduleStates?.(invocation.agent), modeActive: deps.controller.active(invocation.agent, settings.defaultActive) });
   const desired = await deps.deployment.readDesired();
   authority.assertCurrent();
+  const capturedRouting = deps.subagentRouting?.admission(invocation.agent);
+  let futureRoutingLine: string | undefined;
+  if (deps.subagentRouting !== undefined) {
+    try {
+      const routingSnapshot = await deps.subagentRouting.describe();
+      authority.assertCurrent();
+      futureRoutingLine = `Future subagent routing default: ${routingSnapshot.selectedId ?? "none"}`;
+    } catch {
+      futureRoutingLine = "Future subagent routing default: unavailable";
+    }
+  }
   return success([
     formatDsmmStatus(snapshot),
+    `Native subagent routing (admitted): enabled=${settings.subagents.nativeModelRouting.enabled}; orchestrator=${settings.subagents.nativeModelRouting.orchestratorEnabled}${capturedRouting === undefined ? "" : `; captured=${capturedRouting.selectedId ?? "none"}`}`,
     "",
     "Desired deployment (future admission)",
     `Root model policy: ${desired.settings.rootModelPolicy}`,
@@ -173,6 +192,8 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
     `Locale: ${desired.settings.locale ?? "inherit"}`,
     `Workflow policy: ${desired.settings.workflow.policy}`,
     `Tool topology: ${desired.settings.subagents.toolTopology}`,
+    `Native subagent routing: enabled=${desired.settings.subagents.nativeModelRouting.enabled}; orchestrator=${desired.settings.subagents.nativeModelRouting.orchestratorEnabled}`,
+    ...(futureRoutingLine === undefined ? [] : [futureRoutingLine]),
     `Deepwork module desired: ${desired.settings.modules.deepwork.enabled}`,
     `Revisions: global=${desired.globalRevision}; native=${desired.nativeRevision}`
   ].join("\n"));
@@ -329,6 +350,78 @@ function formatProfileInventory(snapshot: ProfileSnapshot): string {
     `Selection revision: ${snapshot.selectionRevision}`,
     `Store: ${snapshot.origin ?? "unknown"}; ${snapshot.readOnly ? "read-only" : "writable"}`,
     ...(rows.length === 0 ? ["No saved named profiles."] : rows)
+  ].join("\n");
+}
+
+async function manageSubagentRouting(deps: DsmmTuiActionDependencies, invocation: DshCommandInvocation, authority: DsmmTuiActionAuthority): Promise<DshCommandResult> {
+  if (deps.subagentRouting === undefined) return error("Subagent routing profile store is unavailable.");
+  const operation = await authority.select("Subagent routing profiles", [
+    { id: "browse", label: "Browse", description: "Show saved subagent routing profiles, diagnostics and revisions" },
+    { id: "future", label: "Select future default", description: "Set or clear the non-role subagent routing default for new sessions" }
+  ]);
+  if (operation === undefined) return error("Subagent routing profile action cancelled.");
+  authority.assertCurrent();
+  const inventory = await deps.subagentRouting.describe();
+  authority.assertCurrent();
+  if (operation === "browse") {
+    const captured = deps.subagentRouting.admission(invocation.agent);
+    return success(formatSubagentRoutingInventory(inventory, captured.selectedId, captured.appliedRevision));
+  }
+  if (operation !== "future") return error("The selected subagent routing action is not available.");
+  const target = await chooseSubagentRoutingProfile(authority, inventory);
+  if (target === undefined) return error("Subagent routing profile action cancelled.");
+  authority.assertCurrent();
+  const id = target === null ? null : target.id;
+  const revision = target === null ? undefined : target.revision ?? undefined;
+  if (target !== null && revision === undefined) return error("The selected subagent routing profile has no valid revision and cannot be selected.");
+  const message = `Change the future non-role subagent routing default to ${id ?? "none"}, requested by session ${authorityIdentity(authority)}; selection revision ${inventory.selectionRevision}${revision === undefined ? "" : `; profile revision ${revision}`}. Running sessions keep their captured routing profile.`;
+  if (await authority.confirm("Confirm future subagent routing default", message, "Select") !== true) {
+    return error("Subagent routing profile action cancelled; no selection was started.");
+  }
+  authority.assertCurrent();
+  const selected = await deps.subagentRouting.select({
+    id,
+    expectedSelectionRevision: inventory.selectionRevision,
+    ...(revision === undefined ? {} : { expectedRevision: revision })
+  }, () => authority.assertCurrent());
+  return success(`Future subagent routing default is ${selected.selectedId ?? "none"}; running sessions keep their captured routing profile.`);
+}
+
+async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, inventory: SubagentRoutingProfileSnapshot): Promise<SubagentRoutingProfileSummary | null | undefined> {
+  const available = inventory.profiles.filter(profile => profile.error === undefined && typeof profile.revision === "string");
+  const pageSize = 96;
+  let page = 0;
+  while (true) {
+    const start = page * pageSize;
+    const rows = available.slice(start, start + pageSize);
+    const options: TuiDialogOption[] = [
+      { id: "none", label: "None (disable default)", description: "Clear the non-role subagent routing default" },
+      ...rows.map((profile, index) => ({ id: `routing:${start + index}`, label: bounded(profile.label?.trim() || profile.id, 120), description: `${profile.id}; revision ${profile.revision}` })),
+      ...(page > 0 ? [{ id: "previous", label: "Previous page" }] : []),
+      ...(start + pageSize < available.length ? [{ id: "next", label: "Next page" }] : [])
+    ];
+    const answer = await authority.select("Choose a subagent routing profile", options);
+    if (answer === undefined) return undefined;
+    authority.assertCurrent();
+    if (answer === "none") return null;
+    if (answer === "previous") { page--; continue; }
+    if (answer === "next") { page++; continue; }
+    const match = /^routing:(\d+)$/u.exec(answer);
+    if (match === null) return undefined;
+    const selected = available[Number(match[1])];
+    if (selected !== undefined) return selected;
+  }
+}
+
+function formatSubagentRoutingInventory(snapshot: SubagentRoutingProfileSnapshot, capturedId: string | null, capturedRevision: string | null): string {
+  const rows = snapshot.profiles.map(profile => `${profile.id} | ${bounded(profile.label?.trim() || "unlabelled", 80)} | ${profile.error?.code ?? profile.revision ?? "unavailable"}`);
+  return [
+    `Captured in this session: ${capturedId ?? "none"}${capturedRevision ? ` (${capturedRevision})` : ""}`,
+    `Future default: ${snapshot.selectedId ?? "none"}`,
+    `Selection revision: ${snapshot.selectionRevision}`,
+    `Native routing switches: enabled=${snapshot.routingEnabled ?? false}; orchestrator=${snapshot.orchestratorEnabled ?? false}`,
+    `Store: ${snapshot.origin ?? "unknown"}; ${snapshot.readOnly ? "read-only" : "writable"}`,
+    ...(rows.length === 0 ? ["No saved subagent routing profiles."] : rows)
   ].join("\n");
 }
 

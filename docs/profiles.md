@@ -133,4 +133,10 @@ Startup freezes mounted capabilities before consumers install. Root reactivation
 
 Saving or selecting a future default never changes the native root model, remounts startup services or upgrades role permissions. Deepwork mode intent is separate: explicit off wins over DW preset defaults and doesn't remove persona/read-only policy. Live children retain their original route, locale and authority, with exact-parent checks for control; see [Agent presets and child control](agent-presets.md).
 
+## Subagent routing profiles
+
+Non-role native subagent model routing uses a separate profile library under `<resolvedDshHome>/plugins/dsmm/subagent-routing-profiles/` and its own Settings section (**Subagent Routing** / `dsmm-subagent-routing-profiles`). It is independent of Deepwork Profiles and `roleRouting`: Deepwork profiles cannot store or select subagent routing documents, and no Conversation header override menu is added.
+
+Each document defines task categories (starting from an unsaved built-in starter template of `quick`, `explore`, `coding`, `reasoning`, `review`, `writing`, with arbitrary user-defined category additions, renames and removals), an ordered fallback chain per category, and optional `low` / `medium` / `high` difficulty overrides. Selecting a profile sets the global future default; new root sessions capture that profile on admission and keep it frozen for their lifetime without affecting active sessions. See [non-role native subagent model routing](model-routing.md#non-role-native-subagent-model-routing).
+
 *Author's note: For a DSH operator editing named policy; save first, then choose the intended future or current-session scope explicitly.*

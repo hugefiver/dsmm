@@ -49,6 +49,11 @@ export interface DsmmPresetSettings {
   root?: string;
 }
 
+export interface DsmmNativeModelRoutingSettings {
+  enabled: boolean;
+  orchestratorEnabled: boolean;
+}
+
 export interface DsmmSubagentSettings {
   toolTopology: DsmmToolTopology;
   allowRouteOverride: boolean;
@@ -57,7 +62,12 @@ export interface DsmmSubagentSettings {
   backgroundMode: "one-shot" | "continuable";
   /** Omitted delegates to the native host limit (rc.2 default 1). */
   maxDepth?: number;
+  nativeModelRouting: DsmmNativeModelRoutingSettings;
 }
+
+type DsmmSubagentConfig = Partial<Omit<DsmmSubagentSettings, "nativeModelRouting">> & {
+  nativeModelRouting?: Partial<DsmmNativeModelRoutingSettings>;
+};
 
 export interface DsmmGuardSettings {
   scope: DsmmGuardScope;
@@ -130,7 +140,7 @@ export interface DsmmPluginConfig {
   roleRouting?: DsmmRoleRouting;
   runtimePolicy?: DsmmRuntimePolicyConfig;
   presets?: Partial<DsmmPresetSettings>;
-  subagents?: Partial<DsmmSubagentSettings>;
+  subagents?: DsmmSubagentConfig;
   workflow?: Partial<DsmmWorkflowSettings>;
   guards?: DsmmGuardConfig;
   runtimeRecovery?: DsmmRuntimeRecoveryConfig;
@@ -238,7 +248,7 @@ export const DEFAULT_DSMM_SETTINGS: DsmmSettings = {
   presets: {
     materialize: false
   },
-  subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false },
+  subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false } },
   workflow: {
     policy: "risk-based",
     strictGates: true,
@@ -346,13 +356,18 @@ const PRESETS_SCHEMA = Schema.object({
   materialize: Schema.boolean().default(DEFAULT_DSMM_SETTINGS.presets.materialize),
   root: Schema.string()
 });
+const NATIVE_MODEL_ROUTING_SCHEMA = Schema.object({
+  enabled: Schema.boolean().default(false),
+  orchestratorEnabled: Schema.boolean().default(false)
+});
 const SUBAGENTS_SCHEMA = Schema.object({
   toolTopology: Schema.union([Schema.const("per-role"), Schema.const("parameterized")]).default("per-role"),
   allowRouteOverride: Schema.boolean().default(false),
   enableRunInBackground: Schema.boolean().default(false),
   forceBackground: Schema.boolean().default(false),
   backgroundMode: Schema.union([Schema.const("one-shot"), Schema.const("continuable")]).default("one-shot"),
-  maxDepth: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER)
+  maxDepth: Schema.number().step(1).min(0).max(Number.MAX_SAFE_INTEGER),
+  nativeModelRouting: NATIVE_MODEL_ROUTING_SCHEMA
 });
 
 const FINAL_REVIEW_POLICY_SCHEMA = Schema.union([

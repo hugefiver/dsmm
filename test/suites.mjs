@@ -16,17 +16,17 @@ export const moduleSuites = Object.freeze({
     /^native-(?:approval-authority|policy-capture|readonly-shell)/u,
   ]),
   "config-profiles": Object.freeze([
-    /^(?:config|configuration|deployment-config|modules-rpc|profile|profiles|preset|session-profile|settings|status|surface-rpc)/u,
-    /^client-(?:deployment|profile)/u,
-    /^native-(?:deployment-config|modules|profile|preset)/u,
+    /^(?:config|configuration|deployment-config|modules-rpc|profile|profiles|preset|session-profile|settings|status|subagent-routing-|surface-rpc)/u,
+    /^client-(?:deployment|profile|subagent-routing)/u,
+    /^native-(?:deployment-config|modules|profile|preset|subagent-routing)/u,
   ]),
   "native-runtime": Object.freeze([
     /^(?:host-|legacy-session|lsp|managed-activation|native-|recovery-policy|runtime-|session-(?!profile)|state)/u,
   ]),
   "routing-model": Object.freeze([
-    /^(?:agent-presets|child-|commands|configured-root-|mode|model-|role-|roles|root-|route-)/u,
-    /^client-(?:children|native-model-intent|role-tool)/u,
-    /^native-(?:context-identification|delegation|model|request|root|route|role)/u,
+    /^(?:agent-presets|child-|commands|configured-root-|mode|model-|role-|roles|root-|route-|subagent-routing-)/u,
+    /^client-(?:children|native-model-intent|role-tool|subagent-routing)/u,
+    /^native-(?:context-identification|delegation|model|request|root|route|role|subagent-routing)/u,
   ]),
   "frontend-package": Object.freeze([
     /^(?:assets|client-|frontend-|generate-role-assets|ordinary-module-delivery|package)/u,
@@ -55,6 +55,7 @@ export const integrationSuites = Object.freeze({
     "native-root-llm.test.ts",
     "native-runtime-bundle.test.ts",
     "native-session-resume-refresh.test.ts",
+    "native-subagent-routing.test.ts",
   ]),
   "native-goal": Object.freeze([
     "native-goal.test.ts",

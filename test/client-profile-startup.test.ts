@@ -66,17 +66,17 @@ function startupDocument() {
   } };
 }
 function profileStyles(styles: Set<StyleNode>): number { return [...styles].filter(node => Object.hasOwn(node.dataset, "dsmmProfiles")).length; }
-function surfaceStyle(styles: Set<StyleNode>, key: "dsmmProfiles" | "dsmmSettings" | "dsmmRoleToolStyles"): StyleNode {
+function surfaceStyle(styles: Set<StyleNode>, key: "dsmmProfiles" | "dsmmSettings" | "dsmmRoleToolStyles" | "dsmmSubagentRouting"): StyleNode {
   const owned = [...styles].filter(node => Object.hasOwn(node.dataset, key));
   assert.equal(owned.length, 1, `${key} owns exactly one live style`);
   return owned[0];
 }
 function surfaceStyles(styles: Set<StyleNode>) {
-  const core = surfaceStyle(styles, "dsmmSettings"), profiles = surfaceStyle(styles, "dsmmProfiles"), roleTool = surfaceStyle(styles, "dsmmRoleToolStyles");
-  const owners = [core, profiles, roleTool];
+  const core = surfaceStyle(styles, "dsmmSettings"), profiles = surfaceStyle(styles, "dsmmProfiles"), roleTool = surfaceStyle(styles, "dsmmRoleToolStyles"), subagentRouting = surfaceStyle(styles, "dsmmSubagentRouting");
+  const owners = [core, profiles, roleTool, subagentRouting];
   assert.equal(new Set(owners).size, owners.length, "surfaces have distinct style owners");
   assert.deepEqual(styles, new Set(owners), "no duplicate or unowned client styles");
-  return { core, profiles, roleTool };
+  return { core, profiles, roleTool, subagentRouting };
 }
 
 async function nativeClient<T>(packageName: string, document: ReturnType<typeof startupDocument>["document"], sourceOverride?: string, wireRealm?: (parse: (text: string) => unknown) => void, externals?: Readonly<Record<string, unknown>>): Promise<T> {
@@ -388,7 +388,7 @@ test("native namespace withdrawal disposes its UI and remote re-arrival installs
     assert.equal(f.entry.state, 2);
     assert.equal(f.client.get("remote.dsmmProfiles"), undefined);
     assert.equal(profileStyles(f.styles), 0);
-    assert.deepEqual(f.styles, new Set([styles.core, styles.roleTool]), "named withdrawal preserves the core and parent RoleTool style owners");
+    assert.deepEqual(f.styles, new Set([styles.core, styles.roleTool, styles.subagentRouting]), "named withdrawal preserves the core, subagent routing, and parent RoleTool style owners");
     assert.equal(coreChild.state, 2);
     assert.equal(coreFace(f).core, core.core);
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), deploymentEn.title);
@@ -451,7 +451,7 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     assert.equal(f.client.locale.bind(NS)("title"), en.title);
     const requests = f.requests.length;
     assert.equal(fibers.core.state, 0);
-    assert.deepEqual(f.styles, new Set([styles.profiles, styles.roleTool]), "core withdrawal preserves the profiles and parent RoleTool style owners");
+    assert.deepEqual(f.styles, new Set([styles.profiles, styles.roleTool, styles.subagentRouting]), "core withdrawal preserves the profiles, subagent routing, and parent RoleTool style owners");
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), "title");
     const snapshot = core.core.getSnapshot();
     await core.core.refresh();
@@ -588,7 +588,13 @@ test("production role-call source recovers through real added events independent
       const result = await root.ctx.tools.execute({ agent: root, name: "dsmm_category", callId: ToolCallId("startup-recovered-call"),
         arguments: { category: "dsmm-coding", description: "startup observation", prompt: "Return fixture answer", run_in_background: true }, signal: new AbortController().signal });
       assert.equal(result.isError, false, JSON.stringify(result));
-      for (let i = 0; i < 1000 && source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status !== "known"; i++) await setImmediate();
+      await new Promise<void>(resolve => {
+        if (source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status === "known") { resolve(); return; }
+        const timer = setTimeout(() => { unsub(); resolve(); }, 2000);
+        const unsub = source.subscribe(() => {
+          if (source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status === "known") { clearTimeout(timer); unsub(); resolve(); }
+        });
+      });
       const observed = source.getSnapshot().calls.get("startup-recovered-call");
       assert.equal(observed?.actualRoute.status, "known");
       assert.equal(observed?.childId, (result.meta as { childId: string }).childId);
@@ -600,7 +606,13 @@ test("production role-call source recovers through real added events independent
       assert.equal(cleared, true, "generation withdrawal clears the old cache");
       assert.notEqual((f.client.connection as unknown as ConnectionClient.ConnectionHandle).generation.getSnapshot(), generation);
       assert.equal(source.getSnapshot().status, "live");
-      for (let i = 0; i < 1000 && source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status !== "known"; i++) await setImmediate();
+      await new Promise<void>(resolve => {
+        if (source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status === "known") { resolve(); return; }
+        const timer = setTimeout(() => { unsub(); resolve(); }, 2000);
+        const unsub = source.subscribe(() => {
+          if (source.getSnapshot().calls.get("startup-recovered-call")?.actualRoute.status === "known") { clearTimeout(timer); unsub(); resolve(); }
+        });
+      });
       assert.equal(source.getSnapshot().calls.get("startup-recovered-call")?.childId, observed?.childId);
       stopState();
       await f.entry.dispose();
