@@ -63,13 +63,14 @@ export { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES } fr
 export type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingProfileDeleteRequest,
   SubagentRoutingProfileDocument, SubagentRoutingProfileReadResult, SubagentRoutingProfileSaveRequest, SubagentRoutingProfileSelectRequest,
   SubagentRoutingProfileSelectionState, SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary, SubagentRoutingRouteEntry,
-  SubagentRoutingStarterCategory } from "./subagent-routing-types.js";
-export { createStarterSubagentRoutingProfile, formatSubagentRoutingProfileJsonc, isSubagentRoutingCategoryId,
-  normalizeSubagentRoutingDocument, parseSubagentRoutingProfileDocument, subagentRoutingProfileWarnings,
+  SubagentRoutingDirectRouteEntry, SubagentRoutingAliasRouteEntry, SubagentRoutingSessionProfileScope,
+  SubagentRoutingSessionSnapshot, SubagentRoutingSessionUpdateRequest, SubagentRoutingStarterCategory } from "./subagent-routing-types.js";
+export { createStarterSubagentRoutingProfile, formatSubagentRoutingProfileJsonc, isSubagentRoutingAliasId, isSubagentRoutingCategoryId,
+  MAX_ROUTING_ALIASES, normalizeSubagentRoutingDocument, parseSubagentRoutingProfileDocument, resolveRoutingRouteEntry, subagentRoutingProfileWarnings,
   validateSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
 export { SubagentRoutingProfileStore } from "./subagent-routing-store.js";
 export { createSubagentRoutingRuntime, DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
-export type { SubagentRoutingProfileAdmission, SubagentRoutingRuntimeOptions, SubagentRoutingRuntimeStore } from "./subagent-routing-runtime.js";
+export type { SubagentRoutingAgentState, SubagentRoutingProfileAdmission, SubagentRoutingRuntimeOptions, SubagentRoutingRuntimeStore } from "./subagent-routing-runtime.js";
 export { buildSubagentRoutingGuidance, readSessionAllowedSubagentModels, registerSubagentRoutingPrompt } from "./subagent-routing-guidance.js";
 export type { AllowedSubagentModelRoute, SubagentRoutingGuidanceContext } from "./subagent-routing-guidance.js";
 export { SUBAGENT_ROUTING_HOST, SUBAGENT_ROUTING_REMOTE } from "./subagent-routing-remote.js";
@@ -171,6 +172,7 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
     candidate.subagentRuntime = () => runtimeAdmissionView(ctx);
     const routingIdentity = policy.identity(agent as DshAgent);
     subagentRouting.captureForAgent(agent as DshAgent, routingIdentity.parent ?? routingIdentity.owner);
+    await subagentRouting.hydrateAgent(agent as DshAgent, routingIdentity.parent ?? routingIdentity.owner);
     registerAgentPromptScope(scope, controller, candidate, policy, agent as DshAgent);
     registerSubagentRoutingPrompt(scope, candidate, policy, subagentRouting, agent as DshAgent);
     if (startup.settings.modules.deepwork.enabled) {
@@ -192,7 +194,7 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   ctx.inject(["typert"], scope => {
     registerConfigRpc(scope, deployment, startup.settings, () => profiles, startup.sources, mountedPermission);
     new DsmmProfilesHost(scope, profiles);
-    registerSubagentRoutingRpc(scope, subagentRouting);
+    registerSubagentRoutingRpc(scope, subagentRouting, getSettings);
     registerRoleControlRpc(scope, nativeAdmission);
   });
   const permissions = createCorePermissionAuthority(ctx, { getSettings, rolePolicy: policy, signal: lifetime.signal });

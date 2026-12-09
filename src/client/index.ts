@@ -10,6 +10,7 @@ import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import type {} from "@deepseek-ai/dsh-client-ui-model-selection/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";
+import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
 import { TYPERT_REMOTE } from "../profile-remote.js";
 import { ProfilesController } from "./controller.js";
 import { NS, en, zh } from "./locales.js";
@@ -25,6 +26,8 @@ import type { ConnectionHandle } from "@deepseek-ai/dsh-client-connection/client
 import { ROLE_CONTROL_REMOTE } from "../role-control-remote.js";
 import { SUBAGENT_ROUTING_REMOTE } from "../subagent-routing-remote.js";
 import { SubagentRoutingController } from "./subagent-routing-controller.js";
+import type { SubagentRoutingViewSnapshot } from "./subagent-routing-controller.js";
+import type { SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
 import { SubagentRoutingSection } from "./SubagentRoutingSection.js";
 import { SUBAGENT_ROUTING_NS, subagentRoutingEn, subagentRoutingZh } from "./subagent-routing-locales.js";
 import { PERMISSION_REMOTE } from "../permission-remote.js";
@@ -44,6 +47,7 @@ export type { ProfilesSectionProps, ProfilesInjected } from "./ProfilesSection.j
 export { NS, en, zh } from "./locales.js";
 export { TYPERT_REMOTE } from "../profile-remote.js";
 export { SessionProfiles } from "./SessionProfiles.js";
+export type { SessionProfilesProps } from "./SessionProfiles.js";
 export { structuredDocument, editStructuredPath, moveFallback } from "./structured.js";
 export { ChildrenController } from "./children-controller.js";
 export type { ChildrenActions, ChildrenSnapshot, ChildrenIssue } from "./children-controller.js";
@@ -55,7 +59,17 @@ export type { SubagentRoutingActions, SubagentRoutingViewSnapshot, SubagentRouti
 export { SubagentRoutingSection } from "./SubagentRoutingSection.js";
 export type { SubagentRoutingSectionProps, SubagentRoutingInjected } from "./SubagentRoutingSection.js";
 export { SUBAGENT_ROUTING_NS, subagentRoutingEn, subagentRoutingZh } from "./subagent-routing-locales.js";
-export { parseStructuredRoutingDocument, editRoutingPath, moveRoutingChainItem, editRoutingRouteModel } from "./subagent-routing-structured.js";
+export {
+  parseStructuredRoutingDocument,
+  editRoutingPath,
+  moveRoutingChainItem,
+  editRoutingRouteModel,
+  editRoutingRouteAlias,
+  editRoutingAlias,
+  removeRoutingAlias,
+  isDirectRouteEntry,
+  isAliasRouteEntry,
+} from "./subagent-routing-structured.js";
 
 /** No self-dependency on a namespace that this contribution has not mounted. */
 export const inject = ["slots", "locale", "remote"] as const;
@@ -105,6 +119,27 @@ export async function apply(ctx: Context): Promise<void> {
   });
   let deployment: DeploymentController | null = null;
   let profiles: ProfilesController | null = null;
+  let routingController: SubagentRoutingController | null = null;
+  let stopRoutingBridge: (() => void) | null = null;
+  const routingBridgeListeners = new Set<() => void>();
+  const notifyRoutingBridge = () => {
+    for (const listener of routingBridgeListeners) listener();
+  };
+  const attachRoutingBridge = (next: SubagentRoutingController | null) => {
+    stopRoutingBridge?.();
+    stopRoutingBridge = null;
+    routingController = next;
+    if (next !== null) stopRoutingBridge = next.store.subscribe(notifyRoutingBridge);
+    notifyRoutingBridge();
+  };
+  const routingBridgeStore: HostObservable<SubagentRoutingViewSnapshot | null> = {
+    getSnapshot: () => routingController?.store.getSnapshot() ?? null,
+    subscribe: (listener) => {
+      routingBridgeListeners.add(listener);
+      return () => { routingBridgeListeners.delete(listener); };
+    },
+  };
+  ctx.effect(() => () => { attachRoutingBridge(null); routingBridgeListeners.clear(); }, "dsmm: routing header bridge");
   // This core-owned graph must not depend on DW, named profiles or a session.
   await ctx.inject(["remote.dsmmConfig"], (coreCtx) => {
     const core = new DeploymentController(coreCtx.remote.dsmmConfig, "global");
@@ -167,7 +202,14 @@ export async function apply(ctx: Context): Promise<void> {
     // fallback never replaces ordinary native/plugin leading navigation.
     profileCtx.slots.inject("conversation.header.leading", () => profileCtx.slots.register({
       name: "conversation.header.leading", priority: Number.MAX_SAFE_INTEGER, locale: NS,
-      inject: () => ({ hooks: { profiles: controller.store }, ...controller.actions }),
+      inject: () => ({
+        hooks: { profiles: controller.store, routing: routingBridgeStore },
+        ...controller.actions,
+        readRoutingView: () => routingBridgeStore.getSnapshot(),
+        setRoutingEnabled: (enabled: boolean | null) => routingController?.setSessionEnabled(enabled) ?? Promise.resolve(),
+        setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => routingController?.setSessionProfile(scope, profileId) ?? Promise.resolve(),
+        refreshRouting: () => routingController?.refresh() ?? Promise.resolve(),
+      }),
     }, SessionProfiles));
     // Optional native services have their own lifetime. Do not await them or
     // make sessionless Settings depend on a Conversation/session provider.
@@ -226,13 +268,44 @@ export async function apply(ctx: Context): Promise<void> {
   // Independent non-role subagent model routing profiles (isolated from Deepwork Profiles).
   void ctx.inject(["remote.dsmmSubagentRouting"], (routingCtx) => {
     const controller = new SubagentRoutingController(routingCtx.remote.dsmmSubagentRouting);
+    attachRoutingBridge(controller);
     void routingCtx.inject(["connection"], connectionCtx => {
       const generation = (connectionCtx.connection as unknown as ConnectionHandle).generation;
       controller.bindConnection(generation);
       if (generation.getSnapshot() !== undefined) void controller.refresh();
       connectionCtx.effect(() => () => controller.bindConnection(null), "dsmm: subagent routing connection withdrawal");
     });
-    routingCtx.effect(() => () => controller.dispose(), "dsmm: subagent routing editor");
+    void routingCtx.inject(["uiSession", "sessions"], (sessionCtx) => {
+      const source = sessionCtx.uiSession.adapter.current;
+      const nativeSessions = sessionCtx.sessions as unknown as ISessions;
+      let stopRunningWatch: (() => void) | null = null;
+      let lastRunning = false;
+      const syncSession = () => {
+        stopRunningWatch?.();
+        stopRunningWatch = null;
+        lastRunning = false;
+        const key = source.getSnapshot().key ?? null;
+        controller.setSession(key);
+        if (key === null) return;
+        const binding = nativeSessions.binding(key as SessionId);
+        if (binding === undefined) return;
+        lastRunning = binding.session.getSnapshot().running;
+        stopRunningWatch = binding.session.subscribe(() => {
+          const running = binding.session.getSnapshot().running;
+          if (lastRunning && !running && controller.store.getSnapshot().session?.unavailableReason === "busy") {
+            void controller.refreshSession();
+          }
+          lastRunning = running;
+        });
+      };
+      sessionCtx.effect(() => source.subscribe(syncSession), "dsmm: subagent routing current session");
+      syncSession();
+      sessionCtx.effect(() => () => { stopRunningWatch?.(); stopRunningWatch = null; controller.setSession(null); }, "dsmm: subagent routing session withdrawal");
+    });
+    routingCtx.effect(() => () => {
+      if (routingController === controller) attachRoutingBridge(null);
+      controller.dispose();
+    }, "dsmm: subagent routing editor");
     routingCtx.effect(() => routingCtx.locale.register(SUBAGENT_ROUTING_NS, { en: subagentRoutingEn, zh: subagentRoutingZh }), "dsmm: subagent routing locale");
     routingCtx.effect(() => {
       const style = document.createElement("style");

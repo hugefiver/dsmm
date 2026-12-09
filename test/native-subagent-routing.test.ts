@@ -18,6 +18,7 @@ import { ROLE_CONTROL_HOST } from "../src/role-control-remote.ts";
 import { PERMISSION_HOST } from "../src/permission-remote.ts";
 import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import { nativeConfigRun } from "./native-config-fixture.ts";
+import { resolveConfig } from "../src/settings.ts";
 
 const orchestratorRole = DSMM_ROLES.find(role => role.id === "dsmm-orchestrator")!;
 
@@ -131,6 +132,73 @@ test("non-role Agent injects DSH-filtered subagent routing guidance, freezes per
     await runFixtureTurn(agentNoSelection);
     const sysNoSelection = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
     assert.equal(sysNoSelection.includes("<dsmm-subagent-model-routing>"), false);
+  } finally {
+    await f.dispose();
+  }
+});
+
+test("session routing changes preserve the committed system prompt and emit nonrepeating reminders", { timeout: 30000 }, async () => {
+  const config = { defaultActive: false, subagents: { nativeModelRouting: { enabled: false, orchestratorEnabled: false } } };
+  const settings = resolveConfig(config);
+  const f = await nativeRoutingFixture(config, {
+    async beforeDsmm(ctx) {
+      await ctx.plugin(SubagentModelSelectionConfig, {
+        enabled: true,
+        allowedModels: [{ provider: "fixture", model: "allowed-fast" }, { provider: "fixture", model: "allowed-strong" }],
+      }).await();
+    },
+  });
+  try {
+    await installRoutingProfile(f, "session-v1", [{ provider: "fixture", model: "allowed-fast" }], "SESSION_V1");
+    const agent = await f.create({ agentPreset: "standard" }, undefined, {
+      async setup(agentCtx, current) {
+        await mountNativeSubagentTool(agentCtx, current, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
+      },
+    });
+    const runtime = f.ctx.dsmmSubagentRoutingRuntime;
+    const initial = await runtime.describeSession(agent, settings);
+    assert.equal(initial.enabled, false);
+    await runtime.updateSession(agent, { sessionId: agent.id, enabled: true, expectedRevision: initial.revision }, settings);
+
+    await runFixtureTurn(agent);
+    const firstSystem = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system"));
+    assert.ok(firstSystem.includes("SESSION_V1"));
+    const notices = () => agent.session.snapshotEvents().filter(event => event.type === "user/message"
+      && (event.data as { source?: { kind?: string } }).source?.kind === "dsmm/subagent-routing-update");
+    assert.equal(notices().length, 0);
+
+    await installRoutingProfile(f, "session-v2", [{ provider: "fixture", model: "allowed-strong" }], "SESSION_V2");
+    const beforeProfile = await runtime.describeSession(agent, settings);
+    const selected = await runtime.updateSession(agent, {
+      sessionId: agent.id, profileScope: "selected", profileId: "session-v2", expectedRevision: beforeProfile.revision,
+    }, settings);
+    assert.equal(selected.profileId, "session-v2");
+
+    await runFixtureTurn(agent);
+    const secondCall = f.adapter.calls.at(-1)!;
+    const secondSystem = JSON.stringify(secondCall.messages.filter(message => message.role === "system"));
+    assert.ok(secondSystem.includes("SESSION_V1"));
+    assert.equal(secondSystem.includes("SESSION_V2"), false);
+    const secondUsers = JSON.stringify(secondCall.messages.filter(message => message.role === "user"));
+    assert.ok(secondUsers.includes("<system-reminder>"));
+    assert.ok(secondUsers.includes("SESSION_V2"));
+    assert.equal(notices().length, 1);
+
+    await runFixtureTurn(agent);
+    assert.equal(notices().length, 1, "an unchanged turn must not deliver another reminder");
+
+    const beforeDisable = await runtime.describeSession(agent, settings);
+    await runtime.updateSession(agent, { sessionId: agent.id, enabled: false, expectedRevision: beforeDisable.revision }, settings);
+    await runFixtureTurn(agent);
+    const disabledUsers = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "user"));
+    assert.ok(disabledUsers.includes("routing guidance is now disabled"));
+    assert.equal(notices().length, 2);
+    const disabledSystem = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system"));
+    assert.ok(disabledSystem.includes("SESSION_V1"));
+    assert.equal(disabledSystem.includes("SESSION_V2"), false);
+
+    await runFixtureTurn(agent);
+    assert.equal(notices().length, 2, "the disabled state must also remain idempotent");
   } finally {
     await f.dispose();
   }
@@ -355,6 +423,31 @@ test("Subagent routing Typert RPC registers under distinct package and enforces 
       request: { id: "rpc-p1", expectedRevision: saved.revision, expectedSelectionRevision: initial.selectionRevision },
     }) as { selectedId: string | null; selectionRevision: string };
     assert.equal(selected.selectedId, "rpc-p1");
+
+    const root = await profile.create();
+    const described = await callHost("describeSession", { sessionId: root.id }) as {
+      sessionId: string; enabled: boolean; profileId: string | null; revision: string; canModify: boolean;
+    };
+    assert.equal(described.sessionId, root.id);
+    assert.equal(described.enabled, true);
+    assert.equal(described.profileId, "rpc-p1");
+    assert.equal(described.canModify, true);
+    const updated = await callHost("updateSession", {
+      sessionId: root.id,
+      request: { sessionId: root.id, enabled: false, expectedRevision: described.revision },
+    }) as { enabled: boolean; enabledOverride: boolean | null; revision: string };
+    assert.equal(updated.enabled, false);
+    assert.equal(updated.enabledOverride, false);
+    assert.notEqual(updated.revision, described.revision);
+    await assert.rejects(() => callHost("updateSession", {
+      sessionId: root.id,
+      request: { sessionId: root.id, enabled: true, expectedRevision: updated.revision },
+    }, { id: "foreign-peer", signal: new AbortController().signal } as never));
+    await assert.rejects(() => callHost("updateSession", {
+      sessionId: root.id,
+      request: { sessionId: "different-session", enabled: true },
+    }));
+    await assert.rejects(() => callHost("describeSession", { sessionId: "missing-live-session" }));
 
     // Non-browser peer is refused for writes
     await assert.rejects(() => callHost("select", {

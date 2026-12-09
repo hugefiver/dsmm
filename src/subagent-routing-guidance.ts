@@ -1,7 +1,8 @@
 import { type Context, symbols } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
-import type { DshAgent, DshSession } from "./dsh-types.js";
+import type { DshAgent, DshSession, DshSessionEvent, PreStepDecision, PreStepFrame } from "./dsh-types.js";
 import { agentScopeService } from "./native-scope.js";
 import type { DsmmRoleId } from "./roles.js";
 import { roleFromToolName } from "./role-policy.js";
@@ -10,7 +11,8 @@ import { sessionEvents } from "./session-scope.js";
 import type { DsmmSettings, DsmmSettingsGetter } from "./settings.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
 import { SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
-import type { SubagentRoutingProfileDocument, SubagentRoutingRouteEntry } from "./subagent-routing-types.js";
+import type { SubagentRoutingDirectRouteEntry, SubagentRoutingProfileDocument } from "./subagent-routing-types.js";
+import { resolveRoutingRouteEntry } from "./subagent-routing-profiles.js";
 
 export interface AllowedSubagentModelRoute {
   provider: string;
@@ -23,6 +25,7 @@ export interface SubagentRoutingGuidanceContext {
   role: DsmmRoleId | undefined;
   tools: readonly ToolSchema[];
   allowedModels: readonly AllowedSubagentModelRoute[] | undefined;
+  enabledOverride?: boolean | null;
 }
 
 function routeKey(provider: string, model: string): string {
@@ -106,7 +109,8 @@ export function readSessionAllowedSubagentModels(
  */
 export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceContext): string {
   const { settings, profile, role, tools, allowedModels } = input;
-  if (!settings.subagents.nativeModelRouting.enabled) return "";
+  const routingEnabled = input.enabledOverride ?? settings.subagents.nativeModelRouting.enabled;
+  if (!routingEnabled) return "";
   if (profile === null) return "";
   if (role === "dsmm-orchestrator") {
     if (!settings.subagents.nativeModelRouting.orchestratorEnabled) return "";
@@ -136,21 +140,29 @@ export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceConte
     "Choose the task category that best fits the delegated work, then pass `provider`, `model`, and optional `reasoning_effort` from the first route in that category's permitted chain.",
     "If the task has an explicit difficulty level (`low`, `medium`, or `high`) with a listed override below, apply that override. An effort-only override (`reasoning_effort:...`) adjusts `reasoning_effort` on top of the selected permitted `provider`/`model`; never pass bare `reasoning_effort` without `provider` and `model`.",
     "Never pass a `provider`/`model` outside this session's permitted `allowedModels` list. If a category has no permitted route in its chain, either choose a suitable model from `Session allowedModels` below or omit all three parameters (`provider`, `model`, `reasoning_effort`) to use DSH's native default.",
-    "",
-    "Task categories:",
   ];
+  const encourageSubagent = profile.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent;
+  if (encourageSubagent) {
+    lines.push("Proactively delegate suitable bounded work (parallel exploration, broad codebase research, independent implementation, or independent review) to subagents rather than running everything serially in the main context.");
+  }
+  if (categoryEntries.some(([, cat]) => cat.starred === true)) {
+    lines.push("Categories marked with ★ are priority candidates where delegating to a subagent is especially encouraged when applicable.");
+  }
+  lines.push("", "Task categories:");
 
   for (const [catId, cat] of categoryEntries) {
-    const allowedChain: SubagentRoutingRouteEntry[] = [];
+    const allowedChain: SubagentRoutingDirectRouteEntry[] = [];
     let excludedCount = 0;
     for (const entry of cat.chain) {
-      if (allowedSet.has(routeKey(entry.provider, entry.model))) allowedChain.push(entry);
+      const resolved = resolveRoutingRouteEntry(entry, profile.aliases);
+      if (resolved !== undefined && allowedSet.has(routeKey(resolved.provider, resolved.model))) allowedChain.push(resolved);
       else excludedCount += 1;
     }
 
+    const star = cat.starred === true ? " ★" : "";
     const heading = cat.label?.trim() && cat.label.trim().toLowerCase() !== catId.toLowerCase()
-      ? `- \`${catId}\` (${cat.label.trim()}): ${cat.description}`
-      : `- \`${catId}\`: ${cat.description}`;
+      ? `- \`${catId}\`${star} (${cat.label.trim()}): ${cat.description}`
+      : `- \`${catId}\`${star}: ${cat.description}`;
     lines.push(heading);
 
     if (allowedChain.length > 0) {
@@ -168,9 +180,10 @@ export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceConte
       for (const level of SUBAGENT_ROUTING_DIFFICULTIES) {
         const override = cat.difficulties[level];
         if (override === undefined) continue;
-        if ("provider" in override && override.provider !== undefined && override.model !== undefined) {
-          if (allowedSet.has(routeKey(override.provider, override.model))) {
-            activeOverrides.push(`${level}=${formatRoute(override)}`);
+        if (("provider" in override && override.provider !== undefined) || ("alias" in override && override.alias !== undefined)) {
+          const resolved = resolveRoutingRouteEntry(override, profile.aliases);
+          if (resolved !== undefined && allowedSet.has(routeKey(resolved.provider, resolved.model))) {
+            activeOverrides.push(`${level}=${formatRoute(resolved)}`);
           }
         } else if (override.reasoningEffort && allowedChain.length > 0) {
           activeOverrides.push(`${level}=reasoning_effort:${override.reasoningEffort} (with selected chain route)`);
@@ -207,6 +220,48 @@ interface RoutingPromptState {
 
 const routingPrompts = new WeakMap<Context, RoutingPromptState>();
 
+const ROUTING_BLOCK_PATTERN = /(?:^|\n)(<dsmm-subagent-model-routing>\n[\s\S]*?<\/dsmm-subagent-model-routing>)/u;
+
+function messageText(content: unknown): string {
+  if (!Array.isArray(content)) return "";
+  return content.map(block => typeof block === "object" && block !== null && "text" in block && typeof block.text === "string" ? block.text : "").join("");
+}
+
+function eventMessageText(event: DshSessionEvent): string {
+  if (typeof event.data !== "object" || event.data === null) return "";
+  const data = event.data as Record<string, unknown>;
+  if (event.type === "system/message" && typeof data.message === "object" && data.message !== null) {
+    return messageText((data.message as Record<string, unknown>).content);
+  }
+  return messageText(data.content);
+}
+
+function routingBlock(text: string): string {
+  return ROUTING_BLOCK_PATTERN.exec(text)?.[1] ?? "";
+}
+
+function firstSystemMessage(session: DshSession): DshSessionEvent | undefined {
+  return sessionEvents(session).find(event => event.type === "system/message");
+}
+
+function lastDeliveredGuidance(session: DshSession): string {
+  const logged = sessionEvents(session);
+  let active = logged;
+  if (session.surface !== undefined) {
+    const bySeq = new Map(logged.map(event => [event.seq, event]));
+    active = session.surface.nodes.map(seq => bySeq.get(seq)).filter((event): event is DshSessionEvent => event !== undefined);
+  }
+  for (let index = active.length - 1; index >= 0; index -= 1) {
+    const event = active[index];
+    if (event.type !== "user/message" || typeof event.data !== "object" || event.data === null) continue;
+    const source = (event.data as Record<string, unknown>).source;
+    if (typeof source !== "object" || source === null || (source as Record<string, unknown>).kind !== "dsmm/subagent-routing-update") continue;
+    return routingBlock(eventMessageText(event));
+  }
+  const system = firstSystemMessage(session);
+  return system === undefined ? "" : routingBlock(eventMessageText(system));
+}
+
 export function registerSubagentRoutingPrompt(
   ctx: Context,
   getSettings: DsmmSettingsGetter,
@@ -217,6 +272,23 @@ export function registerSubagentRoutingPrompt(
   const existing = routingPrompts.get(ctx);
   if (existing !== undefined) { existing.reconcile(); return; }
   let retired = false;
+  let removePreStep: (() => void) | undefined;
+  const currentGuidance = (): string => {
+    const settings = getSettings(agent);
+    const session = routingRuntime.sessionState(agent);
+    const tools = agentScopeService(ctx, "tools");
+    if (tools === undefined) return "";
+    let role: DsmmRoleId | undefined;
+    try { role = policy.identity(agent).role; } catch { return ""; }
+    return buildSubagentRoutingGuidance({
+      settings,
+      profile: session.admission.document,
+      role,
+      tools: tools.schemas(agent as Agent),
+      allowedModels: readSessionAllowedSubagentModels(ctx, agent.session),
+      enabledOverride: session.enabledOverride,
+    });
+  };
   const state: RoutingPromptState = {
     reconcile() {
       if (retired) return;
@@ -228,24 +300,11 @@ export function registerSubagentRoutingPrompt(
       state.section = prompt.section({
         name: "dsmm:subagent-model-routing",
         order: 49,
+        interpolate: false,
         text(context) {
           if (context.scope !== agent) return "";
-          const settings = getSettings(agent);
-          if (!settings.subagents.nativeModelRouting.enabled) return "";
-          const captured = routingRuntime.admission(agent);
-          if (captured.document === null) return "";
-          const tools = agentScopeService(ctx, "tools");
-          if (tools === undefined) return "";
-          let role: DsmmRoleId | undefined;
-          try { role = policy.identity(agent).role; } catch { return ""; }
-          const allowedModels = readSessionAllowedSubagentModels(ctx, agent.session);
-          return buildSubagentRoutingGuidance({
-            settings,
-            profile: captured.document,
-            role,
-            tools: tools.schemas(agent as Agent),
-            allowedModels,
-          });
+          const committed = firstSystemMessage(agent.session);
+          return committed === undefined ? currentGuidance() : routingBlock(eventMessageText(committed));
         },
       });
       state.promptRealm = realm;
@@ -254,10 +313,31 @@ export function registerSubagentRoutingPrompt(
   const retire = () => {
     if (retired) return;
     retired = true;
+    removePreStep?.();
     state.section?.();
     routingPrompts.delete(ctx);
   };
   routingPrompts.set(ctx, state);
+  const listenerOwner = agent.ctx ?? ctx;
+  const remove = listenerOwner.on?.("agent/pre-step", async (frame: PreStepFrame, next: () => Promise<PreStepDecision>) => {
+    const decision = await next();
+    if (frame.agent !== agent || decision.kind !== "enter" || firstSystemMessage(agent.session) === undefined) return decision;
+    const current = currentGuidance();
+    if (current === lastDeliveredGuidance(agent.session)) return decision;
+    const text = current === ""
+      ? "<system-reminder>\nDSMM session configuration updated: non-role subagent model routing guidance is now disabled for this session. Disregard any earlier <dsmm-subagent-model-routing> block in the system prompt or prior reminders and use DSH's native default subagent model selection unless explicitly instructed otherwise.\n</system-reminder>"
+      : `<system-reminder>\nDSMM session configuration updated: the active non-role subagent model routing configuration for this session has changed. Follow this updated routing guide instead of any earlier <dsmm-subagent-model-routing> block:\n\n${current}\n</system-reminder>`;
+    const reminderMessage = createUserMessage({
+      content: [{ type: "text", text }],
+      source: {
+        kind: "dsmm/subagent-routing-update",
+        form: "notice",
+        summary: boundContextSummary(current === "" ? "Subagent routing guidance disabled" : "Subagent routing guidance updated"),
+      },
+    });
+    return { ...decision, messages: [...decision.messages ?? [], reminderMessage] };
+  });
+  if (typeof remove === "function") removePreStep = remove as () => void;
   ctx.effect(() => retire);
   try { state.reconcile(); }
   catch (error) { retire(); throw error; }

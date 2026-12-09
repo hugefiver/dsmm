@@ -95,7 +95,8 @@ export function createDsmmTuiSettingsSection(namespace: string): TuiSettingsSect
       { ...select(["workflow", "policy"], "Workflow policy", ["risk-based", "legacy"], { zh: "工作流策略" }), group: "deployment" },
       { ...select(["subagents", "toolTopology"], "Subagent tool topology", ["per-role", "parameterized"], { zh: "子 Agent 工具拓扑" }), group: "deployment" },
       { ...boolean(["subagents", "nativeModelRouting", "enabled"], "Native subagent routing", { zh: "原生子 Agent 模型路由" }), group: "deployment" },
-      { ...boolean(["subagents", "nativeModelRouting", "orchestratorEnabled"], "Orchestrator native routing", { zh: "Orchestrator 原生路由" }), group: "deployment" }
+      { ...boolean(["subagents", "nativeModelRouting", "orchestratorEnabled"], "Orchestrator native routing", { zh: "Orchestrator 原生路由" }), group: "deployment" },
+      { ...boolean(["subagents", "nativeModelRouting", "encourageSubagent"], "Encourage subagent delegation", { zh: "鼓励使用子 Agent" }), group: "deployment" }
     ]
   };
 }

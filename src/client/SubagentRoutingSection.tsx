@@ -9,58 +9,167 @@ import type {
   SubagentRoutingController,
   SubagentRoutingViewSnapshot,
 } from "./subagent-routing-controller.js";
-import { parseStructuredRoutingDocument } from "./subagent-routing-structured.js";
+import { parseStructuredRoutingDocument, isAliasRouteEntry, isDirectRouteEntry } from "./subagent-routing-structured.js";
 import { SUBAGENT_ROUTING_DIFFICULTIES } from "../subagent-routing-types.js";
-import type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingRouteEntry } from "../subagent-routing-types.js";
+import type {
+  SubagentRoutingCategory,
+  SubagentRoutingDifficulty,
+  SubagentRoutingDirectRouteEntry,
+  SubagentRoutingRouteEntry,
+} from "../subagent-routing-types.js";
 
 export type SubagentRoutingInjected = SubagentRoutingActions & { hooks: { routing: SubagentRoutingController["store"] } };
 export type SubagentRoutingSectionProps = InjectFace<SubagentRoutingInjected> & PropsLocale<"settings.dsmm-subagent-routing-profiles">;
 
 type TFunc = SubagentRoutingSectionProps["t"];
 
+function resolveEfforts(
+  catalog: ModelCatalog | null,
+  route: SubagentRoutingDirectRouteEntry | undefined,
+) {
+  if (catalog === null || route === undefined) return [];
+  const group = catalog.groups.find(candidate => candidate.id === route.provider);
+  const model = group?.models.find(candidate => candidate.id === route.model);
+  return model?.reasoning?.efforts ?? [];
+}
+
+function AliasSelector(props: {
+  id: string;
+  value: string;
+  aliases: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>;
+  disabled: boolean;
+  t: TFunc;
+  onChange: (aliasId: string) => void;
+}) {
+  const { id, value, aliases, disabled, t, onChange } = props;
+  const aliasEntries = Object.entries(aliases);
+  if (aliasEntries.length === 0) {
+    return (
+      <>
+        <Input
+          id={id}
+          className="dsmm-input"
+          disabled={disabled}
+          value={value}
+          placeholder={t("aliasIdPlaceholder")}
+          onChange={event => onChange(event.currentTarget.value)}
+        />
+        <p className="dsmm-hint">{t("noAliasesDefinedHint")}</p>
+      </>
+    );
+  }
+  const missingCurrent = value !== "" && !Object.hasOwn(aliases, value);
+  return (
+    <select
+      id={id}
+      className="dsmm-input"
+      disabled={disabled}
+      value={value}
+      onChange={event => onChange(event.currentTarget.value)}
+    >
+      {value === "" && <option value="">{t("chooseAlias")}</option>}
+      {missingCurrent && <option value={value}>{`${value} (${t("aliasMissing")})`}</option>}
+      {aliasEntries.map(([aliasId, target]) => (
+        <option key={aliasId} value={aliasId}>
+          {`${aliasId} -> ${target.provider}/${target.model}`}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 function RouteRow(props: {
   idPrefix: string;
   route: SubagentRoutingRouteEntry;
+  aliases: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>;
   catalog: ModelCatalog | null;
   disabled: boolean;
   t: TFunc;
+  onChangeMode?: (mode: "direct" | "alias") => void;
   onChangeRoute: (provider: string, model: string) => void;
+  onChangeAlias?: (aliasId: string) => void;
   onChangeEffort: (effort: string | undefined) => void;
   onMoveUp?: () => void;
   onMoveDown?: () => void;
   onRemove?: () => void;
 }) {
-  const { idPrefix, route, catalog, disabled, t, onChangeRoute, onChangeEffort, onMoveUp, onMoveDown, onRemove } = props;
+  const {
+    idPrefix,
+    route,
+    aliases,
+    catalog,
+    disabled,
+    t,
+    onChangeMode,
+    onChangeRoute,
+    onChangeAlias,
+    onChangeEffort,
+    onMoveUp,
+    onMoveDown,
+    onRemove,
+  } = props;
   const providers = catalog?.groups ?? [];
-  const group = providers.find(candidate => candidate.id === route.provider);
-  const model = group?.models.find(candidate => candidate.id === route.model);
-  const efforts = model?.reasoning?.efforts ?? [];
+  const isAlias = isAliasRouteEntry(route);
+  const directTarget = isAlias ? aliases[route.alias] : route;
+  const group = isAlias ? undefined : providers.find(candidate => candidate.id === route.provider);
+  const efforts = resolveEfforts(catalog, directTarget);
 
   return (
     <div className="dsmm-route-fields">
-      <div className="dsmm-field">
-        <label htmlFor={`${idPrefix}-provider`}>{t("provider")}</label>
-        <EditableChoice
-          id={`${idPrefix}-provider`}
-          label={t("provider")}
-          value={route.provider}
-          options={providers}
-          disabled={disabled}
-          onChange={provider => onChangeRoute(provider, route.model)}
-          onSelect={provider => onChangeRoute(provider, "")}
-        />
-      </div>
-      <div className="dsmm-field">
-        <label htmlFor={`${idPrefix}-model`}>{t("model")}</label>
-        <EditableChoice
-          id={`${idPrefix}-model`}
-          label={t("model")}
-          value={route.model}
-          options={group?.models ?? []}
-          disabled={disabled}
-          onChange={modelId => onChangeRoute(route.provider, modelId)}
-        />
-      </div>
+      {onChangeMode && (
+        <div className="dsmm-field dsmm-route-mode-field">
+          <label htmlFor={`${idPrefix}-mode`}>{t("routeMode")}</label>
+          <select
+            id={`${idPrefix}-mode`}
+            className="dsmm-input"
+            disabled={disabled}
+            value={isAlias ? "alias" : "direct"}
+            onChange={event => onChangeMode(event.currentTarget.value as "direct" | "alias")}
+          >
+            <option value="direct">{t("routeModeDirect")}</option>
+            <option value="alias">{t("routeModeAlias")}</option>
+          </select>
+        </div>
+      )}
+      {isAlias ? (
+        <div className="dsmm-field">
+          <label htmlFor={`${idPrefix}-alias`}>{t("aliasSelect")}</label>
+          <AliasSelector
+            id={`${idPrefix}-alias`}
+            value={route.alias}
+            aliases={aliases}
+            disabled={disabled}
+            t={t}
+            onChange={aliasId => onChangeAlias?.(aliasId)}
+          />
+        </div>
+      ) : (
+        <>
+          <div className="dsmm-field">
+            <label htmlFor={`${idPrefix}-provider`}>{t("provider")}</label>
+            <EditableChoice
+              id={`${idPrefix}-provider`}
+              label={t("provider")}
+              value={route.provider}
+              options={providers}
+              disabled={disabled}
+              onChange={provider => onChangeRoute(provider, route.model)}
+              onSelect={provider => onChangeRoute(provider, "")}
+            />
+          </div>
+          <div className="dsmm-field">
+            <label htmlFor={`${idPrefix}-model`}>{t("model")}</label>
+            <EditableChoice
+              id={`${idPrefix}-model`}
+              label={t("model")}
+              value={route.model}
+              options={group?.models ?? []}
+              disabled={disabled}
+              onChange={modelId => onChangeRoute(route.provider, modelId)}
+            />
+          </div>
+        </>
+      )}
       <div className="dsmm-field">
         <label htmlFor={`${idPrefix}-effort`}>{t("reasoningEffort")}</label>
         <EditableChoice
@@ -94,24 +203,52 @@ function CategoryCard(props: {
   prefix: string;
   categoryId: string;
   category: SubagentRoutingCategory;
+  aliases: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>;
   canRemove: boolean;
   catalog: ModelCatalog | null;
   disabled: boolean;
   actions: SubagentRoutingActions;
   t: TFunc;
 }) {
-  const { prefix, categoryId, category, canRemove, catalog, disabled, actions, t } = props;
+  const { prefix, categoryId, category, aliases, canRemove, catalog, disabled, actions, t } = props;
   const catPrefix = `${prefix}-cat-${categoryId}`;
   const firstRoute = category.chain[0];
-  const firstGroup = catalog?.groups.find(group => group.id === firstRoute?.provider);
-  const firstModel = firstGroup?.models.find(model => model.id === firstRoute?.model);
-  const defaultEfforts = firstModel?.reasoning?.efforts ?? [];
+  const resolvedFirst = firstRoute === undefined
+    ? undefined
+    : isAliasRouteEntry(firstRoute)
+      ? aliases[firstRoute.alias]
+      : firstRoute;
+  const defaultEfforts = resolveEfforts(catalog, resolvedFirst);
+  const starred = category.starred === true;
 
   return (
-    <fieldset data-dsmm-routing-category={categoryId}>
-      <legend>
+    <fieldset
+      data-dsmm-routing-category={categoryId}
+      className={starred ? "dsmm-category-card is-starred" : "dsmm-category-card"}
+    >
+      <legend className="dsmm-category-legend">
+        <button
+          type="button"
+          className={`dsmm-star-toggle${starred ? " is-starred" : ""}`}
+          disabled={disabled}
+          aria-pressed={starred}
+          aria-label={t(starred ? "unstarCategory" : "starCategory", { id: categoryId })}
+          title={t(starred ? "unstarCategory" : "starCategory", { id: categoryId })}
+          onClick={() => actions.toggleCategoryStarred(categoryId)}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            <path
+              d="M8 1.5l1.95 3.95 4.36.63-3.15 3.07.74 4.35L8 11.45 4.1 13.5l.74-4.35L1.69 6.08l4.36-.63L8 1.5z"
+              fill={starred ? "currentColor" : "none"}
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </button>
         <code>{categoryId}</code>
-        {category.label?.trim() ? ` · ${category.label.trim()}` : ""}
+        {category.label?.trim() ? <span>{` · ${category.label.trim()}`}</span> : null}
+        {starred && <span className="dsmm-starred-badge">{t("categoryStarredTag")}</span>}
       </legend>
 
       <div className="dsmm-route-fields">
@@ -151,10 +288,13 @@ function CategoryCard(props: {
               key={`${catPrefix}-chain-${idx}`}
               idPrefix={`${catPrefix}-chain-${idx}`}
               route={route}
+              aliases={aliases}
               catalog={catalog}
               disabled={disabled}
               t={t}
+              onChangeMode={mode => actions.setChainRouteMode(categoryId, idx, mode)}
               onChangeRoute={(provider, model) => actions.editChainRoute(categoryId, idx, provider, model)}
+              onChangeAlias={aliasId => actions.editChainRouteAlias(categoryId, idx, aliasId)}
               onChangeEffort={effort => actions.editPath(["categories", categoryId, "chain", idx, "reasoningEffort"], effort)}
               onMoveUp={idx > 0 ? () => actions.moveChainRoute(categoryId, idx, idx - 1) : undefined}
               onMoveDown={idx + 1 < category.chain.length ? () => actions.moveChainRoute(categoryId, idx, idx + 1) : undefined}
@@ -181,9 +321,11 @@ function CategoryCard(props: {
             const override = category.difficulties?.[level];
             const mode: DifficultyOverrideMode = override === undefined
               ? "unset"
-              : "provider" in override && override.provider !== undefined
-                ? "route"
-                : "effort";
+              : isAliasRouteEntry(override)
+                ? "alias"
+                : isDirectRouteEntry(override)
+                  ? "route"
+                  : "effort";
             const diffPrefix = `${catPrefix}-diff-${level}`;
             return (
               <div key={level} className="dsmm-field">
@@ -198,6 +340,7 @@ function CategoryCard(props: {
                   <option value="unset">{t("difficultyModeUnset")}</option>
                   <option value="effort">{t("difficultyModeEffort")}</option>
                   <option value="route">{t("difficultyModeRoute")}</option>
+                  <option value="alias">{t("difficultyModeAlias")}</option>
                 </select>
                 {mode === "effort" && override !== undefined && (
                   <EditableChoice
@@ -210,14 +353,28 @@ function CategoryCard(props: {
                     onChange={effort => actions.editPath(["categories", categoryId, "difficulties", level, "reasoningEffort"], effort)}
                   />
                 )}
-                {mode === "route" && override !== undefined && "provider" in override && override.provider !== undefined && override.model !== undefined && (
+                {mode === "route" && override !== undefined && isDirectRouteEntry(override) && (
                   <RouteRow
                     idPrefix={diffPrefix}
-                    route={{ provider: override.provider, model: override.model, reasoningEffort: override.reasoningEffort }}
+                    route={override}
+                    aliases={aliases}
                     catalog={catalog}
                     disabled={disabled}
                     t={t}
                     onChangeRoute={(provider, model) => actions.editDifficultyRoute(categoryId, level, provider, model)}
+                    onChangeEffort={effort => actions.editPath(["categories", categoryId, "difficulties", level, "reasoningEffort"], effort)}
+                  />
+                )}
+                {mode === "alias" && override !== undefined && isAliasRouteEntry(override) && (
+                  <RouteRow
+                    idPrefix={diffPrefix}
+                    route={override}
+                    aliases={aliases}
+                    catalog={catalog}
+                    disabled={disabled}
+                    t={t}
+                    onChangeRoute={(provider, model) => actions.editDifficultyRoute(categoryId, level, provider, model)}
+                    onChangeAlias={aliasId => actions.editDifficultyAlias(categoryId, level, aliasId)}
                     onChangeEffort={effort => actions.editPath(["categories", categoryId, "difficulties", level, "reasoningEffort"], effort)}
                   />
                 )}
@@ -238,6 +395,8 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
   const [newCatLabel, setNewCatLabel] = useState("");
   const [newCatDesc, setNewCatDesc] = useState("");
   const [catError, setCatError] = useState(false);
+  const [newAliasId, setNewAliasId] = useState("");
+  const [aliasError, setAliasError] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const snapshot = state.snapshot;
@@ -284,6 +443,19 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
     }
   };
 
+  const handleAddAlias = () => {
+    const firstGroup = state.catalog?.groups.find(group => group.models.length > 0);
+    const ok = props.addAlias(newAliasId, firstGroup?.id ?? "", firstGroup?.models[0]?.id ?? "");
+    if (ok) {
+      setNewAliasId("");
+      setAliasError(false);
+    } else {
+      setAliasError(true);
+    }
+  };
+
+  const aliases = doc?.aliases ?? {};
+  const aliasEntries = Object.entries(aliases);
   const categoryEntries = doc ? Object.entries(doc.categories) : [];
 
   return (
@@ -311,6 +483,14 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
             <span className="dsmm-summary-label">{t("orchestratorStatusLabel")}</span>
             <span className="dsmm-summary-val">
               {snapshot.orchestratorEnabled ? t("orchestratorStatusOn") : t("orchestratorStatusOff")}
+            </span>
+          </div>
+        )}
+        {snapshot?.encourageSubagent !== undefined && (
+          <div className="dsmm-summary-row">
+            <span className="dsmm-summary-label">{t("encourageStatusLabel")}</span>
+            <span className="dsmm-summary-val">
+              {snapshot.encourageSubagent ? t("encourageStatusOn") : t("encourageStatusOff")}
             </span>
           </div>
         )}
@@ -470,6 +650,28 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
                     }}
                   />
                 </div>
+                <div className="dsmm-field">
+                  <label htmlFor={`${prefix}-encourage`}>{t("encourageSubagentLabel")}</label>
+                  <select
+                    id={`${prefix}-encourage`}
+                    className="dsmm-input"
+                    disabled={editorDisabled}
+                    value={doc.encourageSubagent === undefined ? "inherit" : doc.encourageSubagent ? "on" : "off"}
+                    onChange={event => {
+                      const val = event.currentTarget.value;
+                      props.setEncourageSubagent(val === "inherit" ? undefined : val === "on");
+                    }}
+                  >
+                    <option value="inherit">
+                      {snapshot?.encourageSubagent === undefined
+                        ? t("encourageModeInherit")
+                        : t("encourageModeInheritWith", { status: snapshot.encourageSubagent ? t("encourageStatusOn") : t("encourageStatusOff") })}
+                    </option>
+                    <option value="on">{t("encourageModeOn")}</option>
+                    <option value="off">{t("encourageModeOff")}</option>
+                  </select>
+                  <p className="dsmm-hint">{t("encourageSubagentHint")}</p>
+                </div>
               </>
             )}
           </div>
@@ -480,6 +682,50 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
             <p role="alert">{t("rawInvalidNotice")}</p>
           ) : (
             <div className="dsmm-structured">
+              <fieldset className="dsmm-routing-aliases" data-dsmm-routing-aliases>
+                <legend>{t("aliasesHeading")}</legend>
+                <p className="dsmm-hint">{t("aliasesHint")}</p>
+                {aliasEntries.length === 0 ? (
+                  <p className="dsmm-hint">{t("aliasesEmpty")}</p>
+                ) : (
+                  aliasEntries.map(([aliasId, entry]) => (
+                    <div key={aliasId} className="dsmm-alias-row" data-dsmm-routing-alias={aliasId}>
+                      <div className="dsmm-alias-header">
+                        <code>{aliasId}</code>
+                      </div>
+                      <RouteRow
+                        idPrefix={`${prefix}-alias-${aliasId}`}
+                        route={entry}
+                        aliases={aliases}
+                        catalog={state.catalog}
+                        disabled={editorDisabled}
+                        t={t}
+                        onChangeRoute={(provider, model) => props.editAlias(aliasId, provider, model)}
+                        onChangeEffort={effort => props.editAliasEffort(aliasId, effort)}
+                        onRemove={() => props.removeAlias(aliasId)}
+                      />
+                    </div>
+                  ))
+                )}
+                <div className="dsmm-alias-add-row">
+                  <div className="dsmm-field">
+                    <label htmlFor={`${prefix}-new-alias-id`}>{t("newAliasId")}</label>
+                    <Input
+                      id={`${prefix}-new-alias-id`}
+                      className="dsmm-input"
+                      disabled={editorDisabled}
+                      value={newAliasId}
+                      placeholder={t("newAliasIdPlaceholder")}
+                      onChange={event => { setNewAliasId(event.currentTarget.value); setAliasError(false); }}
+                    />
+                  </div>
+                  <Button type="button" size="sm" variant="outline" disabled={editorDisabled} onClick={handleAddAlias}>
+                    {t("addAlias")}
+                  </Button>
+                </div>
+                {aliasError && <p role="alert">{t("invalidAliasId")}</p>}
+              </fieldset>
+
               <h3>{t("categoriesHeading")}</h3>
               <p className="dsmm-hint">{t("categoriesHint")}</p>
 
@@ -489,6 +735,7 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
                   prefix={prefix}
                   categoryId={catId}
                   category={category}
+                  aliases={aliases}
                   canRemove={categoryEntries.length > 1}
                   catalog={state.catalog}
                   disabled={editorDisabled}

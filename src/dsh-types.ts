@@ -23,6 +23,7 @@ export interface DshSession {
   inheritedEventCount?: number;
   events?: readonly DshSessionEvent[];
   snapshotEvents?(): readonly DshSessionEvent[];
+  readonly surface?: { readonly nodes: readonly number[] };
   header?: DshSessionHeader;
   requestHeader?(): DshEpochHeader | undefined;
   append(type: "deepwork/mode", payload: { active: boolean }): unknown | Promise<unknown>;

@@ -17,6 +17,8 @@ import type { ReactElement } from "react";
 import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import type { MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ProfilesActions, ProfilesViewSnapshot } from "../src/client/controller.js";
+import type { SubagentRoutingViewSnapshot } from "../src/client/subagent-routing-controller.js";
+import type { SubagentRoutingSessionProfileScope } from "../src/subagent-routing-types.js";
 import type { DsmmProfilesRemote } from "../src/profile-remote.js";
 import type { ProfileSnapshot, SessionProfileSnapshot, SessionProfileSelectRequest } from "../src/profile-types.js";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
@@ -113,7 +115,17 @@ async function settle(controller: ProfilesController) {
   assert.equal(controller.store.getSnapshot().sessionBusy, null);
 }
 
-type HeaderInput = ProfilesActions & { sessionId?: string; readProfileView(): ProfilesViewSnapshot; useProfiles(selector: (value: ProfilesViewSnapshot) => ProfilesViewSnapshot): ProfilesViewSnapshot; t: PropsLocale<"settings.dsmm-profiles">["t"] };
+type HeaderInput = ProfilesActions & {
+  sessionId?: string;
+  readProfileView(): ProfilesViewSnapshot;
+  useProfiles(selector: (value: ProfilesViewSnapshot) => ProfilesViewSnapshot): ProfilesViewSnapshot;
+  useRouting?(selector: (value: SubagentRoutingViewSnapshot | null) => SubagentRoutingViewSnapshot | null): SubagentRoutingViewSnapshot | null;
+  readRoutingView?(): SubagentRoutingViewSnapshot | null;
+  setRoutingEnabled?(enabled: boolean | null): Promise<void>;
+  setRoutingProfile?(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void>;
+  refreshRouting?(): Promise<void>;
+  t: PropsLocale<"settings.dsmm-profiles">["t"];
+};
 type HeaderComponent = (props: HeaderInput) => unknown;
 function NativeProfileMenu() { throw new Error("Tree contract only; native Menu browser behavior is verified separately"); }
 function NativeProfileButton() { throw new Error("Tree contract only; native Button is not rendered in this fixture"); }
@@ -397,7 +409,7 @@ test("the same root menu enables on an owned blank binding and rejects a retaine
 });
 function headerMenu(tree: unknown) {
   const menu = elements(tree).find((element) => element.type === NativeProfileMenu); assert.ok(menu);
-  return menu as ReactElement<{ selectedId: string; items: MenuEntry[]; footer: { id: string; disabled?: boolean }[]; onSelect(id: string): void; onClose(): void }>;
+  return menu as ReactElement<{ selectedId: string; selectedIds?: readonly string[]; items: MenuEntry[]; footer: { id: string; disabled?: boolean }[]; onSelect(id: string): void; onClose(): void }>;
 }
 function menuRowDisabled(tree: unknown, id = "p"): boolean {
   const entry = headerMenu(tree).props.items.find((entry) => entry.id === id && !("type" in entry)); assert.ok(entry);
@@ -1713,6 +1725,136 @@ test("unmounted numeric drafts synchronize changed source paths and preserve unr
     assert.equal(f.controller.store.getSnapshot().invalidFields.length, 0);
     await f.controller.save();
     assert.equal(f.calls.filter(call => call === "save").length, 1);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
+test("header menu integrates per-session native subagent routing controls with selectedIds and stale-view guards", async () => {
+  const component = await nativeHeaderComponent();
+  const f = fixture();
+  const calls: string[] = [];
+  const makeRoutingState = (overrides: Partial<SubagentRoutingViewSnapshot> = {}): SubagentRoutingViewSnapshot => ({
+    snapshot: {
+      profiles: [{ id: "r1", label: "Fast Routing", revision }, { id: "r2", label: "Heavy Routing", revision: otherRevision }],
+      selectedId: "r1",
+      appliedRevision: revision,
+      selectionRevision: revision,
+      routingEnabled: true,
+      orchestratorEnabled: true,
+      encourageSubagent: false,
+    },
+    editor: null,
+    dirty: false,
+    busy: null,
+    issue: null,
+    notice: null,
+    pendingEditor: null,
+    catalog: null,
+    catalogBusy: false,
+    catalogUnavailable: false,
+    editorEpoch: 0,
+    currentSessionId: "routing-session",
+    session: {
+      sessionId: "routing-session",
+      enabled: true,
+      enabledOverride: null,
+      defaultEnabled: true,
+      profileId: "r1",
+      profileLabel: "Fast Routing",
+      appliedRevision: revision,
+      profileScope: "inherit",
+      defaultProfileId: "r1",
+      encourageSubagent: false,
+      revision: "routing-rev-1",
+      canModify: true,
+    },
+    sessionBusy: null,
+    sessionIssue: null,
+    sessionViewEpoch: 1,
+    ...overrides,
+  });
+
+  try {
+    await f.controller.refresh();
+    f.controller.setSession("routing-session");
+    await settle(f.controller);
+
+    let liveRouting: SubagentRoutingViewSnapshot | null = makeRoutingState();
+    const render = (state: SubagentRoutingViewSnapshot | null = liveRouting) => component({
+      ...f.controller.actions,
+      readProfileView: f.controller.store.getSnapshot,
+      useProfiles: select => select(f.controller.store.getSnapshot()),
+      useRouting: select => select(state),
+      readRoutingView: () => liveRouting,
+      setRoutingEnabled: async enabled => { calls.push(`enabled:${String(enabled)}`); },
+      setRoutingProfile: async (scope, profileId) => { calls.push(`profile:${scope}:${profileId ?? ""}`); },
+      refreshRouting: async () => { calls.push("refreshRouting"); },
+      t: translate,
+    });
+
+    const tree = render();
+    const nodes = elements(tree);
+    assert.equal(nodes.some(node => ["label", "select", "p", "details", "summary"].includes(String(node.type))), false);
+    const trigger = nodes.find(node => node.type === NativeProfileButton);
+    assert.ok(trigger);
+    assert.equal(trigger.props.children, undefined);
+    assert.equal(trigger.props["aria-label"], en.headerProfileLabel);
+    assert.equal(trigger.props["data-active-dot"], "true");
+
+    const menu = headerMenu(tree);
+    assert.equal(menu.props.selectedId, "__dsmm_captured_default__");
+    assert.deepEqual(Array.from(menu.props.selectedIds ?? []), ["@routing-profile:inherit"]);
+    assert.ok(menu.props.items.some(entry => entry.id === "@routing-toggle"));
+    assert.equal(menu.props.items.some(entry => entry.id === "@routing-toggle-inherit"), false);
+    assert.ok(menu.props.items.some(entry => entry.id === "@routing-profile:r1"));
+    assert.ok(menu.props.items.some(entry => entry.id === "@routing-profile:r2"));
+    assert.equal(menuRowDisabled(tree, "@routing-toggle"), false);
+    assert.equal(menuRowDisabled(tree, "@routing-profile:r2"), false);
+
+    menu.props.onSelect("@routing-toggle");
+    menu.props.onSelect("@routing-profile:r2");
+    menu.props.onSelect("@routing-profile:none");
+    menu.props.onSelect("@routing-profile:inherit");
+    menu.props.onSelect("@refresh");
+    assert.deepEqual(calls, ["enabled:false", "profile:selected:r2", "profile:none:", "profile:inherit:", "refreshRouting"]);
+
+    // Explicit session override shows @routing-toggle-inherit and selects the chosen profile
+    calls.length = 0;
+    liveRouting = makeRoutingState({
+      sessionViewEpoch: 2,
+      session: {
+        ...makeRoutingState().session!,
+        enabled: false,
+        enabledOverride: false,
+        profileScope: "selected",
+        profileId: "r2",
+      },
+    });
+    // Stale menu rendered at epoch 1 must not dispatch after live view advances to epoch 2
+    menu.props.onSelect("@routing-toggle");
+    assert.deepEqual(calls, []);
+
+    const overrideTree = render();
+    const overrideMenu = headerMenu(overrideTree);
+    assert.deepEqual(Array.from(overrideMenu.props.selectedIds ?? []), ["@routing-profile:r2"]);
+    assert.ok(overrideMenu.props.items.some(entry => entry.id === "@routing-toggle-inherit"));
+    overrideMenu.props.onSelect("@routing-toggle");
+    overrideMenu.props.onSelect("@routing-toggle-inherit");
+    assert.deepEqual(calls, ["enabled:true", "enabled:null"]);
+
+    // Busy / read-only routing session disables routing actions
+    liveRouting = makeRoutingState({
+      sessionViewEpoch: 3,
+      session: {
+        ...makeRoutingState().session!,
+        canModify: false,
+        unavailableReason: "busy",
+      },
+    });
+    const busyTree = render();
+    assert.equal(menuRowDisabled(busyTree, "@routing-toggle"), true);
+    assert.equal(menuRowDisabled(busyTree, "@routing-profile:r1"), true);
   } finally {
     f.controller.dispose();
   }

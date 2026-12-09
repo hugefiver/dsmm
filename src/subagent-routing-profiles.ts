@@ -3,16 +3,37 @@ import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT, validateProfile
 import { diagnostic, diagnosticLocation, fieldLocation, inspectJsonDocument } from "./profile-diagnostics.js";
 import type { ProfileDiagnostic, ProfileDiagnosticCode } from "./profile-diagnostics.js";
 import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
-import type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingProfileDocument, SubagentRoutingRouteEntry } from "./subagent-routing-types.js";
+import type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingDirectRouteEntry, SubagentRoutingProfileDocument, SubagentRoutingRouteEntry } from "./subagent-routing-types.js";
 
 export const MAX_ROUTING_CATEGORIES = 32;
 export const MAX_ROUTING_CHAIN_LENGTH = 32;
+export const MAX_ROUTING_ALIASES = 32;
 const CATEGORY_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
 const PROVIDER_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,127}$/u;
 const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isSubagentRoutingCategoryId(value: unknown): value is string {
   return typeof value === "string" && CATEGORY_ID_PATTERN.test(value) && !UNSAFE_KEYS.has(value);
+}
+
+export function isSubagentRoutingAliasId(value: unknown): value is string {
+  return typeof value === "string" && CATEGORY_ID_PATTERN.test(value) && !UNSAFE_KEYS.has(value);
+}
+
+export function resolveRoutingRouteEntry(
+  entry: SubagentRoutingRouteEntry,
+  aliases?: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>,
+): SubagentRoutingDirectRouteEntry | undefined {
+  if (entry.alias === undefined) return entry;
+  const target = aliases?.[entry.alias];
+  if (target === undefined) return undefined;
+  return {
+    provider: target.provider,
+    model: target.model,
+    ...(entry.reasoningEffort ?? target.reasoningEffort) === undefined
+      ? {}
+      : { reasoningEffort: (entry.reasoningEffort ?? target.reasoningEffort)! },
+  };
 }
 
 export function createStarterSubagentRoutingProfile(id = "default", label = "Default Subagent Routing"): SubagentRoutingProfileDocument {
@@ -103,7 +124,14 @@ function normalizeBoundedText(value: unknown, field: string, path: readonly (str
   return value;
 }
 
-function normalizeRouteEntry(value: unknown, field: string, path: readonly (string | number)[]): SubagentRoutingRouteEntry {
+function normalizeReasoningEffort(row: Record<string, unknown>, field: string, path: readonly (string | number)[]): string | undefined {
+  if (!Object.hasOwn(row, "reasoningEffort")) return undefined;
+  const effort = normalizeBoundedText(row.reasoningEffort, field, [...path, "reasoningEffort"], 64).trim();
+  if (effort === "") fail("invalid-route", field, [...path, "reasoningEffort"], "reasoningEffort must be nonempty");
+  return effort;
+}
+
+function normalizeDirectRouteEntry(value: unknown, field: string, path: readonly (string | number)[]): SubagentRoutingDirectRouteEntry {
   const row = assertRecord(value, field, path);
   assertAllowedKeys(row, ["provider", "model", "reasoningEffort"], field, path);
   if (typeof row.provider !== "string" || !PROVIDER_PATTERN.test(row.provider.trim())) {
@@ -112,32 +140,56 @@ function normalizeRouteEntry(value: unknown, field: string, path: readonly (stri
   if (typeof row.model !== "string" || row.model.trim() === "" || row.model.length > 512 || row.model.includes("://") || /[\u0000-\u001F\u007F]/u.test(row.model)) {
     fail("invalid-route", field, [...path, "model"], "model must be a valid model identifier");
   }
-  const entry: SubagentRoutingRouteEntry = { provider: row.provider.trim(), model: row.model.trim() };
-  if (Object.hasOwn(row, "reasoningEffort")) {
-    const effort = normalizeBoundedText(row.reasoningEffort, field, [...path, "reasoningEffort"], 64).trim();
-    if (effort === "") fail("invalid-route", field, [...path, "reasoningEffort"], "reasoningEffort must be nonempty");
-    entry.reasoningEffort = effort;
-  }
-  return entry;
+  const effort = normalizeReasoningEffort(row, field, path);
+  return {
+    provider: row.provider.trim(),
+    model: row.model.trim(),
+    ...(effort === undefined ? {} : { reasoningEffort: effort }),
+  };
 }
 
-function normalizeDifficultyOverride(value: unknown, field: string, path: readonly (string | number)[]): SubagentRoutingDifficultyOverride {
+function normalizeRouteEntry(
+  value: unknown,
+  field: string,
+  path: readonly (string | number)[],
+  aliases: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>,
+): SubagentRoutingRouteEntry {
   const row = assertRecord(value, field, path);
+  if (!Object.hasOwn(row, "alias")) return normalizeDirectRouteEntry(row, field, path);
   if (Object.hasOwn(row, "provider") || Object.hasOwn(row, "model")) {
-    return normalizeRouteEntry(row, field, path);
+    fail("invalid-route", field, path, "alias cannot be combined with provider or model");
+  }
+  assertAllowedKeys(row, ["alias", "reasoningEffort"], field, path);
+  if (!isSubagentRoutingAliasId(row.alias)) {
+    fail("unsupported-value", field, [...path, "alias"], "alias must be a valid routing alias ID");
+  }
+  if (!Object.hasOwn(aliases, row.alias)) {
+    fail("unsupported-value", field, [...path, "alias"], `alias "${row.alias}" is not defined`);
+  }
+  const effort = normalizeReasoningEffort(row, field, path);
+  return { alias: row.alias, ...(effort === undefined ? {} : { reasoningEffort: effort }) };
+}
+
+function normalizeDifficultyOverride(
+  value: unknown,
+  field: string,
+  path: readonly (string | number)[],
+  aliases: Readonly<Record<string, SubagentRoutingDirectRouteEntry>>,
+): SubagentRoutingDifficultyOverride {
+  const row = assertRecord(value, field, path);
+  if (Object.hasOwn(row, "provider") || Object.hasOwn(row, "model") || Object.hasOwn(row, "alias")) {
+    return normalizeRouteEntry(row, field, path, aliases);
   }
   assertAllowedKeys(row, ["reasoningEffort"], field, path);
   if (!Object.hasOwn(row, "reasoningEffort")) {
-    fail("invalid-route", field, path, "specify either provider+model or reasoningEffort");
+    fail("invalid-route", field, path, "specify either provider+model, alias, or reasoningEffort");
   }
-  const effort = normalizeBoundedText(row.reasoningEffort, field, [...path, "reasoningEffort"], 64).trim();
-  if (effort === "") fail("invalid-route", field, [...path, "reasoningEffort"], "reasoningEffort must be nonempty");
-  return { reasoningEffort: effort };
+  return { reasoningEffort: normalizeReasoningEffort(row, field, path)! };
 }
 
 export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: string): SubagentRoutingProfileDocument {
   const doc = assertRecord(raw, "document", []);
-  assertAllowedKeys(doc, ["version", "id", "label", "notes", "categories"], "document", []);
+  assertAllowedKeys(doc, ["version", "id", "label", "notes", "encourageSubagent", "aliases", "categories"], "document", []);
   if (doc.version !== 1) fail("unsupported-value", "version", ["version"], "version must be 1");
   try { validateProfileId(doc.id); } catch { fail("unsupported-value", "id", ["id"], "invalid profile ID"); }
   const id = doc.id as string;
@@ -151,6 +203,25 @@ export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: stri
   if (Object.hasOwn(doc, "notes")) {
     result.notes = normalizeBoundedText(doc.notes, "notes", ["notes"], 2000, true, true);
   }
+  if (Object.hasOwn(doc, "encourageSubagent")) {
+    if (typeof doc.encourageSubagent !== "boolean") fail("invalid-type", "document", ["encourageSubagent"], "encourageSubagent must be boolean");
+    result.encourageSubagent = doc.encourageSubagent;
+  }
+  const aliases: Record<string, SubagentRoutingDirectRouteEntry> = {};
+  if (Object.hasOwn(doc, "aliases")) {
+    const rawAliases = assertRecord(doc.aliases, "document", ["aliases"]);
+    const entries = Object.entries(rawAliases);
+    if (entries.length > MAX_ROUTING_ALIASES) {
+      fail("invalid-type", "document", ["aliases"], `aliases must contain at most ${MAX_ROUTING_ALIASES} entries`);
+    }
+    for (const [alias, entry] of entries) {
+      if (!isSubagentRoutingAliasId(alias)) {
+        fail("unsupported-value", "document", ["aliases", alias], "alias ID must be 1–32 lowercase ASCII letters, digits, hyphens, or underscores");
+      }
+      aliases[alias] = normalizeDirectRouteEntry(entry, "route", ["aliases", alias]);
+    }
+    result.aliases = aliases;
+  }
   const categories = assertRecord(doc.categories, "document", ["categories"]);
   const entries = Object.entries(categories);
   if (entries.length === 0 || entries.length > MAX_ROUTING_CATEGORIES) {
@@ -162,15 +233,20 @@ export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: stri
     }
     const catPath = ["categories", catId];
     const cat = assertRecord(rawCat, "document", catPath);
-    assertAllowedKeys(cat, ["label", "description", "chain", "difficulties"], "document", catPath);
+    assertAllowedKeys(cat, ["label", "description", "starred", "chain", "difficulties"], "document", catPath);
     const description = normalizeBoundedText(cat.description, "document", [...catPath, "description"], 512);
     if (!Array.isArray(cat.chain) || cat.chain.length > MAX_ROUTING_CHAIN_LENGTH) {
       fail("invalid-type", "document", [...catPath, "chain"], `chain must be an array of at most ${MAX_ROUTING_CHAIN_LENGTH} routes`);
     }
-    const chain = cat.chain.map((entry, idx) => normalizeRouteEntry(entry, "route", [...catPath, "chain", idx]));
+    const chain = cat.chain.map((entry, idx) => normalizeRouteEntry(entry, "route", [...catPath, "chain", idx], aliases));
+    const starred = Object.hasOwn(cat, "starred");
+    if (starred && typeof cat.starred !== "boolean") {
+      fail("invalid-type", "document", [...catPath, "starred"], "starred must be boolean");
+    }
     const normalized: SubagentRoutingCategory = {
       ...(Object.hasOwn(cat, "label") ? { label: normalizeBoundedText(cat.label, "document", [...catPath, "label"], 80, true) } : {}),
       description: description.trim(),
+      ...(cat.starred === true ? { starred: true } : {}),
       chain,
     };
     if (Object.hasOwn(cat, "difficulties")) {
@@ -178,7 +254,7 @@ export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: stri
       assertAllowedKeys(diffs, SUBAGENT_ROUTING_DIFFICULTIES, "document", [...catPath, "difficulties"]);
       const diffMap: Partial<Record<SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride>> = {};
       for (const [level, override] of Object.entries(diffs)) {
-        diffMap[level as SubagentRoutingDifficulty] = normalizeDifficultyOverride(override, "route", [...catPath, "difficulties", level]);
+        diffMap[level as SubagentRoutingDifficulty] = normalizeDifficultyOverride(override, "route", [...catPath, "difficulties", level], aliases);
       }
       if (Object.keys(diffMap).length > 0) normalized.difficulties = diffMap;
     }

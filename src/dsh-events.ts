@@ -15,6 +15,16 @@ declare module "@deepseek-ai/dsh-session/types" {
   }
 }
 
+declare module "@deepseek-ai/dsh-llm" {
+  interface MessageSourceMap {
+    "dsmm/subagent-routing-update": {
+      readonly kind: "dsmm/subagent-routing-update";
+      readonly form: "notice";
+      readonly summary: string;
+    };
+  }
+}
+
 export interface DeepworkSessionEventMap {
   "deepwork/mode": { active: boolean };
   "dsmm/role-policy": DsmmRolePolicyEventData;

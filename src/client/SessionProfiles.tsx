@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import { Button, IconBranchOutlineRegular, Menu } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { InjectFace, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
+import type { HostObservable, InjectFace, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import type { ProfilesActions, ProfilesController, ProfilesIssue, ProfilesViewSnapshot } from "./controller.js";
+import type { SubagentRoutingViewSnapshot } from "./subagent-routing-controller.js";
+import type { SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
 import { sessionProfileLabels } from "./session-labels.js";
 import { IssueDetails, ProfileWarnings, profileWarnings } from "./diagnostics.js";
 import { RoleAvailability } from "./RoleAvailability.js";
@@ -13,7 +15,14 @@ import { sourceRelationship, writableSelectionVersion } from "./configuration-di
 import type { SessionActionUnavailableReason } from "../profile-types.js";
 
 type Injected = ProfilesActions & { hooks: { profiles: ProfilesController["store"] }; readProfileView: ProfilesController["store"]["getSnapshot"] };
-export type SessionProfilesProps = InjectFace<Injected> & PropsLocale<"settings.dsmm-profiles"> & { sessionId?: string };
+type RoutingInjected = InjectFace<{
+  hooks: { routing: HostObservable<SubagentRoutingViewSnapshot | null> };
+  readRoutingView: () => SubagentRoutingViewSnapshot | null;
+  setRoutingEnabled: (enabled: boolean | null) => Promise<void>;
+  setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => Promise<void>;
+  refreshRouting: () => Promise<void>;
+}>;
+export type SessionProfilesProps = InjectFace<Injected> & Partial<RoutingInjected> & PropsLocale<"settings.dsmm-profiles"> & { sessionId?: string };
 
 const MENU_ISSUE_CODES = new Set(["validation", "conflict", "not-found", "lock-timeout", "unsafe-path", "io", "activation", "corrupt-selection", "limit", "busy", "maintenance", "disposed", "not-owned", "unavailable", "cancelled", "module-off", "runtime-unavailable", "new-session-required", "model-unconfigured", "model-choice-changed", "model-service-unavailable", "model-observation-unavailable", "model-selection-failed"]);
 function capabilityReason(reason: SessionActionUnavailableReason | undefined, t: PropsLocale<"settings.dsmm-profiles">["t"]): string {
@@ -122,6 +131,7 @@ export function SessionScope({ state, actions, t, compact = false, showFeedback 
 export function SessionProfiles(props: SessionProfilesProps) {
   const prefix = useId();
   const state = props.useProfiles((snapshot: ProfilesViewSnapshot) => snapshot);
+  const routingState = props.useRouting ? props.useRouting((snapshot: SubagentRoutingViewSnapshot | null) => snapshot) : null;
   const id = state.currentSessionId;
   const [openFor, setOpenFor] = useState<string | null | undefined>(undefined);
   useEffect(() => { setOpenFor(undefined); }, [id]);
@@ -159,8 +169,21 @@ export function SessionProfiles(props: SessionProfilesProps) {
   if ((id === null || session?.canApplyOverlay === true) && state.snapshot !== null) entries.push({ type: "label", id: "@future", text: t("sessionFutureDefault", { profile: state.snapshot.profiles.find((profile) => profile.id === state.snapshot!.selectedId)?.label?.trim() || state.snapshot.selectedId || t("sessionBaseline") }) });
   if (feedback !== "" && (state.sessionNotice === null || state.sessionIssue !== null || state.sessionUnconfirmed || session?.refreshRequired || session?.selection.refreshRequired)) entries.push({ type: "label", id: "@status", text: feedback });
   const mode = session?.deepwork;
-  entries.push({ id: "@mode", label: t(mode === undefined ? "headerModeUnavailable" : mode.locked ? "headerModePreset" : mode.active ? "headerModeDisable" : "headerModeEnable"),
-     disabled: unavailable || session?.canToggleMode !== true || mode === undefined || mode.locked });
+  const modeText = t(mode === undefined ? "headerModeUnavailable" : mode.locked ? "headerModePreset" : mode.active ? "headerModeDisable" : "headerModeEnable");
+  entries.push({
+    id: "@mode",
+    label: (
+      <span className="dsmm-menu-row">
+        <span className="dsmm-menu-row-main">{modeText}</span>
+        {mode !== undefined && (
+          <span className={`dsmm-menu-pill${mode.active ? " is-active" : ""}`}>
+            {mode.locked ? t("headerPillLocked") : mode.active ? t("headerPillOn") : t("headerPillOff")}
+          </span>
+        )}
+      </span>
+    ),
+    disabled: unavailable || session?.canToggleMode !== true || mode === undefined || mode.locked,
+  });
   if (session !== null && session.canToggleMode !== true) entries.push({ type: "label", id: "@mode-reason", text: capabilityReason(session.toggleModeUnavailableReason, t) });
    const diagnostic = state.sessionIssue === null || state.sessionReadinessPending ? null : menuIssue(state.sessionIssue);
   const diagnosticText = diagnostic === null ? "" : t("headerIssueCode", { code: diagnostic.code }) + (diagnostic.field === undefined ? "" : ` ${t("headerIssueField", { field: diagnostic.field })}`);
@@ -178,13 +201,118 @@ export function SessionProfiles(props: SessionProfilesProps) {
    for (const profile of profiles) entries.push({ id: profile.id, label: (profile.label?.trim() ? profile.label : profile.id) + (profile.error === undefined && isConfigRevision(profile.revision) ? "" : ` — ${t("headerSavedUnavailable")}`) + (profileWarnings(profile.warnings).length ? ` — ${t("warningProfile")}` : ""), disabled: disabled || !isConfigRevision(profile.revision) || profile.error !== undefined });
   entries.push({ type: "separator", id: "@model-separator" }, { id: "@use-model", label: t("headerUseCurrentModel"), disabled: profileDisabled || session?.canSelectModel !== true || session?.profileModel === undefined });
   if (session !== null && session.canSelectModel !== true) entries.push({ type: "label", id: "@model-reason", text: capabilityReason(session.selectModelUnavailableReason, t) });
+
+  const routingSession = id !== null && routingState !== null && routingState.currentSessionId === id ? routingState.session : null;
+  let routingSelectedId: string | undefined;
+  if (id !== null && routingState !== null) {
+    const routingProfiles = (routingState.snapshot?.profiles ?? []).filter(
+      profile => profile.error === undefined && typeof profile.revision === "string" && profile.revision.length > 0,
+    );
+    const routingBusy = routingState.sessionBusy !== null || routingState.busy !== null;
+    const routingCanModify = routingSession !== null && routingSession.canModify && !routingBusy;
+    const routingStatus = routingSession === null ? null : routingSession.enabled ? t("headerPillOn") : t("headerPillOff");
+    entries.push(
+      { type: "separator", id: "@routing-separator" },
+      { type: "label", id: "@routing-heading", text: routingStatus === null ? t("headerRoutingHeadingIdle") : t("headerRoutingHeading", { status: routingStatus }) },
+      {
+        id: "@routing-toggle",
+        label: (
+          <span className="dsmm-menu-row">
+            <span className="dsmm-menu-row-main">
+              <span>{t("headerRoutingToggle")}</span>
+              {routingSession !== null && routingSession.enabledOverride !== null && (
+                <span className="dsmm-menu-row-sub">{t("headerRoutingOverrideTag")}</span>
+              )}
+            </span>
+            <span className={`dsmm-menu-pill${routingSession?.enabled ? " is-active" : ""}`}>
+              {routingStatus ?? t("headerPillUnavailable")}
+            </span>
+          </span>
+        ),
+        disabled: !routingCanModify,
+      },
+    );
+    if (routingSession !== null && routingSession.enabledOverride !== null) {
+      entries.push({
+        id: "@routing-toggle-inherit",
+        label: (
+          <span className="dsmm-menu-row">
+            <span className="dsmm-menu-row-main">{t("headerRoutingUseGlobalToggle")}</span>
+            <span className="dsmm-menu-pill is-muted">
+              {routingSession.defaultEnabled ? t("headerPillOn") : t("headerPillOff")}
+            </span>
+          </span>
+        ),
+        disabled: !routingCanModify,
+      });
+    }
+    if (routingSession !== null) {
+      const defaultRoutingName = routingSession.defaultProfileId === null
+        ? t("headerRoutingNoneShort")
+        : routingProfiles.find(profile => profile.id === routingSession.defaultProfileId)?.label?.trim() || routingSession.defaultProfileId;
+      entries.push(
+        {
+          id: "@routing-profile:inherit",
+          label: (
+            <span className="dsmm-menu-row">
+              <span className="dsmm-menu-row-main">{t("headerRoutingProfileInherit")}</span>
+              <span className="dsmm-menu-pill is-muted">{defaultRoutingName}</span>
+            </span>
+          ),
+          disabled: !routingCanModify,
+        },
+        {
+          id: "@routing-profile:none",
+          label: t("headerRoutingProfileNone"),
+          disabled: !routingCanModify,
+        },
+      );
+      for (const profile of routingProfiles) {
+        entries.push({
+          id: `@routing-profile:${profile.id}`,
+          label: profile.label?.trim() || profile.id,
+          disabled: !routingCanModify,
+        });
+      }
+      if (routingSession.profileScope === "selected" && routingSession.profileId !== null
+        && !routingProfiles.some(profile => profile.id === routingSession.profileId)) {
+        entries.push({
+          id: `@routing-profile:${routingSession.profileId}`,
+          label: `${routingSession.profileLabel?.trim() || routingSession.profileId} — ${t("headerSavedUnavailable")}`,
+          disabled: true,
+        });
+      }
+      routingSelectedId = routingSession.profileScope === "inherit"
+        ? "@routing-profile:inherit"
+        : routingSession.profileScope === "none"
+          ? "@routing-profile:none"
+          : routingSession.profileId !== null
+            ? `@routing-profile:${routingSession.profileId}`
+            : undefined;
+    }
+    const routingReason = routingState.sessionBusy === "update"
+      ? t("headerRoutingUpdating")
+      : routingState.sessionBusy === "read"
+        ? t("headerRoutingLoading")
+        : routingState.sessionIssue !== null
+          ? t(routingState.sessionIssue.code === "conflict" ? "headerRoutingConflict" : routingState.sessionIssue.code === "busy" ? "headerBusy" : "headerRoutingUnavailable")
+          : routingSession !== null && !routingSession.canModify
+            ? t(routingSession.unavailableReason === "busy" ? "headerBusy" : routingSession.unavailableReason === "not-owned" ? "headerRoutingNotOwned" : "headerRoutingUnavailable")
+            : "";
+    if (routingReason !== "") entries.push({ type: "label", id: "@routing-reason", text: routingReason });
+  }
+
+  const activeDot = mode?.active === true || routingSession?.enabled === true;
   const open = openFor === id;
   return <div className="dsmm-header-profiles" data-dsmm-header-profile aria-busy={committing}>
-    <Menu open={open} autoFocus portal align="start" className="dsmm-profile-anchor" listClassName="dsmm-profile-menu" items={entries} selectedId={current}
+    <Menu open={open} autoFocus portal align="start" className="dsmm-profile-anchor" listClassName="dsmm-profile-menu" items={entries} selectedId={current} selectedIds={routingSelectedId === undefined ? undefined : [routingSelectedId]}
       footer={[{ id: "@refresh", label: t("headerCompactRefresh"), disabled: committing || state.busy !== null }]}
-      anchor={<Button type="button" size="sm" variant="toolbar" className="dsmm-profile-trigger" icon={<IconBranchOutlineRegular />} aria-label={t("headerProfileLabel")} aria-haspopup="menu" aria-expanded={open} aria-describedby={`${prefix}-feedback`} onClick={() => {
-        if (!open && id !== null && !committing && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
-          || session?.toggleModeUnavailableReason === "busy" || session?.toggleModeUnavailableReason === "maintenance")) void props.refreshSession();
+      anchor={<Button type="button" size="sm" variant="toolbar" className="dsmm-profile-trigger" data-active-dot={activeDot ? "true" : undefined} icon={<IconBranchOutlineRegular />} aria-label={t("headerProfileLabel")} aria-haspopup="menu" aria-expanded={open} aria-describedby={`${prefix}-feedback`} onClick={() => {
+        if (!open && id !== null) {
+          if (!committing && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
+            || session?.toggleModeUnavailableReason === "busy" || session?.toggleModeUnavailableReason === "maintenance")) void props.refreshSession();
+          if (routingState !== null && routingState.sessionBusy === null) void props.refreshRouting?.();
+        }
         setOpenFor(open ? undefined : id);
       }} />}
       onClose={() => setOpenFor(undefined)} onSelect={(value) => {
@@ -192,14 +320,37 @@ export function SessionProfiles(props: SessionProfilesProps) {
          if (live.currentSessionId !== id || live.sessionViewEpoch !== state.sessionViewEpoch || live.session !== session) return;
         if (value === "@refresh") {
           if (committing || state.busy !== null) return;
-           void props.refresh();
+          void props.refresh();
+          void props.refreshRouting?.();
         } else {
           const row = entries.find((entry) => entry.id === value && !("type" in entry));
           if (row === undefined || !("disabled" in row) || row.disabled) return;
-           if (value.startsWith("@workspace:")) { void props.chooseSessionWorkspace(value.slice("@workspace:".length)); return; }
-           if (value === "@mode") { if (mode !== undefined) void props.setDeepwork(!mode.active); }
-          else if (value === "@use-model") void props.useSessionProfileModel();
-           else { props.chooseSessionProfile(value || null); void props.applySession(); if (id === null && state.sessionWorkspaceId === null) return; }
+          if (value === "@routing-toggle" || value === "@routing-toggle-inherit" || value.startsWith("@routing-profile:")) {
+            const liveRouting = props.readRoutingView ? props.readRoutingView() : routingState;
+            if (liveRouting === null || liveRouting.currentSessionId !== id || liveRouting.sessionViewEpoch !== routingState?.sessionViewEpoch || liveRouting.session !== routingSession) return;
+            if (value === "@routing-toggle") {
+              if (routingSession !== null) void props.setRoutingEnabled?.(!routingSession.enabled);
+            } else if (value === "@routing-toggle-inherit") {
+              void props.setRoutingEnabled?.(null);
+            } else if (value === "@routing-profile:inherit") {
+              void props.setRoutingProfile?.("inherit");
+            } else if (value === "@routing-profile:none") {
+              void props.setRoutingProfile?.("none");
+            } else {
+              void props.setRoutingProfile?.("selected", value.slice("@routing-profile:".length));
+            }
+          } else if (value.startsWith("@workspace:")) {
+            void props.chooseSessionWorkspace(value.slice("@workspace:".length));
+            return;
+          } else if (value === "@mode") {
+            if (mode !== undefined) void props.setDeepwork(!mode.active);
+          } else if (value === "@use-model") {
+            void props.useSessionProfileModel();
+          } else {
+            props.chooseSessionProfile(value || null);
+            void props.applySession();
+            if (id === null && state.sessionWorkspaceId === null) return;
+          }
         }
         setOpenFor(undefined);
       }} />

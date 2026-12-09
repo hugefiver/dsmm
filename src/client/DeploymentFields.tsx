@@ -98,6 +98,7 @@ export function Field({ schema, path, controller, initiallyOpen = false, disclos
     </select></> : <ScalarField schema={schema} path={path} controller={controller} inherited={inherited} t={t} />}
     {name === "modelParameters.passthrough" && <p className="dsmm-hint">{t("modelParametersHint")}</p>}
     {name === "subagents.forceBackground" && <p className="dsmm-hint">{t("forceBackgroundHint")}</p>}
+    {name === "subagents.nativeModelRouting.encourageSubagent" && <p className="dsmm-hint">{t("encourageSubagentHint")}</p>}
     {name === "permissionControl.enabled" && <p className="dsmm-hint">{permissionText(t)("coldHint")}</p>}
   </div>;
 }

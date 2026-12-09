@@ -189,7 +189,7 @@ test("default settings keep deepwork opt-in", () => {
     presets: {
       materialize: false
     },
-    subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false } },
+    subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false, encourageSubagent: false } },
     workflow: DEFAULT_WORKFLOW_SETTINGS,
     guards: DEFAULT_GUARD_SETTINGS,
     runtimeRecovery: DEFAULT_RUNTIME_RECOVERY_SETTINGS,

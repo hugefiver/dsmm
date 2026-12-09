@@ -1,7 +1,7 @@
 import type { InvocationDescriptor, RemoteResult, TypertCodec, TypertRemoteContribution } from "@deepseek-ai/dsh-typert-protocol";
 import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
-import { isProfileId, parseProfileDiagnostic, parseProfileErrorInfo } from "./profile-remote.js";
+import { isNativeSessionId, isProfileId, parseProfileDiagnostic, parseProfileErrorInfo } from "./profile-remote.js";
 import type {
   SubagentRoutingProfileDeleteRequest,
   SubagentRoutingProfileReadResult,
@@ -9,6 +9,8 @@ import type {
   SubagentRoutingProfileSelectRequest,
   SubagentRoutingProfileSnapshot,
   SubagentRoutingProfileSummary,
+  SubagentRoutingSessionSnapshot,
+  SubagentRoutingSessionUpdateRequest,
 } from "./subagent-routing-types.js";
 
 export interface DsmmSubagentRoutingRemote {
@@ -17,6 +19,8 @@ export interface DsmmSubagentRoutingRemote {
   save(request: SubagentRoutingProfileSaveRequest): Promise<RemoteResult<SubagentRoutingProfileReadResult>>;
   select(request: SubagentRoutingProfileSelectRequest): Promise<RemoteResult<SubagentRoutingProfileSnapshot>>;
   delete(request: SubagentRoutingProfileDeleteRequest): Promise<RemoteResult<SubagentRoutingProfileSnapshot>>;
+  describeSession(sessionId: string): Promise<RemoteResult<SubagentRoutingSessionSnapshot>>;
+  updateSession(sessionId: string, request: SubagentRoutingSessionUpdateRequest): Promise<RemoteResult<SubagentRoutingSessionSnapshot>>;
 }
 
 declare module "@deepseek-ai/dsh-typert-protocol/types" {
@@ -26,6 +30,8 @@ declare module "@deepseek-ai/dsh-typert-protocol/types" {
     "dsmmSubagentRouting/save": DsmmSubagentRoutingRemote["save"];
     "dsmmSubagentRouting/select": DsmmSubagentRoutingRemote["select"];
     "dsmmSubagentRouting/delete": DsmmSubagentRoutingRemote["delete"];
+    "dsmmSubagentRouting/describeSession": DsmmSubagentRoutingRemote["describeSession"];
+    "dsmmSubagentRouting/updateSession": DsmmSubagentRoutingRemote["updateSession"];
   }
   interface TypertRemoteNamespaceMap {
     dsmmSubagentRouting: DsmmSubagentRoutingRemote;
@@ -85,6 +91,11 @@ function revision(value: unknown): string {
   return result;
 }
 
+function sessionId(value: unknown): string {
+  if (!isNativeSessionId(value)) fail("sessionId");
+  return value;
+}
+
 function selectionRevision(value: unknown): string {
   return value === "absent" || value === "unavailable" ? value : revision(value);
 }
@@ -132,7 +143,7 @@ function snapshot(value: unknown): SubagentRoutingProfileSnapshot {
   const row = object(
     value,
     ["profiles", "selectedId", "appliedRevision", "selectionRevision"],
-    ["sourceRevision", "selectedWarnings", "selectionError", "origin", "readOnly", "routingEnabled", "orchestratorEnabled"],
+    ["sourceRevision", "selectedWarnings", "selectionError", "origin", "readOnly", "routingEnabled", "orchestratorEnabled", "encourageSubagent"],
   );
   if (!Array.isArray(row.profiles) || row.profiles.length > 128) fail("profiles");
   if (row.origin !== undefined && row.origin !== "central" && row.origin !== "explicit") fail("origin");
@@ -148,6 +159,7 @@ function snapshot(value: unknown): SubagentRoutingProfileSnapshot {
     ...(Object.hasOwn(row, "readOnly") ? { readOnly: boolean(row.readOnly, "readOnly") } : {}),
     ...(Object.hasOwn(row, "routingEnabled") ? { routingEnabled: boolean(row.routingEnabled, "routingEnabled") } : {}),
     ...(Object.hasOwn(row, "orchestratorEnabled") ? { orchestratorEnabled: boolean(row.orchestratorEnabled, "orchestratorEnabled") } : {}),
+    ...(Object.hasOwn(row, "encourageSubagent") ? { encourageSubagent: boolean(row.encourageSubagent, "encourageSubagent") } : {}),
   };
 }
 
@@ -177,6 +189,44 @@ function deleteRequest(value: unknown): SubagentRoutingProfileDeleteRequest {
   };
 }
 
+function sessionSnapshot(value: unknown): SubagentRoutingSessionSnapshot {
+  const row = object(value, [
+    "sessionId", "enabled", "enabledOverride", "defaultEnabled", "profileId", "appliedRevision",
+    "profileScope", "defaultProfileId", "encourageSubagent", "revision", "canModify",
+  ], ["profileLabel", "unavailableReason"]);
+  if (row.enabledOverride !== null && typeof row.enabledOverride !== "boolean") fail("enabledOverride");
+  if (row.profileScope !== "inherit" && row.profileScope !== "none" && row.profileScope !== "selected") fail("profileScope");
+  if (row.unavailableReason !== undefined && !["busy", "not-owned", "unavailable"].includes(String(row.unavailableReason))) fail("unavailableReason");
+  return {
+    sessionId: sessionId(row.sessionId),
+    enabled: boolean(row.enabled, "enabled"),
+    enabledOverride: row.enabledOverride,
+    defaultEnabled: boolean(row.defaultEnabled, "defaultEnabled"),
+    profileId: row.profileId === null ? null : profileId(row.profileId),
+    ...(Object.hasOwn(row, "profileLabel") ? { profileLabel: text(row.profileLabel, "profileLabel", 120) } : {}),
+    appliedRevision: row.appliedRevision === null ? null : revision(row.appliedRevision),
+    profileScope: row.profileScope,
+    defaultProfileId: row.defaultProfileId === null ? null : profileId(row.defaultProfileId),
+    encourageSubagent: boolean(row.encourageSubagent, "encourageSubagent"),
+    revision: revision(row.revision),
+    canModify: boolean(row.canModify, "canModify"),
+    ...(row.unavailableReason === undefined ? {} : { unavailableReason: row.unavailableReason as "busy" | "not-owned" | "unavailable" }),
+  };
+}
+
+function sessionUpdateRequest(value: unknown): SubagentRoutingSessionUpdateRequest {
+  const row = object(value, ["sessionId"], ["enabled", "profileScope", "profileId", "expectedRevision"]);
+  if (Object.hasOwn(row, "enabled") && row.enabled !== null && typeof row.enabled !== "boolean") fail("enabled");
+  if (row.profileScope !== undefined && !["inherit", "none", "selected"].includes(String(row.profileScope))) fail("profileScope");
+  return {
+    sessionId: sessionId(row.sessionId),
+    ...(Object.hasOwn(row, "enabled") ? { enabled: row.enabled as boolean | null } : {}),
+    ...(row.profileScope === undefined ? {} : { profileScope: row.profileScope as "inherit" | "none" | "selected" }),
+    ...(Object.hasOwn(row, "profileId") ? { profileId: row.profileId === null ? null : profileId(row.profileId) } : {}),
+    ...(Object.hasOwn(row, "expectedRevision") ? { expectedRevision: revision(row.expectedRevision) } : {}),
+  };
+}
+
 function codec(symbol: string, parse: (value: unknown) => unknown): TypertCodec {
   return { mode: "strict", typeSymbol: `@dsmm/dsmm-subagent-routing#${symbol}`, create: () => ({ parse: value => parse(json(value)) }) };
 }
@@ -202,6 +252,17 @@ export const SUBAGENT_ROUTING_REMOTE: TypertRemoteContribution = {
     descriptor("save", codec("SubagentRoutingProfileReadResult", readResult), { name: "request", codec: codec("SubagentRoutingProfileSaveRequest", saveRequest) }),
     descriptor("select", codec("SubagentRoutingProfileSnapshot", snapshot), { name: "request", codec: codec("SubagentRoutingProfileSelectRequest", selectRequest) }),
     descriptor("delete", codec("SubagentRoutingProfileSnapshot", snapshot), { name: "request", codec: codec("SubagentRoutingProfileDeleteRequest", deleteRequest) }),
+    {
+      ...descriptor("describeSession", codec("SubagentRoutingSessionSnapshot", sessionSnapshot)),
+      parameters: [{ name: "sessionId", wire: "sessionId", source: "json", codec: codec("NativeSessionId", sessionId) }],
+    },
+    {
+      ...descriptor("updateSession", codec("SubagentRoutingSessionSnapshot", sessionSnapshot)),
+      parameters: [
+        { name: "sessionId", wire: "sessionId", source: "json", codec: codec("NativeSessionId", sessionId) },
+        { name: "request", wire: "request", source: "json", codec: codec("SubagentRoutingSessionUpdateRequest", sessionUpdateRequest) },
+      ],
+    },
   ],
 };
 

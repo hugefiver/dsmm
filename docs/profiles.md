@@ -135,8 +135,39 @@ Saving or selecting a future default never changes the native root model, remoun
 
 ## Subagent routing profiles
 
-Non-role native subagent model routing uses a separate profile library under `<resolvedDshHome>/plugins/dsmm/subagent-routing-profiles/` and its own Settings section (**Subagent Routing** / `dsmm-subagent-routing-profiles`). It is independent of Deepwork Profiles and `roleRouting`: Deepwork profiles cannot store or select subagent routing documents, and no Conversation header override menu is added.
+Non-role native subagent model routing uses a separate profile library under `<resolvedDshHome>/plugins/dsmm/subagent-routing-profiles/` and its own Settings section (**Subagent Routing** / `dsmm-subagent-routing-profiles`). It is independent of Deepwork Profiles and `roleRouting`: Deepwork profiles cannot store or select subagent routing documents. The current session's routing switch and profile scope are chosen from the Conversation header menu, not from the Deepwork profile editor.
 
-Each document defines task categories (starting from an unsaved built-in starter template of `quick`, `explore`, `coding`, `reasoning`, `review`, `writing`, with arbitrary user-defined category additions, renames and removals), an ordered fallback chain per category, and optional `low` / `medium` / `high` difficulty overrides. Selecting a profile sets the global future default; new root sessions capture that profile on admission and keep it frozen for their lifetime without affecting active sessions. See [non-role native subagent model routing](model-routing.md#non-role-native-subagent-model-routing).
+Each document defines task categories (starting from an unsaved built-in starter template of `quick`, `explore`, `coding`, `reasoning`, `review`, `writing`, with arbitrary user-defined category additions, renames and removals), an ordered fallback chain per category, optional `low` / `medium` / `high` difficulty overrides, optional `starred` categories, optional `aliases`, and optional `encourageSubagent`.
+
+```jsonc
+{
+  "version": 1,
+  "id": "balanced",
+  "label": "Balanced delegation",
+  "encourageSubagent": true,
+  "aliases": {
+    "small-review": { "provider": "my-provider", "model": "small-review-model" }
+  },
+  "categories": {
+    "review": {
+      "label": "Review",
+      "description": "Code review, plan critique and edge-case verification.",
+      "starred": true,
+      "chain": [
+        { "alias": "small-review", "reasoningEffort": "high" },
+        { "provider": "my-provider", "model": "large-review-model" }
+      ],
+      "difficulties": {
+        "high": { "provider": "my-provider", "model": "large-review-model", "reasoningEffort": "max" },
+        "medium": { "reasoningEffort": "medium" }
+      }
+    }
+  }
+}
+```
+
+A chain entry is a direct route or an alias reference `{alias, reasoningEffort?}`, mixed freely; the alias resolves to its target route and the reference effort overrides the alias default. Aliases are limited to 32 entries with the ID rule `/^[a-z0-9][a-z0-9_-]{0,31}$/`, cannot nest, and cannot be combined with `provider`/`model` in one entry. Difficulty overrides accept a direct route, an alias route, or an effort-only `{reasoningEffort}` entry. A profile `encourageSubagent` overrides the global encouragement default; when omitted, the global value applies.
+
+Selecting a profile sets the global future default for new sessions. A session's own scope is `inherit` (follow that default), `none` (no profile), or `selected` (one saved profile), and its switch can override the global enablement in either direction. Both are recorded in the session log and survive cold restoration, which hydrates the selected profile from its latest saved content. See [non-role native subagent model routing](model-routing.md#non-role-native-subagent-model-routing).
 
 *Author's note: For a DSH operator editing named policy; save first, then choose the intended future or current-session scope explicitly.*

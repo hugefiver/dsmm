@@ -7,7 +7,7 @@ import { SubagentError } from "@deepseek-ai/dsh-subagent";
 import { isDeepStrictEqual } from "node:util";
 import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
-import { childOwnedSessionEvents } from "./session-scope.js";
+import { childOwnedSessionEvents, sessionEvents } from "./session-scope.js";
 import { validateProfileId } from "./profiles.js";
 
 interface DelegationCeilingRestrictions {
@@ -36,12 +36,20 @@ export interface DsmmModelSelectionRecordData {
   readonly route: Readonly<Pick<DsmmModelRoute, "provider" | "model" | "reasoningEffort">>;
 }
 
+export interface DsmmSubagentRoutingSessionRecord {
+  readonly version: 1;
+  readonly enabled: boolean | null;
+  readonly profileScope: "inherit" | "none" | "selected";
+  readonly profileId: string | null;
+}
+
 declare module "@deepseek-ai/dsh-session/types" {
   interface PluginRecordMap {
     "plugin:dsmm/mode": { active: boolean };
     "plugin:dsmm/role-policy": DsmmRolePolicyEventData;
     "plugin:dsmm/model-selection": DsmmModelSelectionRecordData;
     "plugin:dsmm/delegation-ceiling": DsmmDelegationCeiling;
+    "plugin:dsmm/subagent-routing": DsmmSubagentRoutingSessionRecord;
   }
 }
 
@@ -70,6 +78,33 @@ export function readModelSelectionRecord(event: DshSessionEvent): (DsmmModelSele
 
 export function appendDelegationCeiling(session: DshSession, data: DsmmDelegationCeiling): void {
   appendPluginRecord(session as Session, "plugin:dsmm/delegation-ceiling", data);
+}
+
+export function appendSubagentRoutingRecord(session: DshSession, data: DsmmSubagentRoutingSessionRecord): void {
+  appendPluginRecord(session as Session, "plugin:dsmm/subagent-routing", data);
+}
+
+export function readSubagentRoutingRecord(session: DshSession): DsmmSubagentRoutingSessionRecord | undefined {
+  const events = sessionEvents(session);
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const record = pluginRecordOf(events[index] as SessionEvent);
+    if (record?.type !== "plugin:dsmm/subagent-routing" || !isRecord(record.data)) continue;
+    const data = record.data;
+    if (Object.keys(data).length !== 4 || data.version !== 1
+      || (data.enabled !== null && typeof data.enabled !== "boolean")
+      || data.profileScope !== "inherit" && data.profileScope !== "none" && data.profileScope !== "selected"
+      || data.profileId !== null && typeof data.profileId !== "string") continue;
+    if (data.profileId !== null) {
+      try { validateProfileId(data.profileId); } catch { continue; }
+    }
+    return {
+      version: 1,
+      enabled: data.enabled,
+      profileScope: data.profileScope,
+      profileId: data.profileId,
+    };
+  }
+  return undefined;
 }
 
 /** Only the child's own suffix can restrict a cold admission; fork seeds carry no identity. */

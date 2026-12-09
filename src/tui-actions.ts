@@ -11,7 +11,7 @@ import type { DsmmProfileRuntime } from "./profile-runtime.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
 import type { DsmmDeploymentConfig, DeploymentPathEdit } from "./deployment-config.js";
 import type { ProfileSnapshot, ProfileSummary } from "./profile-types.js";
-import type { SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary } from "./subagent-routing-types.js";
+import type { SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary, SubagentRoutingSessionSnapshot } from "./subagent-routing-types.js";
 import type { BeginDsmmTuiAction, DsmmTuiActionAuthority, TuiDialogOption } from "./tui-types.js";
 
 export const DSMM_TUI_COMPONENT_ID = "com.hugefiver.dsmm";
@@ -61,6 +61,7 @@ const GLOBAL_FIELDS: readonly GlobalField[] = Object.freeze([
   ] },
   { id: "native-subagent-routing", label: "Native subagent routing", path: ["subagents", "nativeModelRouting", "enabled"], values: BOOLEAN_VALUES },
   { id: "orchestrator-native-routing", label: "Orchestrator native routing", path: ["subagents", "nativeModelRouting", "orchestratorEnabled"], values: BOOLEAN_VALUES },
+  { id: "encourage-subagent-routing", label: "Encourage subagent delegation", path: ["subagents", "nativeModelRouting", "encourageSubagent"], values: BOOLEAN_VALUES },
   { id: "deepwork-module", label: "Deepwork module", path: ["modules", "deepwork", "enabled"], values: BOOLEAN_VALUES, restart: true }
 ]);
 
@@ -171,7 +172,7 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
     modules: deps.getSettings.moduleStates?.(invocation.agent), modeActive: deps.controller.active(invocation.agent, settings.defaultActive) });
   const desired = await deps.deployment.readDesired();
   authority.assertCurrent();
-  const capturedRouting = deps.subagentRouting?.admission(invocation.agent);
+  const sessionRouting = deps.subagentRouting?.sessionState(invocation.agent);
   let futureRoutingLine: string | undefined;
   if (deps.subagentRouting !== undefined) {
     try {
@@ -184,7 +185,7 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
   }
   return success([
     formatDsmmStatus(snapshot),
-    `Native subagent routing (admitted): enabled=${settings.subagents.nativeModelRouting.enabled}; orchestrator=${settings.subagents.nativeModelRouting.orchestratorEnabled}${capturedRouting === undefined ? "" : `; captured=${capturedRouting.selectedId ?? "none"}`}`,
+    `Native subagent routing (admitted): enabled=${sessionRouting?.enabledOverride ?? settings.subagents.nativeModelRouting.enabled}; default=${settings.subagents.nativeModelRouting.enabled}; orchestrator=${settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${sessionRouting?.admission.document?.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent}${sessionRouting === undefined ? "" : `; profile=${sessionRouting.profileId ?? "none"}; scope=${sessionRouting.profileScope}`}`,
     "",
     "Desired deployment (future admission)",
     `Root model policy: ${desired.settings.rootModelPolicy}`,
@@ -192,7 +193,7 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
     `Locale: ${desired.settings.locale ?? "inherit"}`,
     `Workflow policy: ${desired.settings.workflow.policy}`,
     `Tool topology: ${desired.settings.subagents.toolTopology}`,
-    `Native subagent routing: enabled=${desired.settings.subagents.nativeModelRouting.enabled}; orchestrator=${desired.settings.subagents.nativeModelRouting.orchestratorEnabled}`,
+    `Native subagent routing: enabled=${desired.settings.subagents.nativeModelRouting.enabled}; orchestrator=${desired.settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${desired.settings.subagents.nativeModelRouting.encourageSubagent}`,
     ...(futureRoutingLine === undefined ? [] : [futureRoutingLine]),
     `Deepwork module desired: ${desired.settings.modules.deepwork.enabled}`,
     `Revisions: global=${desired.globalRevision}; native=${desired.nativeRevision}`
@@ -357,19 +358,56 @@ async function manageSubagentRouting(deps: DsmmTuiActionDependencies, invocation
   if (deps.subagentRouting === undefined) return error("Subagent routing profile store is unavailable.");
   const operation = await authority.select("Subagent routing profiles", [
     { id: "browse", label: "Browse", description: "Show saved subagent routing profiles, diagnostics and revisions" },
-    { id: "future", label: "Select future default", description: "Set or clear the non-role subagent routing default for new sessions" }
+    { id: "future", label: "Select future default", description: "Set or clear the non-role subagent routing default for new sessions" },
+    { id: "session-toggle", label: "Session routing switch", description: "Enable, disable, or inherit the global default for this session" },
+    { id: "session-profile", label: "Session routing profile", description: "Inherit the default, use no profile, or select a saved profile" }
   ]);
   if (operation === undefined) return error("Subagent routing profile action cancelled.");
   authority.assertCurrent();
   const inventory = await deps.subagentRouting.describe();
   authority.assertCurrent();
   if (operation === "browse") {
-    const captured = deps.subagentRouting.admission(invocation.agent);
-    return success(formatSubagentRoutingInventory(inventory, captured.selectedId, captured.appliedRevision));
+    const session = await deps.subagentRouting.describeSession(invocation.agent, deps.getSettings(invocation.agent));
+    authority.assertCurrent();
+    return success(formatSubagentRoutingInventory(inventory, session));
+  }
+  if (operation === "session-toggle") {
+    const session = await deps.subagentRouting.describeSession(invocation.agent, deps.getSettings(invocation.agent));
+    authority.assertCurrent();
+    const enabled = await authority.select("Session native subagent routing", [
+      { id: "true", label: "Enabled", description: "Enable routing guidance even when the global default is off" },
+      { id: "false", label: "Disabled", description: "Disable routing guidance even when the global default is on" },
+      { id: INHERIT, label: "Inherit", description: `Use the global default (${session.defaultEnabled ? "enabled" : "disabled"})` }
+    ]);
+    if (enabled === undefined) return error("Session routing action cancelled.");
+    authority.assertCurrent();
+    const enabledOverride = enabled === INHERIT ? null : enabled === "true";
+    if (await authority.confirm("Confirm session routing switch", `Set session ${session.sessionId} routing override to ${enabledOverride ?? "inherit"}; revision ${session.revision}.`, "Apply") !== true) {
+      return error("Session routing action cancelled; no write was started.");
+    }
+    const updated = await deps.subagentRouting.updateSession(invocation.agent, {
+      sessionId: session.sessionId, enabled: enabledOverride, expectedRevision: session.revision,
+    }, deps.getSettings(invocation.agent), () => authority.assertCurrent());
+    return success(`Session routing is ${updated.enabled ? "enabled" : "disabled"}; override=${updated.enabledOverride ?? "inherit"}.`);
+  }
+  if (operation === "session-profile") {
+    const target = await chooseSubagentRoutingProfile(authority, inventory, true);
+    if (target === undefined) return error("Session routing profile action cancelled.");
+    authority.assertCurrent();
+    const session = await deps.subagentRouting.describeSession(invocation.agent, deps.getSettings(invocation.agent));
+    const profileScope = target === "inherit" ? "inherit" : target === null ? "none" : "selected";
+    const profileId = profileScope === "selected" ? target === null || target === "inherit" ? null : target.id : null;
+    if (await authority.confirm("Confirm session routing profile", `Set session ${session.sessionId} routing profile scope to ${profileScope}${profileId === null ? "" : ` (${profileId})`}; revision ${session.revision}.`, "Apply") !== true) {
+      return error("Session routing profile action cancelled; no write was started.");
+    }
+    const updated = await deps.subagentRouting.updateSession(invocation.agent, {
+      sessionId: session.sessionId, profileScope, profileId, expectedRevision: session.revision,
+    }, deps.getSettings(invocation.agent), () => authority.assertCurrent());
+    return success(`Session routing profile is ${updated.profileId ?? (updated.profileScope === "inherit" ? "inherited default (none)" : "none")}; scope=${updated.profileScope}.`);
   }
   if (operation !== "future") return error("The selected subagent routing action is not available.");
   const target = await chooseSubagentRoutingProfile(authority, inventory);
-  if (target === undefined) return error("Subagent routing profile action cancelled.");
+  if (target === undefined || target === "inherit") return error("Subagent routing profile action cancelled.");
   authority.assertCurrent();
   const id = target === null ? null : target.id;
   const revision = target === null ? undefined : target.revision ?? undefined;
@@ -387,7 +425,7 @@ async function manageSubagentRouting(deps: DsmmTuiActionDependencies, invocation
   return success(`Future subagent routing default is ${selected.selectedId ?? "none"}; running sessions keep their captured routing profile.`);
 }
 
-async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, inventory: SubagentRoutingProfileSnapshot): Promise<SubagentRoutingProfileSummary | null | undefined> {
+async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, inventory: SubagentRoutingProfileSnapshot, session = false): Promise<SubagentRoutingProfileSummary | "inherit" | null | undefined> {
   const available = inventory.profiles.filter(profile => profile.error === undefined && typeof profile.revision === "string");
   const pageSize = 96;
   let page = 0;
@@ -395,7 +433,8 @@ async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, i
     const start = page * pageSize;
     const rows = available.slice(start, start + pageSize);
     const options: TuiDialogOption[] = [
-      { id: "none", label: "None (disable default)", description: "Clear the non-role subagent routing default" },
+      ...(session ? [{ id: INHERIT, label: "Inherit default", description: "Use the current global default routing profile" }] : []),
+      { id: "none", label: session ? "Do not use a profile" : "None (disable default)", description: session ? "Disable profile-specific routing for this session" : "Clear the non-role subagent routing default" },
       ...rows.map((profile, index) => ({ id: `routing:${start + index}`, label: bounded(profile.label?.trim() || profile.id, 120), description: `${profile.id}; revision ${profile.revision}` })),
       ...(page > 0 ? [{ id: "previous", label: "Previous page" }] : []),
       ...(start + pageSize < available.length ? [{ id: "next", label: "Next page" }] : [])
@@ -403,6 +442,7 @@ async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, i
     const answer = await authority.select("Choose a subagent routing profile", options);
     if (answer === undefined) return undefined;
     authority.assertCurrent();
+    if (answer === INHERIT && session) return "inherit";
     if (answer === "none") return null;
     if (answer === "previous") { page--; continue; }
     if (answer === "next") { page++; continue; }
@@ -413,13 +453,14 @@ async function chooseSubagentRoutingProfile(authority: DsmmTuiActionAuthority, i
   }
 }
 
-function formatSubagentRoutingInventory(snapshot: SubagentRoutingProfileSnapshot, capturedId: string | null, capturedRevision: string | null): string {
+function formatSubagentRoutingInventory(snapshot: SubagentRoutingProfileSnapshot, session: SubagentRoutingSessionSnapshot): string {
   const rows = snapshot.profiles.map(profile => `${profile.id} | ${bounded(profile.label?.trim() || "unlabelled", 80)} | ${profile.error?.code ?? profile.revision ?? "unavailable"}`);
   return [
-    `Captured in this session: ${capturedId ?? "none"}${capturedRevision ? ` (${capturedRevision})` : ""}`,
+    `This session: enabled=${session.enabled}; override=${session.enabledOverride ?? "inherit"}; profile=${session.profileId ?? "none"}; scope=${session.profileScope}; encourage=${session.encourageSubagent}`,
+    `Session profile revision: ${session.appliedRevision ?? "none"}`,
     `Future default: ${snapshot.selectedId ?? "none"}`,
     `Selection revision: ${snapshot.selectionRevision}`,
-    `Native routing switches: enabled=${snapshot.routingEnabled ?? false}; orchestrator=${snapshot.orchestratorEnabled ?? false}`,
+    `Native routing switches: enabled=${snapshot.routingEnabled ?? false}; orchestrator=${snapshot.orchestratorEnabled ?? false}; encourage=${snapshot.encourageSubagent ?? false}`,
     `Store: ${snapshot.origin ?? "unknown"}; ${snapshot.readOnly ? "read-only" : "writable"}`,
     ...(rows.length === 0 ? ["No saved subagent routing profiles."] : rows)
   ].join("\n");

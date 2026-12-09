@@ -52,6 +52,7 @@ export interface DsmmPresetSettings {
 export interface DsmmNativeModelRoutingSettings {
   enabled: boolean;
   orchestratorEnabled: boolean;
+  encourageSubagent: boolean;
 }
 
 export interface DsmmSubagentSettings {
@@ -248,7 +249,7 @@ export const DEFAULT_DSMM_SETTINGS: DsmmSettings = {
   presets: {
     materialize: false
   },
-  subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false } },
+  subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false, encourageSubagent: false } },
   workflow: {
     policy: "risk-based",
     strictGates: true,
@@ -358,7 +359,8 @@ const PRESETS_SCHEMA = Schema.object({
 });
 const NATIVE_MODEL_ROUTING_SCHEMA = Schema.object({
   enabled: Schema.boolean().default(false),
-  orchestratorEnabled: Schema.boolean().default(false)
+  orchestratorEnabled: Schema.boolean().default(false),
+  encourageSubagent: Schema.boolean().default(false)
 });
 const SUBAGENTS_SCHEMA = Schema.object({
   toolTopology: Schema.union([Schema.const("per-role"), Schema.const("parameterized")]).default("per-role"),

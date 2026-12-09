@@ -8,11 +8,11 @@ import type { ReactElement } from "react";
 import { build } from "esbuild";
 import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
-import { parseStructuredRoutingDocument, editRoutingPath, moveRoutingChainItem, editRoutingRouteModel } from "../src/client/subagent-routing-structured.ts";
+import { parseStructuredRoutingDocument, editRoutingPath, moveRoutingChainItem, editRoutingRouteModel, isAliasRouteEntry } from "../src/client/subagent-routing-structured.ts";
 import { subagentRoutingEn, subagentRoutingZh } from "../src/client/subagent-routing-locales.ts";
 import type { SubagentRoutingController as ControllerType, SubagentRoutingViewSnapshot } from "../src/client/subagent-routing-controller.js";
 import type { DsmmSubagentRoutingRemote } from "../src/subagent-routing-remote.js";
-import type { SubagentRoutingProfileSnapshot } from "../src/subagent-routing-types.js";
+import type { SubagentRoutingProfileSnapshot, SubagentRoutingSessionSnapshot } from "../src/subagent-routing-types.js";
 import { createStarterSubagentRoutingProfile, formatSubagentRoutingProfileJsonc } from "../src/subagent-routing-profiles.ts";
 
 const bundle = await build({
@@ -102,18 +102,51 @@ test("subagent routing structured JSONC helpers preserve comments across route e
   assert.ok(moved.includes("// profile comment"));
   assert.ok(moved.includes("// category comment"));
   const movedDoc = parseStructuredRoutingDocument(moved);
-  assert.equal(movedDoc?.categories.quick.chain[0].model, "m2");
-  assert.equal(movedDoc?.categories.quick.chain[1].model, "m1");
+  assert.ok(movedDoc !== null);
+  assert.equal("model" in movedDoc.categories.quick.chain[0] ? movedDoc.categories.quick.chain[0].model : "", "m2");
+  assert.equal("model" in movedDoc.categories.quick.chain[1] ? movedDoc.categories.quick.chain[1].model : "", "m1");
 
   const editedRoute = editRoutingRouteModel(moved, ["categories", "quick", "chain", 0], "p3", "m3");
-  assert.equal(parseStructuredRoutingDocument(editedRoute)?.categories.quick.chain[0].provider, "p3");
+  const editedFirst = parseStructuredRoutingDocument(editedRoute!)?.categories.quick.chain[0];
+  assert.equal(editedFirst && "provider" in editedFirst ? editedFirst.provider : "", "p3");
 
-  const withCustom = editRoutingPath(editedRoute, ["categories", "security"], { description: "Security review", chain: [] });
-  assert.ok(withCustom.includes("// profile comment"));
-  assert.deepEqual(Object.keys(parseStructuredRoutingDocument(withCustom)?.categories ?? {}), ["quick", "security"]);
+  const withCustom = editRoutingPath(editedRoute!, ["categories", "security"], { description: "Security review", chain: [] });
+  assert.ok(withCustom!.includes("// profile comment"));
+  assert.deepEqual(Object.keys(parseStructuredRoutingDocument(withCustom!)?.categories ?? {}), ["quick", "security"]);
+
+  const withAliases = `{
+  // aliases and flags
+  "version": 1,
+  "id": "aliased",
+  "encourageSubagent": true,
+  "aliases": {
+    "fast": { "provider": "p1", "model": "m-fast", "reasoningEffort": "low" }
+  },
+  "categories": {
+    "quick": {
+      "description": "Fast tasks",
+      "starred": true,
+      "chain": [
+        { "alias": "fast", "reasoningEffort": "medium" },
+        { "provider": "p2", "model": "m2" }
+      ],
+      "difficulties": {
+        "high": { "alias": "fast" }
+      }
+    }
+  }
+}\n`;
+  const parsedAliases = parseStructuredRoutingDocument(withAliases);
+  assert.ok(parsedAliases !== null);
+  assert.equal(parsedAliases.encourageSubagent, true);
+  assert.deepEqual(parsedAliases.aliases?.fast, { provider: "p1", model: "m-fast", reasoningEffort: "low" });
+  assert.equal(parsedAliases.categories.quick.starred, true);
+  assert.equal(isAliasRouteEntry(parsedAliases.categories.quick.chain[0]), true);
+  assert.deepEqual(parsedAliases.categories.quick.chain[0], { alias: "fast", reasoningEffort: "medium" });
+  assert.deepEqual(parsedAliases.categories.quick.difficulties?.high, { alias: "fast" });
 });
 
-test("SubagentRoutingController manages CRUD and works without remote.session model catalog", async () => {
+test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagent, and session overrides", async () => {
   const rev1 = "1".repeat(64);
   const rev2 = "2".repeat(64);
   const selRev1 = "a".repeat(64);
@@ -125,6 +158,22 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
     selectionRevision: "absent",
     routingEnabled: true,
     orchestratorEnabled: true,
+    encourageSubagent: false,
+  };
+  let sessionRevision = 1;
+  let sessionState: SubagentRoutingSessionSnapshot = {
+    sessionId: "ses-1",
+    enabled: true,
+    enabledOverride: null,
+    defaultEnabled: true,
+    profileId: "my-routing",
+    profileLabel: "My Routing",
+    appliedRevision: rev1,
+    profileScope: "inherit",
+    defaultProfileId: "my-routing",
+    encourageSubagent: false,
+    revision: `session-v${sessionRevision}`,
+    canModify: true,
   };
   const savedContents = new Map<string, string>();
   const remote: DsmmSubagentRoutingRemote = {
@@ -153,6 +202,27 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
       currentSnapshot = { ...currentSnapshot, profiles: currentSnapshot.profiles.filter(p => p.id !== req.id) };
       return ok(currentSnapshot);
     },
+    describeSession: async (sessionId) => ok({ ...sessionState, sessionId }),
+    updateSession: async (sessionId, req) => {
+      sessionRevision += 1;
+      const nextEnabledOverride = req.enabled === undefined ? sessionState.enabledOverride : req.enabled;
+      const nextScope = req.profileScope ?? sessionState.profileScope;
+      const nextProfileId = nextScope === "none"
+        ? null
+        : nextScope === "selected"
+          ? (req.profileId ?? null)
+          : sessionState.defaultProfileId;
+      sessionState = {
+        ...sessionState,
+        sessionId,
+        enabledOverride: nextEnabledOverride,
+        enabled: nextEnabledOverride ?? sessionState.defaultEnabled,
+        profileScope: nextScope,
+        profileId: nextProfileId,
+        revision: `session-v${sessionRevision}`,
+      };
+      return ok(sessionState);
+    },
   };
 
   const controller = new SubagentRoutingController(remote);
@@ -162,9 +232,28 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
 
   controller.create();
   controller.editId("my-routing");
+  controller.setEncourageSubagent(true);
+  assert.equal(controller.addAlias("fast", "openai", "gpt-5-mini", "low"), true);
+  assert.equal(controller.addAlias("fast", "openai", "dup"), false);
+  assert.equal(controller.addAlias("INVALID!", "openai", "bad"), false);
+  controller.editAlias("fast", "openai", "gpt-5-nano");
+  controller.editAliasEffort("fast", "medium");
   controller.addCategory("triage", "Triage", "Quick triage");
+  controller.toggleCategoryStarred("triage");
   controller.addChainRoute("triage");
   controller.editChainRoute("triage", 0, "openai", "gpt-5-mini");
+  controller.setChainRouteMode("triage", 0, "alias");
+  controller.setDifficultyMode("triage", "high", "alias");
+  controller.editDifficultyAlias("triage", "high", "fast");
+  const editedDoc = parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!;
+  assert.equal(editedDoc.encourageSubagent, true);
+  assert.deepEqual(editedDoc.aliases?.fast, { provider: "openai", model: "gpt-5-nano", reasoningEffort: "medium" });
+  assert.equal(editedDoc.categories.triage.starred, true);
+  assert.deepEqual(editedDoc.categories.triage.chain[0], { alias: "fast" });
+  assert.deepEqual(editedDoc.categories.triage.difficulties?.high, { alias: "fast" });
+
+  controller.setChainRouteMode("triage", 0, "direct");
+  assert.deepEqual(parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!.categories.triage.chain[0], { provider: "openai", model: "gpt-5-nano" });
   controller.setDifficultyMode("triage", "high", "route");
   controller.editDifficultyRoute("triage", "high", "openai", "gpt-5");
   await controller.save();
@@ -178,14 +267,34 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
   snap = controller.store.getSnapshot();
   assert.equal(snap.snapshot?.selectedId, "my-routing");
 
+  // Session overrides
+  controller.setSession("ses-1");
+  for (let i = 0; i < 20 && controller.store.getSnapshot().sessionBusy !== null; i++) await Promise.resolve();
+  assert.equal(controller.store.getSnapshot().session?.sessionId, "ses-1");
+  await controller.setSessionEnabled(false);
+  assert.equal(controller.store.getSnapshot().session?.enabled, false);
+  assert.equal(controller.store.getSnapshot().session?.enabledOverride, false);
+  await controller.setSessionProfile("none");
+  assert.equal(controller.store.getSnapshot().session?.profileScope, "none");
+  assert.equal(controller.store.getSnapshot().session?.profileId, null);
+  await controller.setSessionProfile("selected", "my-routing");
+  assert.equal(controller.store.getSnapshot().session?.profileScope, "selected");
+  assert.equal(controller.store.getSnapshot().session?.profileId, "my-routing");
+  await controller.setSessionEnabled(null);
+  assert.equal(controller.store.getSnapshot().session?.enabledOverride, null);
+  assert.equal(controller.store.getSnapshot().session?.enabled, true);
+
   await controller.clearDefault();
   assert.equal(controller.store.getSnapshot().snapshot?.selectedId, null);
 
   await controller.remove("my-routing");
   assert.equal(controller.store.getSnapshot().snapshot?.profiles.length, 0);
 
-  // Render SubagentRoutingSection in EN and ZH without throwing
+  // Render SubagentRoutingSection with aliases, starred category, and encourage status in EN and ZH
   controller.create();
+  controller.addAlias("fast", "openai", "gpt-5-mini");
+  controller.toggleCategoryStarred("quick");
+  controller.setEncourageSubagent(true);
   const viewSnap: SubagentRoutingViewSnapshot = controller.store.getSnapshot();
   const textEn = collectText(SubagentRoutingSection({
     ...controller.actions,
@@ -193,7 +302,10 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
     t: translateEn,
   }));
   assert.ok(textEn.includes(subagentRoutingEn.title));
+  assert.ok(textEn.includes(subagentRoutingEn.aliasesHeading));
+  assert.ok(textEn.includes(subagentRoutingEn.categoryStarredTag));
   assert.ok(textEn.includes("quick"));
+  assert.ok(textEn.includes("fast"));
 
   const textZh = collectText(SubagentRoutingSection({
     ...controller.actions,
@@ -201,6 +313,11 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
     t: translateZh,
   }));
   assert.ok(textZh.includes(subagentRoutingZh.title));
+  assert.ok(textZh.includes(subagentRoutingZh.aliasesHeading));
+  assert.ok(textZh.includes(subagentRoutingZh.categoryStarredTag));
+
+  controller.removeAlias("fast");
+  assert.equal(parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!.aliases, undefined);
 
   // Invalid raw JSONC renders fallback alert
   controller.editContent("{ broken json");
@@ -213,4 +330,54 @@ test("SubagentRoutingController manages CRUD and works without remote.session mo
   assert.ok(brokenText.includes(subagentRoutingEn.rawInvalidNotice));
 
   controller.dispose();
+});
+
+test("SubagentRoutingController fences stale session reads and blocks updates when canModify is false", async () => {
+  let resolveOldRead: ((result: RemoteResult<SubagentRoutingSessionSnapshot>) => void) | null = null;
+  let updates = 0;
+  const makeSession = (sessionId: string, canModify: boolean): SubagentRoutingSessionSnapshot => ({
+    sessionId,
+    enabled: true,
+    enabledOverride: null,
+    defaultEnabled: true,
+    profileId: null,
+    appliedRevision: null,
+    profileScope: "inherit",
+    defaultProfileId: null,
+    encourageSubagent: false,
+    revision: "rev-1",
+    canModify,
+    ...(canModify ? {} : { unavailableReason: "busy" }),
+  });
+  const remote: DsmmSubagentRoutingRemote = {
+    describe: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
+    read: async (id) => ok({ id, content: "", revision: "1".repeat(64) }),
+    save: async (req) => ok({ id: req.id, content: req.content, revision: "1".repeat(64) }),
+    select: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
+    delete: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
+    describeSession: async (sessionId) => sessionId === "ses-old"
+      ? new Promise(resolve => { resolveOldRead = resolve; })
+      : ok(makeSession(sessionId, false)),
+    updateSession: async (sessionId) => {
+      updates += 1;
+      return ok(makeSession(sessionId, true));
+    },
+  };
+  const controller = new SubagentRoutingController(remote);
+  try {
+    controller.setSession("ses-old");
+    controller.setSession("ses-new");
+    for (let i = 0; i < 20 && controller.store.getSnapshot().sessionBusy !== null; i++) await Promise.resolve();
+    assert.equal(controller.store.getSnapshot().session?.sessionId, "ses-new");
+
+    resolveOldRead?.(ok(makeSession("ses-old", true)));
+    await Promise.resolve();
+    assert.equal(controller.store.getSnapshot().session?.sessionId, "ses-new");
+
+    await controller.setSessionEnabled(false);
+    await controller.setSessionProfile("none");
+    assert.equal(updates, 0);
+  } finally {
+    controller.dispose();
+  }
 });

@@ -143,7 +143,8 @@ test("TUI settings use the exact native namespace and typed inherit clears", () 
   assert.equal(section.ns, "real-native-entry");
   assert.deepEqual(section.fields.map(field => field.path.join(".")), [
     "rootModelPolicy", "defaultActive", "locale", "workflow.policy", "subagents.toolTopology",
-    "subagents.nativeModelRouting.enabled", "subagents.nativeModelRouting.orchestratorEnabled"
+    "subagents.nativeModelRouting.enabled", "subagents.nativeModelRouting.orchestratorEnabled",
+    "subagents.nativeModelRouting.encourageSubagent"
   ]);
   assert.equal(section.fields.some(field => field.path.includes("profile") || field.path.includes("model")), false);
   const policy = section.fields[0]!;
@@ -589,6 +590,8 @@ test("managed TUI config, status, and routing manage independent subagent routin
       "native-subagent-routing", "true",
       "browse",
       "future", "routing:0",
+      "session-toggle", "false",
+      "session-profile", "routing:0",
       "future", "none",
       "future", "routing:0"
     ];
@@ -613,7 +616,7 @@ test("managed TUI config, status, and routing manage independent subagent routin
 
     const browse = await f.run("routing");
     assert.equal(browse.kind, "success");
-    assert.match(browse.text ?? "", /Captured in this session: none/u);
+    assert.match(browse.text ?? "", /This session: enabled=true; override=inherit; profile=none; scope=inherit; encourage=false/u);
     assert.match(browse.text ?? "", /tiered \| Tiered Routing/u);
 
     const selectFuture = await f.run("routing");
@@ -621,9 +624,16 @@ test("managed TUI config, status, and routing manage independent subagent routin
     assert.equal((await runtime.describe()).selectedId, saved.id);
     assert.equal(runtime.admission(f.agent).selectedId, null, "running session keeps its captured routing profile");
 
+    const sessionToggle = await f.run("routing");
+    assert.equal(sessionToggle.kind, "success");
+    assert.equal(runtime.sessionState(f.agent).enabledOverride, false);
+    const sessionProfile = await f.run("routing");
+    assert.equal(sessionProfile.kind, "success");
+    assert.equal(runtime.admission(f.agent).selectedId, "tiered");
+
     const status = await f.run("status");
     assert.equal(status.kind, "success");
-    assert.match(status.text ?? "", /Native subagent routing \(admitted\): enabled=true; orchestrator=false; captured=none/u);
+    assert.match(status.text ?? "", /Native subagent routing \(admitted\): enabled=false; default=true; orchestrator=false; encourage=false; profile=tiered; scope=selected/u);
     assert.match(status.text ?? "", /Future subagent routing default: tiered/u);
 
     const clearFuture = await f.run("routing");

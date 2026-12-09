@@ -11,11 +11,25 @@ import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES } from "../subagent-routing-types.j
 import type {
   SubagentRoutingCategory,
   SubagentRoutingDifficulty,
+  SubagentRoutingDirectRouteEntry,
   SubagentRoutingProfileDocument,
   SubagentRoutingProfileReadResult,
   SubagentRoutingProfileSnapshot,
+  SubagentRoutingSessionProfileScope,
+  SubagentRoutingSessionSnapshot,
+  SubagentRoutingSessionUpdateRequest,
 } from "../subagent-routing-types.js";
-import { editRoutingPath, editRoutingRouteModel, moveRoutingChainItem, parseStructuredRoutingDocument } from "./subagent-routing-structured.js";
+import {
+  editRoutingAlias,
+  editRoutingPath,
+  editRoutingRouteAlias,
+  editRoutingRouteModel,
+  isAliasRouteEntry,
+  isDirectRouteEntry,
+  moveRoutingChainItem,
+  parseStructuredRoutingDocument,
+  removeRoutingAlias,
+} from "./subagent-routing-structured.js";
 
 export interface SubagentRoutingEditor {
   id: string;
@@ -51,26 +65,43 @@ export interface SubagentRoutingViewSnapshot {
   catalogBusy: boolean;
   catalogUnavailable: boolean;
   editorEpoch: number;
+  currentSessionId: string | null;
+  session: SubagentRoutingSessionSnapshot | null;
+  sessionBusy: "read" | "update" | null;
+  sessionIssue: SubagentRoutingIssue | null;
+  sessionViewEpoch: number;
 }
 
-export type DifficultyOverrideMode = "unset" | "effort" | "route";
+export type DifficultyOverrideMode = "unset" | "effort" | "route" | "alias";
 
 export interface SubagentRoutingActions {
   refresh(): Promise<void>;
+  refreshSession(): Promise<void>;
+  setSessionEnabled(enabled: boolean | null): Promise<void>;
+  setSessionProfile(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void>;
   open(id: string): Promise<void>;
   create(): Promise<void>;
   reload(): Promise<void>;
   editId(id: string): void;
   editContent(content: string): void;
   editPath(path: JsonPath, value: unknown): void;
+  setEncourageSubagent(value: boolean | undefined): void;
+  addAlias(aliasId: string, provider?: string, model?: string, reasoningEffort?: string): boolean;
+  editAlias(aliasId: string, provider: string, model: string): void;
+  editAliasEffort(aliasId: string, reasoningEffort: string | undefined): void;
+  removeAlias(aliasId: string): void;
   addCategory(id: string, label: string, description: string): boolean;
   removeCategory(id: string): void;
+  toggleCategoryStarred(categoryId: string): void;
   addChainRoute(categoryId: string): void;
   removeChainRoute(categoryId: string, index: number): void;
   moveChainRoute(categoryId: string, from: number, to: number): void;
   editChainRoute(categoryId: string, index: number, provider: string, model: string): void;
+  setChainRouteMode(categoryId: string, index: number, mode: "direct" | "alias", aliasId?: string): void;
+  editChainRouteAlias(categoryId: string, index: number, aliasId: string): void;
   setDifficultyMode(categoryId: string, difficulty: SubagentRoutingDifficulty, mode: DifficultyOverrideMode): void;
   editDifficultyRoute(categoryId: string, difficulty: SubagentRoutingDifficulty, provider: string, model: string): void;
+  editDifficultyAlias(categoryId: string, difficulty: SubagentRoutingDifficulty, aliasId: string): void;
   save(): Promise<void>;
   apply(): Promise<void>;
   clearDefault(): Promise<void>;
@@ -83,6 +114,8 @@ export interface SubagentRoutingActions {
 
 const NEW_EDITOR = "";
 const CATEGORY_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
+const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const MAX_ALIASES = 32;
 
 export function createStarterRoutingJsonc(id = "default"): string {
   const categories: Record<string, SubagentRoutingCategory> = {};
@@ -126,6 +159,11 @@ export class SubagentRoutingController {
     catalogBusy: false,
     catalogUnavailable: false,
     editorEpoch: 0,
+    currentSessionId: null,
+    session: null,
+    sessionBusy: null,
+    sessionIssue: null,
+    sessionViewEpoch: 0,
   };
   private baseContent = "";
   private listeners = new Set<() => void>();
@@ -133,6 +171,7 @@ export class SubagentRoutingController {
   private stopConnection: (() => void) | null = null;
   private disposed = false;
   private readEpoch = 0;
+  private sessionEpoch = 0;
 
   readonly store: HostObservable<SubagentRoutingViewSnapshot> = {
     getSnapshot: () => this.state,
@@ -147,20 +186,32 @@ export class SubagentRoutingController {
   constructor(private readonly remote: DsmmSubagentRoutingRemote) {
     this.actions = {
       refresh: () => this.refresh(),
+      refreshSession: () => this.refreshSession(),
+      setSessionEnabled: enabled => this.setSessionEnabled(enabled),
+      setSessionProfile: (scope, profileId) => this.setSessionProfile(scope, profileId),
       open: id => this.open(id),
       create: () => this.create(),
       reload: () => this.reload(),
       editId: id => this.editId(id),
       editContent: content => this.editContent(content),
       editPath: (path, value) => this.editPath(path, value),
+      setEncourageSubagent: value => this.setEncourageSubagent(value),
+      addAlias: (aliasId, provider, model, reasoningEffort) => this.addAlias(aliasId, provider, model, reasoningEffort),
+      editAlias: (aliasId, provider, model) => this.editAlias(aliasId, provider, model),
+      editAliasEffort: (aliasId, reasoningEffort) => this.editAliasEffort(aliasId, reasoningEffort),
+      removeAlias: aliasId => this.removeAlias(aliasId),
       addCategory: (id, label, description) => this.addCategory(id, label, description),
       removeCategory: id => this.removeCategory(id),
+      toggleCategoryStarred: categoryId => this.toggleCategoryStarred(categoryId),
       addChainRoute: categoryId => this.addChainRoute(categoryId),
       removeChainRoute: (categoryId, index) => this.removeChainRoute(categoryId, index),
       moveChainRoute: (categoryId, from, to) => this.moveChainRoute(categoryId, from, to),
       editChainRoute: (categoryId, index, provider, model) => this.editChainRoute(categoryId, index, provider, model),
+      setChainRouteMode: (categoryId, index, mode, aliasId) => this.setChainRouteMode(categoryId, index, mode, aliasId),
+      editChainRouteAlias: (categoryId, index, aliasId) => this.editChainRouteAlias(categoryId, index, aliasId),
       setDifficultyMode: (categoryId, difficulty, mode) => this.setDifficultyMode(categoryId, difficulty, mode),
       editDifficultyRoute: (categoryId, difficulty, provider, model) => this.editDifficultyRoute(categoryId, difficulty, provider, model),
+      editDifficultyAlias: (categoryId, difficulty, aliasId) => this.editDifficultyAlias(categoryId, difficulty, aliasId),
       save: () => this.save(),
       apply: () => this.apply(),
       clearDefault: () => this.clearDefault(),
@@ -190,6 +241,81 @@ export class SubagentRoutingController {
         if (next !== undefined) void this.refresh();
       }
     });
+  }
+
+  setSession(id: string | null): void {
+    if (this.disposed || id === this.state.currentSessionId) return;
+    this.sessionEpoch += 1;
+    this.emit({
+      currentSessionId: id,
+      session: null,
+      sessionBusy: null,
+      sessionIssue: null,
+      sessionViewEpoch: this.state.sessionViewEpoch + 1,
+    });
+    if (id !== null) void this.refreshSession();
+  }
+
+  async refreshSession(): Promise<void> {
+    const id = this.state.currentSessionId;
+    if (id === null || this.disposed) return;
+    const token = ++this.sessionEpoch;
+    this.emit({ sessionBusy: "read", sessionIssue: null });
+    try {
+      const res = await this.remote.describeSession(id);
+      if (this.disposed || token !== this.sessionEpoch || this.state.currentSessionId !== id) return;
+      if (!res.ok) {
+        this.emit({ session: null, sessionBusy: null, sessionIssue: issueFromError(res) });
+        return;
+      }
+      this.emit({ session: res.value, sessionBusy: null, sessionIssue: null });
+    } catch {
+      if (!this.disposed && token === this.sessionEpoch && this.state.currentSessionId === id) {
+        this.emit({ session: null, sessionBusy: null, sessionIssue: { kind: "transport", code: "transport" } });
+      }
+    }
+  }
+
+  private async updateSession(patch: Omit<SubagentRoutingSessionUpdateRequest, "sessionId" | "expectedRevision">): Promise<void> {
+    const id = this.state.currentSessionId;
+    const current = this.state.session;
+    if (id === null || current === null || !current.canModify || this.state.sessionBusy !== null || this.disposed) return;
+    const token = ++this.sessionEpoch;
+    this.emit({ sessionBusy: "update", sessionIssue: null });
+    try {
+      const res = await this.remote.updateSession(id, {
+        sessionId: id,
+        ...patch,
+        expectedRevision: current.revision,
+      });
+      if (this.disposed || token !== this.sessionEpoch || this.state.currentSessionId !== id) return;
+      if (!res.ok) {
+        this.emit({ sessionBusy: null, sessionIssue: issueFromError(res) });
+        return;
+      }
+      this.emit({
+        session: res.value,
+        sessionBusy: null,
+        sessionIssue: null,
+        sessionViewEpoch: this.state.sessionViewEpoch + 1,
+      });
+    } catch {
+      if (!this.disposed && token === this.sessionEpoch && this.state.currentSessionId === id) {
+        this.emit({ sessionBusy: null, sessionIssue: { kind: "transport", code: "transport" } });
+      }
+    }
+  }
+
+  async setSessionEnabled(enabled: boolean | null): Promise<void> {
+    await this.updateSession({ enabled });
+  }
+
+  async setSessionProfile(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void> {
+    await this.updateSession(
+      scope === "selected"
+        ? { profileScope: "selected", profileId: profileId ?? null }
+        : { profileScope: scope },
+    );
   }
 
   attachCatalog(remote: ModelCatalogRemote | null): void {
@@ -232,6 +358,9 @@ export class SubagentRoutingController {
       if (this.state.editor === null && snapshot.profiles.length > 0) {
         const target = snapshot.selectedId ?? snapshot.profiles[0]!.id;
         await this.loadEditor(target);
+      }
+      if (this.state.currentSessionId !== null) {
+        await this.refreshSession();
       }
     } catch {
       if (!this.disposed) this.emit({ busy: null, issue: { kind: "transport", code: "transport" } });
@@ -405,10 +534,96 @@ export class SubagentRoutingController {
     if (next !== null) this.editContent(next);
   }
 
+  setEncourageSubagent(value: boolean | undefined): void {
+    this.editPath(["encourageSubagent"], value);
+  }
+
+  addAlias(rawAliasId: string, provider = "", model = "", reasoningEffort?: string): boolean {
+    const editor = this.state.editor;
+    if (editor === null) return false;
+    const doc = parseStructuredRoutingDocument(editor.content);
+    if (doc === null) return false;
+    const aliasId = rawAliasId.trim();
+    const existing = doc.aliases ?? {};
+    if (!CATEGORY_ID_PATTERN.test(aliasId) || UNSAFE_KEYS.has(aliasId) || Object.hasOwn(existing, aliasId) || Object.keys(existing).length >= MAX_ALIASES) {
+      return false;
+    }
+    const next = editRoutingAlias(editor.content, aliasId, {
+      provider,
+      model,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
+    });
+    if (next === null) return false;
+    this.editContent(next);
+    return true;
+  }
+
+  editAlias(aliasId: string, provider: string, model: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const next = editRoutingAlias(editor.content, aliasId, { provider, model });
+    if (next !== null) this.editContent(next);
+  }
+
+  editAliasEffort(aliasId: string, reasoningEffort: string | undefined): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const next = editRoutingPath(editor.content, ["aliases", aliasId, "reasoningEffort"], reasoningEffort || undefined);
+    if (next !== null) this.editContent(next);
+  }
+
+  removeAlias(aliasId: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const next = removeRoutingAlias(editor.content, aliasId);
+    if (next !== null) this.editContent(next);
+  }
+
+  toggleCategoryStarred(categoryId: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const doc = parseStructuredRoutingDocument(editor.content);
+    const cat = doc?.categories[categoryId];
+    if (cat === undefined) return;
+    const next = editRoutingPath(editor.content, ["categories", categoryId, "starred"], cat.starred === true ? undefined : true);
+    if (next !== null) this.editContent(next);
+  }
+
   editChainRoute(categoryId: string, index: number, provider: string, model: string): void {
     const editor = this.state.editor;
     if (editor === null) return;
     const next = editRoutingRouteModel(editor.content, ["categories", categoryId, "chain", index], provider, model);
+    if (next !== null) this.editContent(next);
+  }
+
+  setChainRouteMode(categoryId: string, index: number, mode: "direct" | "alias", aliasId?: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const doc = parseStructuredRoutingDocument(editor.content);
+    const current = doc?.categories[categoryId]?.chain[index];
+    if (doc === null || current === undefined) return;
+    if (mode === "alias") {
+      const target = aliasId ?? (isAliasRouteEntry(current) ? current.alias : Object.keys(doc.aliases ?? {})[0] ?? "");
+      const next = editRoutingRouteAlias(editor.content, ["categories", categoryId, "chain", index], target);
+      if (next !== null) this.editContent(next);
+      return;
+    }
+    const resolved: SubagentRoutingDirectRouteEntry | undefined = isDirectRouteEntry(current)
+      ? current
+      : doc.aliases?.[current.alias];
+    const next = editRoutingRouteModel(
+      editor.content,
+      ["categories", categoryId, "chain", index],
+      resolved?.provider ?? "",
+      resolved?.model ?? "",
+    );
+    if (next !== null) this.editContent(next);
+  }
+
+  editChainRouteAlias(categoryId: string, index: number, aliasId: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const next = editRoutingRouteAlias(editor.content, ["categories", categoryId, "chain", index], aliasId);
     if (next !== null) this.editContent(next);
   }
 
@@ -417,7 +632,7 @@ export class SubagentRoutingController {
     if (editor === null) return;
     const doc = parseStructuredRoutingDocument(editor.content);
     const cat = doc?.categories[categoryId];
-    if (cat === undefined) return;
+    if (doc === null || cat === undefined) return;
     if (mode === "unset") {
       const remaining = { ...(cat.difficulties ?? {}) };
       delete remaining[difficulty];
@@ -432,19 +647,49 @@ export class SubagentRoutingController {
       const effort = existing?.reasoningEffort ?? "high";
       const next = editRoutingPath(editor.content, ["categories", categoryId, "difficulties", difficulty], { reasoningEffort: effort });
       if (next !== null) this.editContent(next);
-    } else {
-      const firstRoute = cat.chain[0];
-      const provider = existing && "provider" in existing && existing.provider ? existing.provider : (firstRoute?.provider ?? "");
-      const model = existing && "model" in existing && existing.model ? existing.model : (firstRoute?.model ?? "");
-      const next = editRoutingPath(editor.content, ["categories", categoryId, "difficulties", difficulty], { provider, model });
-      if (next !== null) this.editContent(next);
+      return;
     }
+    if (mode === "alias") {
+      const firstChain = cat.chain[0];
+      const fallbackAlias = existing && isAliasRouteEntry(existing)
+        ? existing.alias
+        : firstChain && isAliasRouteEntry(firstChain)
+          ? firstChain.alias
+          : Object.keys(doc.aliases ?? {})[0] ?? "";
+      const next = editRoutingRouteAlias(editor.content, ["categories", categoryId, "difficulties", difficulty], fallbackAlias);
+      if (next !== null) this.editContent(next);
+      return;
+    }
+    const firstChain = cat.chain[0];
+    const resolvedFirst = firstChain === undefined
+      ? undefined
+      : isDirectRouteEntry(firstChain)
+        ? firstChain
+        : doc.aliases?.[firstChain.alias];
+    const resolvedExisting = existing === undefined
+      ? undefined
+      : isDirectRouteEntry(existing)
+        ? existing
+        : isAliasRouteEntry(existing)
+          ? doc.aliases?.[existing.alias]
+          : undefined;
+    const provider = resolvedExisting?.provider || resolvedFirst?.provider || "";
+    const model = resolvedExisting?.model || resolvedFirst?.model || "";
+    const next = editRoutingPath(editor.content, ["categories", categoryId, "difficulties", difficulty], { provider, model });
+    if (next !== null) this.editContent(next);
   }
 
   editDifficultyRoute(categoryId: string, difficulty: SubagentRoutingDifficulty, provider: string, model: string): void {
     const editor = this.state.editor;
     if (editor === null) return;
     const next = editRoutingRouteModel(editor.content, ["categories", categoryId, "difficulties", difficulty], provider, model);
+    if (next !== null) this.editContent(next);
+  }
+
+  editDifficultyAlias(categoryId: string, difficulty: SubagentRoutingDifficulty, aliasId: string): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const next = editRoutingRouteAlias(editor.content, ["categories", categoryId, "difficulties", difficulty], aliasId);
     if (next !== null) this.editContent(next);
   }
 

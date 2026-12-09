@@ -3,19 +3,30 @@ import type { ProfileDiagnostic, ProfileErrorInfo, ProfileReadResult, ProfileSav
 export const SUBAGENT_ROUTING_DIFFICULTIES = ["low", "medium", "high"] as const;
 export type SubagentRoutingDifficulty = (typeof SUBAGENT_ROUTING_DIFFICULTIES)[number];
 
-export interface SubagentRoutingRouteEntry {
+export interface SubagentRoutingDirectRouteEntry {
   provider: string;
   model: string;
   reasoningEffort?: string;
+  alias?: never;
 }
+export interface SubagentRoutingAliasRouteEntry {
+  alias: string;
+  reasoningEffort?: string;
+  provider?: never;
+  model?: never;
+}
+export type SubagentRoutingRouteEntry =
+  | SubagentRoutingDirectRouteEntry
+  | SubagentRoutingAliasRouteEntry;
 
 export type SubagentRoutingDifficultyOverride =
   | SubagentRoutingRouteEntry
-  | { reasoningEffort: string; provider?: never; model?: never };
+  | { reasoningEffort: string; provider?: never; model?: never; alias?: never };
 
 export interface SubagentRoutingCategory {
   label?: string;
   description: string;
+  starred?: boolean;
   chain: SubagentRoutingRouteEntry[];
   difficulties?: Partial<Record<SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride>>;
 }
@@ -25,6 +36,8 @@ export interface SubagentRoutingProfileDocument {
   id: string;
   label?: string;
   notes?: string;
+  encourageSubagent?: boolean;
+  aliases?: Record<string, SubagentRoutingDirectRouteEntry>;
   categories: Record<string, SubagentRoutingCategory>;
 }
 
@@ -66,4 +79,29 @@ export interface SubagentRoutingProfileSnapshot {
   readOnly?: boolean;
   routingEnabled?: boolean;
   orchestratorEnabled?: boolean;
+  encourageSubagent?: boolean;
+}
+
+export type SubagentRoutingSessionProfileScope = "inherit" | "none" | "selected";
+export interface SubagentRoutingSessionSnapshot {
+  sessionId: string;
+  enabled: boolean;
+  enabledOverride: boolean | null;
+  defaultEnabled: boolean;
+  profileId: string | null;
+  profileLabel?: string;
+  appliedRevision: string | null;
+  profileScope: SubagentRoutingSessionProfileScope;
+  defaultProfileId: string | null;
+  encourageSubagent: boolean;
+  revision: string;
+  canModify: boolean;
+  unavailableReason?: "busy" | "not-owned" | "unavailable";
+}
+export interface SubagentRoutingSessionUpdateRequest {
+  sessionId: string;
+  enabled?: boolean | null;
+  profileScope?: SubagentRoutingSessionProfileScope;
+  profileId?: string | null;
+  expectedRevision?: string;
 }
