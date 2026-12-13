@@ -107,6 +107,20 @@ test("compact and familyless series retain local version facts across the finite
   assert.equal(recognizeModelName("luna-6")?.versionParts, 1);
 });
 
+test("GPT 6.3+ Astra recognition requires the Astra series and minimum version", () => {
+  for (const [model, expected] of [
+    ["gpt-6.3-astra", true], ["gpt-6.3-astra-fast", true], ["openai/gpt-6.3-astra", true],
+    ["GPT-6.3 Astra", true], ["gpt-6.4-astra", true], ["gpt-7-astra", true],
+    ["astra-6.3", true], ["6.3-astra", true], ["gpt-6.3-astra-codex", true],
+    ["gpt-6-astra", false], ["gpt-6.2-astra", false], ["gpt-6.2-astra-high", false],
+    ["gpt-6.3-sol", false], ["gpt-6.3-luna", false], ["gpt-6.3-terra", false],
+    ["gpt-6.3", false], ["codex", false], ["codex-6.3-astra", false]
+  ] as const) {
+    assert.equal(recognizeModelName(model)?.gpt63AstraOrLater, expected, model);
+  }
+  assert.equal(recognizeModelName("gpt-6.3-astra-codex")?.family, "codex");
+});
+
 test("leftmost spans own adjacent versions and stop at independent same-family series", () => {
   for (const [model, family, series, version] of [
     ["6.1sol-opus5", "gpt", "sol", [6, 1, 0]], ["opus4.7-gpt6.1sol", "claude", "opus", [4, 7, 0]],

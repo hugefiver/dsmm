@@ -128,7 +128,8 @@ With Deepwork active, [prompt assembly](../src/prompts.ts) selects guidance from
 
 | Recognized model | DW calibration |
 | --- | --- |
-| GPT or Codex, any generation | Shared `gpt` execution guidance; Codex models also use the native tool-compatibility base where a model base applies. |
+| Astra series at version 6.3 or later | `gpt-6-3-astra` calibration replaces the shared `gpt` layer. This includes familyless forms such as `6.3-astra` and composite `gpt-6.3-astra-codex`; the latter also retains the Codex compatibility base. Other 6.3 series and bare `gpt-6.3` do not qualify. |
+| All other GPT or Codex identities | Shared `gpt` execution guidance; Codex models also use the native tool-compatibility base where a model base applies. |
 | Claude, any generation (including Opus, Fable and Mythos) | One `claude` additive across roles and categories. |
 | Grok or DeepSeek | `grok` or `deepseek` additive across roles and categories. Grok prompt recognition leaves its reasoning family unknown. |
 | Gemini | `gemini` where a model base applies; major 4 and later also receive `gemini-4`. `gemini-4.x-pro` qualifies; bare `4.x` does not identify Gemini. |

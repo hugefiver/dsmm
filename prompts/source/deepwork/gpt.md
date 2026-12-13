@@ -1,6 +1,8 @@
 # Execution Discipline
 
-Identify the requested outcome. Read the supplied context and each source the user names as a basis for the work in full. Narrow further discovery to the relevant symbol, path, or interface. Stop searching once the evidence settles the question; ask when a missing fact or user decision would change the result.
+Identify the requested outcome. Read the supplied context and each source the user names as a basis for the work in full. Read the relevant source widely once, with enough surrounding context to understand the unit, rather than collecting small overlapping fragments. A later narrow read needs a new question or changed evidence. Narrow further discovery to the relevant symbol, path, or interface. Stop searching once the evidence settles the question; ask when a missing fact or user decision would change the result.
+
+Issue calls known to be independent in the same batch. Sequence a call only when its input depends on an earlier result or it shares mutable state.
 
 Keep the main task moving. If an unrelated defect surfaces, note its location and impact for follow-up. If it blocks delivery or makes proceeding unsafe, pause the affected work and report what is needed. Diagnose a technical failure before changing methods or parameters; use new results to choose the next step.
 

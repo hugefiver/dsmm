@@ -31,7 +31,7 @@ function generalModelCalibration(model: string): string {
   switch (recognized?.identifier) {
     case "gpt":
     case "codex":
-      return asset("deepwork/gpt.md");
+      return asset(recognized.gpt63AstraOrLater ? "deepwork/gpt-6-3-astra.md" : "deepwork/gpt.md", { attribution: "strip" });
     case "gemini":
       return recognized.gemini4OrLater
         ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."
@@ -58,10 +58,11 @@ export function promptModelVariants(role: string | undefined, model: string): st
   const recognized = recognizeModelName(model, { promptAliases: true });
   const identifier = recognized?.identifier;
   const gpt = identifier === "gpt" || identifier === "codex";
+  const gptVariant = recognized?.gpt63AstraOrLater ? "gpt-6-3-astra" : "gpt";
   const additive = identifier === "claude" ? ["claude"] : identifier === "grok" ? ["grok"] : identifier === "deepseek" ? ["deepseek"]
-    : gpt ? ["gpt"] : identifier === "kimi" ? [kimiVariant(recognized!.version)] : recognized?.gemini4OrLater ? ["gemini-4"] : recognized?.swe2OrLater ? ["swe-2"] : [];
+    : gpt ? [gptVariant] : identifier === "kimi" ? [kimiVariant(recognized!.version)] : recognized?.gemini4OrLater ? ["gemini-4"] : recognized?.swe2OrLater ? ["swe-2"] : [];
   const base = role === "planner" ? "planner"
-    : recognized?.family === "codex" ? "codex" : gpt ? "gpt" : identifier === "gemini" ? "gemini" : identifier === "glm" ? "glm" : "default";
+    : recognized?.family === "codex" ? "codex" : gpt ? gptVariant : identifier === "gemini" ? "gemini" : identifier === "glm" ? "glm" : "default";
   return [...new Set([base, ...additive])].filter((variant) => variant !== "default");
 }
 
@@ -75,7 +76,7 @@ export function roleModelCalibration(role: SourceRoleContent | undefined, model:
       : identifier === "gemini" || identifier === "glm" || identifier === "claude" ? identifier : "unknown";
     // Categories carry only their own family layer + additive model calibration,
     // not the base-agent Gemini/GLM/planner workflow variants.
-    return [category.calibrations.get(family), ...layers.filter((_layer, index) => ["gpt", "claude", "grok", "deepseek", "kimi", "kimi-k3-1", "gemini-4", "swe-2"].includes(variants[index]))].filter(Boolean).join("\n\n---\n\n");
+    return [category.calibrations.get(family), ...layers.filter((_layer, index) => ["gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "kimi", "kimi-k3-1", "gemini-4", "swe-2"].includes(variants[index]))].filter(Boolean).join("\n\n---\n\n");
   }
   return layers.join("\n\n---\n\n");
 }

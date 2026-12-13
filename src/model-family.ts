@@ -9,6 +9,7 @@ interface ModelNameRecognition {
   series: ModelSeries | undefined;
   version: readonly [number, number, number] | undefined;
   versionParts: number | undefined;
+  gpt63AstraOrLater: boolean;
   fable52OrLater: boolean;
   opus5OrLater: boolean;
   gemini4OrLater: boolean;
@@ -159,6 +160,8 @@ export function recognizeModelName(model: string, options: { promptAliases?: boo
     const version = /^\.x/u.test(name.slice(parsed.end)) ? undefined : parsed.version;
     first = {
       identifier, family, series, version: parsed.version, versionParts: parsed.versionParts,
+      gpt63AstraOrLater: identifier === "gpt" && series === "astra" && version !== undefined
+        && (version[0] > 6 || version[0] === 6 && version[1] >= 3),
       fable52OrLater: fable && version !== undefined && (version[0] > 5 || version[0] === 5 && version[1] >= 2),
       opus5OrLater: !fable && series === "opus" && (version?.[0] ?? 0) >= 5,
       gemini4OrLater: identifier === "gemini" && (geminiWildcardMajor ?? version?.[0] ?? 0) >= 4,

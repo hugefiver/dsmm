@@ -27,11 +27,19 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
 
 Test the affected component at the narrowest width it actually reaches in a supported layout. Measure the rendered component in context: a sidebar, dialog, or grid column can be narrower than the mobile viewport. Use realistic long labels, values, or messages in the target language in that same narrow layout. Check for clipping, unintended overflow or wrapping, and actions or content that become inaccessible. For before/after captures, keep the layout settings, locale, and test copy fixed. Record both measured widths if the change affects them.
 
+For Korean Hangul copy, body text line height must be at least 1.35 times the font size. Headings and labels use `word-break: keep-all`, and the page or passage declares Korean with `lang="ko"` or an equivalent scoped language attribute. Verify computed `line-height` / `font-size` on body copy, computed `word-break` on headings and labels, and `:lang(ko)` on each sample.
+
 ### Baseline Discipline
 
 - **Capture Before Edits**: Always capture baseline screenshots or render state *before* editing project source.
 - **Identical Conditions**: Post-change screenshots MUST be captured with the exact same 6 parameters.
 - **No Fake Baselines**: If a pre-change baseline was not captured before editing, **never** revert code temporarily to fabricate a retroactive baseline, and **never** disguise a post-change capture as a "before" state. Explicitly disclose that comparative baseline evidence is unavailable, and verify the post-change state directly against requirements.
+
+### Capture density and terminal fills
+
+For images delivered to people in chat, reports, or documents, render at `deviceScaleFactor: 2` with the same CSS viewport. Confirm that the PNG has twice the CSS width and height; do not upscale a 1× frame. Keep device-emulation and reference-diff frames at their specified density.
+
+For a TUI truecolor capture, inspect background block fills separately from text contrast. Flag a broad high-chroma fill that draws attention away from the active row or status and name the region. A small saturated accent that identifies a state is not the same defect.
 
 ---
 

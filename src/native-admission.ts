@@ -355,6 +355,7 @@ export class NativeAdmission {
       await this.created(child, waiting.source, waiting.signal);
     };
     void admission().then(waiting.resolve, error => {
+      if (!this.lifetime.signal.aborted) this.ctx.logger.warn("Subagent %s admission failed: %s", child.id, error);
       this.failedInstallations.add(child);
       waiting.reject(error);
       child.cancel({ kind: "disposed" });
@@ -1024,7 +1025,6 @@ export class NativeAdmission {
         }
         return next();
       }, { prepend: true });
-      await this.profiles.revalidateActivation(admission);
       check();
       if (pending) this.check(pending);
       if (continuationProvider && this.ctx.get("subagents")!.getProvider(continuationProvider.name) !== continuationProvider) throw new SubagentError("Role provider changed", "UNAUTHORIZED");

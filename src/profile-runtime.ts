@@ -80,7 +80,6 @@ export class DsmmProfileRuntime {
   private readonly bound = new WeakMap<DshAgent, AdmittedProfile>();
   private readonly observations = new WeakMap<AdmittedProfile, ProfileSelectionState>();
   private readonly historyAdmissions = new WeakSet<DsmmProfileAdmission>();
-  private readonly activationChecks = new WeakMap<DsmmProfileAdmission, () => Promise<void>>();
   private readonly sessionObservations = new WeakMap<DsmmProfileAdmission, string>();
   private disposed = false;
   private queue: Promise<unknown> = Promise.resolve();
@@ -186,21 +185,11 @@ export class DsmmProfileRuntime {
     const prepared = this.prepare(selected.document, selected, newEpoch(), scope, deployment);
     const candidate = parentMaxDepth === undefined ? prepared : freezeSettings({ ...prepared, settings: { ...prepared.settings,
       subagents: { ...prepared.settings.subagents, maxDepth: Math.min(parentMaxDepth, prepared.settings.subagents.maxDepth ?? parentMaxDepth) } } });
-    const check = async () => {
-      this.assertCurrent(); signal.throwIfAborted();
-      const latestOwn = await this.store.loadSessionSelectionIdentity(sessionId);
-      const latest = scope === "global-default" && own.admissionEpoch === null ? await this.store.loadSelectionIdentity() : pointer;
-      if (latestOwn.selectionRevision !== own.selectionRevision || latest.selectionRevision !== pointer.selectionRevision
-        || selected.selectedId !== null && (await this.store.read(selected.selectedId)).revision !== selected.appliedRevision
-        || !isDeepStrictEqual(await this.options.readDesired?.(), deployment)) throw new DsmmProfileError("conflict", "Configuration changed during activation.");
-      this.assertCurrent(); signal.throwIfAborted();
-    };
-    await this.validate(candidate.settings); await check();
-    this.activationChecks.set(candidate, check);
+    await this.validate(candidate.settings);
+    this.assertCurrent(); signal.throwIfAborted();
     this.sessionObservations.set(candidate, own.selectionRevision);
     return candidate;
   }
-  async revalidateActivation(admission: DsmmProfileAdmission): Promise<void> { await this.activationChecks.get(admission)?.(); }
   async getSession(agent: DshAgent): Promise<DsmmSessionProfileSnapshot> {
     this.assertRoot(agent);
     const admitted = this.admission(agent);

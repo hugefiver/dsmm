@@ -29,8 +29,8 @@ const { DEFAULT_DSMM_SETTINGS } = await import("../src/settings.ts");
 
 const LAYERED_ROLES = ["dsmm-builder", "dsmm-orchestrator", "dsmm-planner", "dsmm-research"] as const;
 const P = (...additives: string[]) => ["planner", ...additives];
-const kimi = ["kimi"], kimi31 = ["kimi-k3-1"], gpt = ["gpt"], claude = ["claude"], gemini = ["gemini"],
-  gemini4 = ["gemini", "gemini-4"], codexGpt = ["codex", "gpt"], grok = ["grok"], deepseek = ["deepseek"],
+const kimi = ["kimi"], kimi31 = ["kimi-k3-1"], gpt = ["gpt"], gpt63 = ["gpt-6-3-astra"], claude = ["claude"], gemini = ["gemini"],
+  gemini4 = ["gemini", "gemini-4"], codexGpt = ["codex", "gpt"], codexGpt63 = ["codex", "gpt-6-3-astra"], grok = ["grok"], deepseek = ["deepseek"],
   swe2 = ["swe-2"], glm = ["glm"], none: readonly string[] = [];
 
 test("model identifiers select builder and planner variants from the leftmost family identifier", () => {
@@ -66,6 +66,14 @@ test("model identifiers select builder and planner variants from the leftmost fa
     ["gemini5.xfoo", gemini, ["planner"]], ["gemini5.x.1", gemini, ["planner"]], ["gemini5foo", gemini, ["planner"]],
     ["gemini40.1foo", gemini, ["planner"]], ["gemini-3-gemini-4-pro", gemini, ["planner"]], ["gemini-gpt-6", gemini, ["planner"]],
     ["gpt-6.1-sol", gpt, P("gpt")], ["gpt-5.5-codex", codexGpt, P("gpt")], ["gpt6.1sol", gpt, P("gpt")], ["sol6.1", gpt, P("gpt")],
+    ["gpt-6.3-astra", gpt63, P("gpt-6-3-astra")], ["gpt-6.3-astra-fast", gpt63, P("gpt-6-3-astra")],
+    ["openai/gpt-6.3-astra", gpt63, P("gpt-6-3-astra")], ["GPT-6.3 Astra", gpt63, P("gpt-6-3-astra")],
+    ["gpt-6.4-astra", gpt63, P("gpt-6-3-astra")], ["gpt-7-astra", gpt63, P("gpt-6-3-astra")],
+    ["astra-6.3", gpt63, P("gpt-6-3-astra")], ["6.3-astra", gpt63, P("gpt-6-3-astra")],
+    ["gpt-6.3-astra-codex", codexGpt63, P("gpt-6-3-astra")],
+    ["gpt-6-astra", gpt, P("gpt")], ["gpt-6.2-astra", gpt, P("gpt")], ["gpt-6.2-astra-high", gpt, P("gpt")],
+    ["gpt-6.3-sol", gpt, P("gpt")], ["gpt-6.3-luna", gpt, P("gpt")], ["gpt-6.3-terra", gpt, P("gpt")],
+    ["gpt-6.3", gpt, P("gpt")], ["codex", codexGpt, P("gpt")],
     ["6.1sol", gpt, P("gpt")], ["terra6.2", gpt, P("gpt")], ["6astra", gpt, P("gpt")], ["luna-6", gpt, P("gpt")],
     ["gpt6.1sol-codex", codexGpt, P("gpt")], ["sol6.1-codex", codexGpt, P("gpt")], ["auto-gpt-6.1-sol", gpt, P("gpt")],
     ["auto-gpt/6.1/sol", gpt, P("gpt")], ["PREFIX_CHATGPT_6_1_SOL", gpt, P("gpt")], ["prefix-gpt-5.6-codex-fast", codexGpt, P("gpt")],
@@ -100,7 +108,9 @@ test("roles compose the category family, base, planner and additive layers once 
   const layerMarker = (layer: string) => layer.startsWith("category:") ? `[fixture:${layer}]` : marker(`deepwork/${layer}.md`);
   const layersOf = (prompt: string) => [...prompt.matchAll(/\[fixture:(?:deepwork\/[^\]]+|category:[^\]]+)\]/gu)].map(match => match[0]);
   for (const [model, family, base, additives] of [
-    ["gpt-6.1-sol", "gpt", gpt, gpt], ["gpt-5.5-codex", "gpt", codexGpt, gpt], ["gpt6.1sol", "gpt", gpt, gpt],
+    ["gpt-6.1-sol", "gpt", gpt, gpt], ["gpt-6.3-astra", "gpt", gpt63, gpt63],
+    ["gpt-6.3-astra-codex", "gpt", codexGpt63, gpt63], ["gpt-6.3-sol", "gpt", gpt, gpt],
+    ["gpt-5.5-codex", "gpt", codexGpt, gpt], ["gpt6.1sol", "gpt", gpt, gpt],
     ["gpt6.1sol-codex", "gpt", codexGpt, gpt], ["auto-gpt/6.1/sol", "gpt", gpt, gpt], ["prefix-gpt-5.6-codex-fast", "gpt", codexGpt, gpt],
     ["6.1foo.5opus-gpt6.1sol", "gpt", gpt, gpt],
     ["claude", "claude", claude, claude], ["claude-opus-5", "claude", claude, claude], ["opus4.7", "claude", claude, claude],
@@ -141,14 +151,16 @@ test("structured prompt routes isolate provider metadata and preserve complete n
     ["gateway", "grok-4-gpt-6", ["grok"]], ["gateway", "deepseek-v4-pro", ["deepseek"]],
     ["swe-2-provider", "unrelated", []], ["gpt-6-sol", "gemini-4-pro", ["gemini", "gemini-4"]],
     ["gateway", "gpt-6-sol/gemini-4-pro", ["gpt"]], ["google", "google/gpt/6.1/sol", ["gpt"]],
-    ["codex", "gpt-5.6", ["gpt"]], ["gateway", "auto-swe/2/high-gpt-6", ["swe-2"]],
+    ["codex", "gpt-5.6", ["gpt"]], ["gateway", "gpt-6.3-astra", ["gpt-6-3-astra"]],
+    ["gateway", "gpt-6.3-astra-codex", ["codex", "gpt-6-3-astra"]], ["gateway", "gpt-6.3-sol", ["gpt"]],
+    ["gateway", "auto-swe/2/high-gpt-6", ["swe-2"]],
     ["google", "sol6.1", ["gpt"]], ["anthropic", "6.1sol", ["gpt"]],
     ["6.1sol", "gemini-4-pro", ["gemini", "gemini-4"]], ["gateway", "6.1sol/gemini-4-pro", ["gpt"]],
     ["codex", "opus4.7", ["claude"]], ["google", "sol6.1-codex", ["codex", "gpt"]]
   ] as const) {
     const route = Object.freeze({ provider, model, reasoningEffort: "low" });
     const prompt = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { selectedPreset: "dsmm-builder", route });
-    for (const variant of ["codex", "gpt", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "kimi", "kimi-k3-1", "swe-2"]) {
+    for (const variant of ["codex", "gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "gemini", "gemini-4", "glm", "kimi", "kimi-k3-1", "swe-2"]) {
       assert.equal(prompt.includes(marker(`deepwork/${variant}.md`)), (variants as readonly string[]).includes(variant), `${provider}/${model}: ${variant}`);
     }
     assert.deepEqual(route, { provider, model, reasoningEffort: "low" });
@@ -182,9 +194,8 @@ test("native ordinary and DW requests apply shared principles before their selec
   const { nativeRoutingFixture, runFixtureTurn } = await import("./native-routing-fixture.ts");
   const f = await nativeRoutingFixture({ defaultActive: true }, { nativePresets: true });
   try {
-    const gpt = marker("deepwork/gpt.md");
     const principles = marker("shared/working-principles.md");
-    for (const model of ["gpt-6.2", "gpt-7-codex", "unknown-local"]) {
+    for (const model of ["gpt-6.2", "gpt-7-codex", "gpt-6.3-astra", "unknown-local"]) {
       for (const agentPreset of ["standard", "dsmm-orchestrator"]) {
         const route = { provider: "fixture", model };
         const agent = await f.create({ agentPreset }, { current: route, assembled: undefined }, { agentOptions: route });
@@ -200,7 +211,8 @@ test("native ordinary and DW requests apply shared principles before their selec
         const family = ordinary ? "<model-behavior-calibration>" : "<workflow-model-calibration>";
         assert.equal(prompt.includes(family), known);
         if (known) assert.ok(prompt.indexOf(principles) < prompt.indexOf(family));
-        assert.equal(prompt.split(gpt).length - 1, known ? 1 : 0, `${agentPreset}/${model}: shared family source`);
+        assert.equal(prompt.split(marker("deepwork/gpt.md")).length - 1, known && model !== "gpt-6.3-astra" ? 1 : 0, `${agentPreset}/${model}: shared family source`);
+        assert.equal(prompt.split(marker("deepwork/gpt-6-3-astra.md")).length - 1, model === "gpt-6.3-astra" ? 1 : 0, `${agentPreset}/${model}: Astra 6.3+ source`);
         assert.equal(prompt.includes(marker("deepwork/codex.md")), !ordinary && model.endsWith("-codex"), `${agentPreset}/${model}`);
       }
     }

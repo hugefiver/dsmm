@@ -9,10 +9,10 @@ const promptRoot = join(dirname(dirname(fileURLToPath(import.meta.url))), "promp
 const sourceRoot = join(promptRoot, "source");
 const assets = new Map<string, string>();
 const sharedAssets = new Map<string, string>();
-export function readPromptAsset(path: string): string {
+export function readPromptAsset(path: string, options: { attribution?: "preserve" | "strip" } = {}): string {
   let text = assets.get(path);
   if (text === undefined) { text = readFileSync(join(sourceRoot, path), "utf8").trim(); assets.set(path, text); }
-  return text;
+  return options.attribution === "strip" ? text.replace(/^<!--[\s\S]*?-->\s*/u, "").trim() : text;
 }
 
 export function readSharedPromptAsset(name: string): string {

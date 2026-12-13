@@ -58,26 +58,28 @@ test("a created child cannot dispatch until native publication and admission com
   } finally { await f.dispose(); }
 });
 
-test("a turn and tool started during child revalidation use the same publication result", async t => {
+test("a turn and tool started during child installation use the same publication result", async t => {
   for (const outcome of ["published", "failed", "revoked"] as const) await t.test(outcome, async t => {
     const f = await publicationFixture();
-    const revalidating = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const installing = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
     try {
       const parent = await f.create({ agentPreset: "standard" });
       const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
-      const admission = f.ctx.dsmmNativeAdmission, profiles = admission.profiles;
-      const revalidate = profiles.revalidateActivation.bind(profiles);
-      const failure = new Error("Child revalidation failed");
-      t.mock.method(profiles, "revalidateActivation", async (...args: Parameters<typeof revalidate>) => {
-        revalidating.resolve();
-        await resume.promise;
-        if (outcome === "failed") throw failure;
-        await revalidate(...args);
+      const admission = f.ctx.dsmmNativeAdmission, routing = f.ctx.dsmmSubagentRoutingRuntime;
+      const hydrate = routing.hydrateAgent.bind(routing);
+      const failure = new Error("Child installation failed");
+      t.mock.method(routing, "hydrateAgent", async (...args: Parameters<typeof hydrate>) => {
+        if (args[0] === child) {
+          installing.resolve();
+          await resume.promise;
+          if (outcome === "failed") throw failure;
+        }
+        return hydrate(...args);
       });
       const file = join(f.profileDir, "publication.txt"), marker = "read by the original child call";
       writeFileSync(file, marker);
       f.publish(child, parent);
-      await revalidating.promise;
+      await installing.promise;
 
       const turnEntered = Promise.withResolvers<void>(), toolEntered = Promise.withResolvers<void>();
       let executions = 0;
@@ -107,6 +109,31 @@ test("a turn and tool started during child revalidation use the same publication
       if (outcome === "published") assert.ok(result.content.some(block => block.type === "text" && block.text.includes(marker)), JSON.stringify(result));
     } finally { resume.resolve(); await f.dispose(); }
   });
+});
+
+test("a native child inherits parent admission even after global profile configuration changes", async () => {
+  const f = await publicationFixture();
+  try {
+    const parent = await f.create({ agentPreset: "standard" });
+    const profiles = f.ctx.dsmmNativeAdmission.profiles;
+    const saved = await profiles.save({
+      id: "later-default",
+      expectedRevision: null,
+      content: JSON.stringify({ version: 1, id: "later-default", settings: { defaultActive: true } }),
+    });
+    await profiles.select({
+      id: saved.id,
+      expectedRevision: saved.revision,
+      expectedSelectionRevision: (await profiles.describe()).selectionRevision,
+    });
+    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
+    f.publish(child, parent);
+    await f.ctx.dsmmNativeAdmission.ensure(child);
+    await runFixtureTurn(child);
+    assert.equal(f.adapter.calls.length, 1);
+    assert.equal(f.adapter.calls[0].sessionId, child.id);
+    assert.equal(f.ctx.dsmmNativeAdmission.owns(child), true);
+  } finally { await f.dispose(); }
 });
 
 test("a child whose creator is no longer live remains refused after native publication", async () => {
