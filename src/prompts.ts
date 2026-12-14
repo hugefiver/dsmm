@@ -31,7 +31,7 @@ function generalModelCalibration(model: string): string {
   switch (recognized?.identifier) {
     case "gpt":
     case "codex":
-      return asset(recognized.gpt63AstraOrLater ? "deepwork/gpt-6-3-astra.md" : "deepwork/gpt.md", { attribution: "strip" });
+      return asset(recognized.gpt63AstraOrLater ? "deepwork/gpt-6-3-astra.md" : "deepwork/gpt.md");
     case "gemini":
       return recognized.gemini4OrLater
         ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."

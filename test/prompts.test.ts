@@ -69,7 +69,8 @@ test("ordinary presets select only neutral behavior for the actual model", () =>
 });
 
 test("real selected calibration layers expose no model or family identity", () => {
-  const forbiddenIdentity = /(?:^|[^a-z0-9])(?:gpt|codex|claude|grok|deepseek|opus|gemini|argon|glm|kimi|fable|swe)(?=$|[^a-z0-9])/iu;
+  const forbiddenIdentity = /(?:^|[^a-z0-9])(?:gpt|codex|claude|grok|deepseek|opus|gemini|argon|glm|kimi|fable|swe|senpi)(?=$|[^a-z0-9])/iu;
+  const forbiddenNotice = /<!--|MIT License|Copyright \(c\)/iu;
   for (const [roleId, model] of [
     ["dsmm-builder", "gpt-6.1-sol"],
     ["dsmm-builder", "gpt-6.3-astra"],
@@ -85,6 +86,7 @@ test("real selected calibration layers expose no model or family identity", () =
     ["dsmm-research", "k3p1"],
     ["dsmm-builder", "swe-2-fast"],
     ["dsmm-orchestrator", "claude-opus-5"],
+    ["dsmm-orchestrator", "gpt-6.3-astra"],
     ["dsmm-builder", "claude-sonnet-4-6"],
     ["dsmm-planner", "claude-fable-5-2"],
     ["dsmm-builder", "grok-4-gpt-6"],
@@ -95,6 +97,10 @@ test("real selected calibration layers expose no model or family identity", () =
     const calibration = roleModelCalibration(role, model);
     assert.ok(calibration.length > 0, `${roleId}/${model} must select a calibration layer`);
     assert.doesNotMatch(calibration, forbiddenIdentity, `${roleId}/${model} leaked model identity`);
+    assert.doesNotMatch(calibration, forbiddenNotice, `${roleId}/${model} leaked source license comment`);
+    assert.doesNotMatch(calibration, /[\u4e00-\u9fff]/u, `${roleId}/${model} leaked inline CJK prose`);
+    const assembled = buildDeepworkPrompt(DEFAULT_DSMM_SETTINGS, { selectedPreset: roleId, route: { provider: "provider", model } });
+    assert.doesNotMatch(assembled, forbiddenNotice, `${roleId}/${model} assembled prompt leaked source license comment`);
   }
 });
 

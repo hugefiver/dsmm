@@ -12,7 +12,7 @@ const sharedAssets = new Map<string, string>();
 export function readPromptAsset(path: string, options: { attribution?: "preserve" | "strip" } = {}): string {
   let text = assets.get(path);
   if (text === undefined) { text = readFileSync(join(sourceRoot, path), "utf8").trim(); assets.set(path, text); }
-  return options.attribution === "strip" ? text.replace(/^<!--[\s\S]*?-->\s*/u, "").trim() : text;
+  return options.attribution === "preserve" ? text : text.replace(/^(?:<!--[\s\S]*?-->\s*)+/u, "").trim();
 }
 
 export function readSharedPromptAsset(name: string): string {

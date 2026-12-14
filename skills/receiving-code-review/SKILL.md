@@ -18,10 +18,6 @@ This is a DSMM-maintained native skill for DSH 0.2.1-rc.2, not an OpenCode or Co
 - Installation, package-manager bootstrap, downloads, authentication/login, credential/profile access, Git writes and destructive actions require explicit authorization for the exact action. Reference commands are not automatic operations. Worktree consent does not authorize dependency installation or later branch deletion. Read before changing an existing file; preserve unrelated user work. Never silently restore/reset a working tree to repair a failed cleanup.
 - Browser/debug QA uses run-owned isolated state, no imported credentials or browser profile, and only already available software unless separately authorized. Keep commands in the active shell dialect. Report unverified surfaces honestly.
 
-<!-- Local fork of obra/superpowers/receiving-code-review v6.2.0.
-     Evidence-based technical evaluation and affected-input follow-up review.
-     Source and maintenance contract: docs/v1-maintenance.md. -->
-
 # Code Review Reception
 
 ## Overview

@@ -18,12 +18,6 @@ This is a DSMM-maintained native skill for DSH 0.2.1-rc.2, not an OpenCode or Co
 - Installation, package-manager bootstrap, downloads, authentication/login, credential/profile access, Git writes and destructive actions require explicit authorization for the exact action. Reference commands are not automatic operations. Worktree consent does not authorize dependency installation or later branch deletion. Read before changing an existing file; preserve unrelated user work. Never silently restore/reset a working tree to repair a failed cleanup.
 - Browser/debug QA uses run-owned isolated state, no imported credentials or browser profile, and only already available software unless separately authorized. Keep commands in the active shell dialect. Report unverified surfaces honestly.
 
-<!-- Selectively adapted from obra/superpowers/subagent-driven-development v7.0.1.
-     Optional delegation after applicable planning; current outcomes and evidence.
-     Worker permissions, ownership, and host continuation remain bounded.
-     Source and maintenance contract: ../../docs/maintenance.md.
-     Upstream MIT license: ./LICENSE. -->
-
 # Subagent-Driven Development
 
 Use focused workers when delegation materially improves implementation of an approved plan. Coordinate toward the plan's goal and ideal end state, not toward ceremonial completion of every originally imagined step.

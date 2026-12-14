@@ -56,7 +56,7 @@ Active Deepwork uses one DSMM-maintained source for model-neutral execution guid
 
 The runtime catalog determines tool and skill availability. The six development skills apply at their respective software engineering stages; other work uses applicable domain skills and native delegation. A later user request supersedes only conflicting earlier user instructions. A permission gate may use the Host's explicitly offered approval for the same operation; user refusal or final denial ends it. If independent review is required, self-review does not satisfy it.
 
-Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The shared GPT resource includes the read-wide-once and independent-call batching improvements from Senpi `#5161/#5162`. The [Astra 6.3+ resource](../prompts/source/deepwork/gpt-6-3-astra.md) retains the complete MIT notice for Senpi `2026.12.12` at `35b6f67742514ebb2458ceae651fca555100e83c`. The [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) retains the complete MIT notice for Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`. These identify source material, independently of the model version that selects it.
+Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The shared GPT resource includes the read-wide-once and independent-call batching improvements from Senpi `#5161/#5162`. The [Astra 6.3+ resource](../prompts/source/deepwork/gpt-6-3-astra.md) retains the complete MIT notice for Senpi `2026.12.12` at `35b6f67742514ebb2458ceae651fca555100e83c`. The [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) retains the complete MIT notice for Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`. These identify source material, independently of the model version that selects it; leading HTML attribution comments remain in packaged source files and are stripped when loading runtime prompt assets.
 
 Locale guidance is registered in the exact Agent scope independently of Deepwork
 mode, the Deepwork module and subagent tools. It uses that Agent's captured
@@ -152,15 +152,18 @@ The maintained [brainstorming](../skills/brainstorming/SKILL.md),
 [writing-plans](../skills/writing-plans/SKILL.md),
 [subagent-driven-development](../skills/subagent-driven-development/SKILL.md),
 and [requesting-code-review](../skills/requesting-code-review/SKILL.md) resources
-selectively adapt their corresponding `obra/superpowers` v7.0.1 skills. The
+selectively adapt their corresponding `obra/superpowers` v7.0.1 skills, while
+[dispatching-parallel-agents](../skills/dispatching-parallel-agents/SKILL.md) and
+[receiving-code-review](../skills/receiving-code-review/SKILL.md) adapt v6.2.0. The
 planning decision/signature/assertion guidance comes from the v7.0.1
 [writing-plans skill](https://github.com/obra/superpowers/blob/v7.0.1/skills/writing-plans/SKILL.md);
 look-before-asking guidance comes from the v7.0.1
 [brainstorming skill](https://github.com/obra/superpowers/blob/v7.0.1/skills/brainstorming/SKILL.md);
 and implied-input plus unjudged-evidence guidance comes from the v7.0.1
 [reviewer template](https://github.com/obra/superpowers/blob/v7.0.1/skills/requesting-code-review/code-reviewer.md)
-and related skill references. Each adapted skill directory retains Jesse
-Vincent's upstream MIT notice in its local `LICENSE` file.
+and related skill references. Each of the six adapted skill directories retains
+Jesse Vincent's upstream MIT notice in its local `LICENSE` file without embedding
+HTML attribution comments in `SKILL.md` bodies.
 
 Local entry skills retain the native DSH resourceBase, permission, tool, depth,
 stopping, escalation, Git and workflow-ownership contracts. Conditional detail

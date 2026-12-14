@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { DSMM_SKILL_NAMES as SETTINGS_SKILL_NAMES, resolveConfig, validateSparseConfig } from "../lib/settings.js";
@@ -43,6 +43,10 @@ test("metadata inventory exposes packaged resource identity without carrying bod
     assert.equal(meta.name, parsed.name);
     assert.deepEqual(loaded, { ...meta, content: parsed.content });
     assert.doesNotMatch(loaded.content, /^---\r?\nname:/u, "body excludes YAML frontmatter, not legitimate source Markdown separators");
+    assert.doesNotMatch(loaded.content, /<!--[\s\S]*?(?:obra\/superpowers|Local fork|Selectively adapted)[\s\S]*?-->/iu, `${name}: body excludes source attribution comment`);
+    if (["brainstorming", "writing-plans", "requesting-code-review", "receiving-code-review", "subagent-driven-development", "dispatching-parallel-agents"].includes(name)) {
+      assert.equal(existsSync(join(meta.resourceBase.path, "LICENSE")), true, `${name}: retains upstream MIT LICENSE`);
+    }
   }
   const aborted = AbortSignal.abort();
   await assert.rejects(readBundledSkill("brainstorming", aborted));
