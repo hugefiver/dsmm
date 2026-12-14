@@ -69,7 +69,7 @@ This is stacking behavior, not a Layer A style choice. Load it in addition to th
 
 ## Layer B — Design Systems (70)
 
-Historical OCMM index lineage: [VoltAgent/awesome-design-md](https://github.com/VoltAgent/awesome-design-md). DSMM's actual mapped brand bodies come from the fixed [Open Design](https://github.com/nexu-io/open-design) commit recorded in ../../ATTRIBUTION.md; aside.md remains project-original. The index format was based on [Google Stitch DESIGN.md format](https://stitch.withgoogle.com/docs/design-md/overview/). Each file captures one website's complete visual language: color palette, typography, components, layout principles, depth, do/don't, responsive behavior, and an agent prompt guide.
+Historical OCMM index lineage: [VoltAgent/awesome-design-md](https://github.com/VoltAgent/awesome-design-md). DSMM's actual mapped brand bodies come from the fixed [Open Design](https://github.com/nexu-io/open-design) commit recorded in `THIRD_PARTY_NOTICES.md`; aside.md remains project-original. The index format was based on [Google Stitch DESIGN.md format](https://stitch.withgoogle.com/docs/design-md/overview/). Each file captures one website's complete visual language: color palette, typography, components, layout principles, depth, do/don't, responsive behavior, and an agent prompt guide.
 
 ### How to use
 

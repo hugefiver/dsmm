@@ -74,8 +74,10 @@ raise timeouts to make a suite faster. See `docs/testing.md`.
 
 ## Resources and release
 
-- Preserve third-party licenses, notices and attribution. Frontend resources use
-  fixed commits and the checked-in `.frontend-materialized.json` inventory.
+- Preserve third-party licenses, notices and attribution in root
+  `THIRD_PARTY_NOTICES.md`. Frontend resources use fixed commits and the
+  checked-in `scripts/frontend-materialized.json` inventory (kept outside
+  `skills/`).
 - Build and checks stay offline. `sync:frontend` performs authorized fixed-pin
   network materialization; never make it an implicit build step.
 - CI verifies pull requests and branch pushes only. Release tags are

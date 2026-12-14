@@ -6,13 +6,12 @@ import { fileURLToPath } from "node:url";
 import { FRONTEND_PINS, frontendRecipe } from "./frontend-recipe.mjs";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
-const inventoryName = ".frontend-materialized.json";
+const inventoryName = "frontend-materialized.json";
 export const gitBlob = (bytes) => createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
-function destination(root, target, allowed) {
-  if (!allowed.has(target)) throw new Error(`not a frontend-owned destination: ${target}`);
-  const base = resolve(root, "skills/frontend"), path = resolve(base, target);
+function ownedFilePath(root, baseRelative, target) {
+  const base = resolve(root, baseRelative), path = resolve(base, target);
   if (!path.startsWith(`${base}${sep}`)) throw new Error(`frontend destination escapes owned root: ${target}`);
   for (let current = path; current !== dirname(resolve(root)); current = dirname(current)) {
     let stat;
@@ -23,8 +22,17 @@ function destination(root, target, allowed) {
   return path;
 }
 
+function destination(root, target, allowed) {
+  if (!allowed.has(target)) throw new Error(`not a frontend-owned destination: ${target}`);
+  return ownedFilePath(root, "skills/frontend", target);
+}
+
+function inventoryDestination(root) {
+  return ownedFilePath(root, "scripts", inventoryName);
+}
+
 function cachedInventory(root, recipe) {
-  const path = destination(root, inventoryName, new Set([inventoryName]));
+  const path = inventoryDestination(root);
   if (!existsSync(path)) return undefined;
   const value = JSON.parse(readFileSync(path, "utf8"));
   if (!same(value.pins, FRONTEND_PINS) || !Array.isArray(value.files) || value.files.length !== recipe.length
@@ -99,7 +107,7 @@ export async function materializeFrontend({ root = packageRoot, fetchBytes = net
     const pin = FRONTEND_PINS[row.upstream], key = `${pin.repository}@${pin.commit}/${row.source}`;
     let bytes = fetched.get(key);
     if (bytes === undefined) { requests++; bytes = await fetchBytes(`https://raw.githubusercontent.com/${pin.repository}/${pin.commit}/${row.source}`); fetched.set(key, bytes); }
-    if (gitBlob(bytes) !== row.blob || (row.source === "LICENSE" && row.blob !== pin.licenseBlob)) throw new Error(`fixed frontend content integrity mismatch: ${key}`);
+    if (gitBlob(bytes) !== row.blob) throw new Error(`fixed frontend content integrity mismatch: ${key}`);
     changes.push({ row, path, bytes });
   }
   // All immutable paths/content are validated before publishing any change.
@@ -107,9 +115,12 @@ export async function materializeFrontend({ root = packageRoot, fetchBytes = net
     destination(root, row.target, allowed);
     mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, bytes);
   }
-  const inventoryPath = destination(root, inventoryName, new Set([inventoryName]));
+  const inventoryPath = inventoryDestination(root);
   const inventoryBytes = `${JSON.stringify(inventory, null, 2)}\n`;
-  if (!existsSync(inventoryPath) || readFileSync(inventoryPath, "utf8") !== inventoryBytes) writeFileSync(inventoryPath, inventoryBytes);
+  if (!existsSync(inventoryPath) || readFileSync(inventoryPath, "utf8") !== inventoryBytes) {
+    mkdirSync(dirname(inventoryPath), { recursive: true });
+    writeFileSync(inventoryPath, inventoryBytes);
+  }
   const result = checkFrontendAssets(root);
   if (result.outcome !== "ready") throw new Error(result.errors.join("\n"));
   return { outcome: "ready", requests, differences: changes.map(({ row }) => row.target), files: recipe.length };

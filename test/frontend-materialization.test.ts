@@ -9,13 +9,15 @@ import { test } from "node:test";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const { FRONTEND_PINS, frontendRecipe } = await import(new URL("../scripts/frontend-recipe.mjs", import.meta.url).href);
-const { checkFrontendAssets, materializeFrontend } = await import(new URL("../scripts/materialize-frontend.mjs", import.meta.url).href);
+const { checkFrontendAssets, materializeFrontend, pythonResourceProblems } = await import(new URL("../scripts/materialize-frontend.mjs", import.meta.url).href);
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "dsmm-frontend-test-"));
   writeFileSync(join(directory, ".run-owner"), "frontend-materialization.test.ts\n");
   mkdirSync(join(directory, "skills"));
+  mkdirSync(join(directory, "scripts"));
   cpSync(join(root, "skills/frontend"), join(directory, "skills/frontend"), { recursive: true });
+  cpSync(join(root, "scripts/frontend-materialized.json"), join(directory, "scripts/frontend-materialized.json"));
   return directory;
 }
 function cleanup(directory: string) {
@@ -89,8 +91,8 @@ test("offline check detects missing resources without writes and explicit sync r
 test("a missing fixed-tree path fails precisely before writes; materializer refuses foreign destinations", async () => {
   const directory = fixture();
   try {
-    const inventory = JSON.parse(readFileSync(join(directory, "skills/frontend/.frontend-materialized.json"), "utf8"));
-    rmSync(join(directory, "skills/frontend/.frontend-materialized.json"));
+    const inventory = JSON.parse(readFileSync(join(directory, "scripts/frontend-materialized.json"), "utf8"));
+    rmSync(join(directory, "scripts/frontend-materialized.json"));
     const aside = readFileSync(join(directory, "skills/frontend/references/design/aside.md"));
     await assert.rejects(materializeFrontend({ root: directory, async fetchBytes(url: string) {
       const upstream = (Object.entries(FRONTEND_PINS) as Array<[string, { repository: string; commit: string }]>).find(([, pin]) => url === `https://api.github.com/repos/${pin.repository}/git/trees/${pin.commit}?recursive=1`)?.[0];
@@ -98,7 +100,7 @@ test("a missing fixed-tree path fails precisely before writes; materializer refu
       return Buffer.from(JSON.stringify({ truncated: false, tree: inventory.files.filter((row: { upstream: string; source: string }) => row.upstream === upstream && row.source !== "design-systems/stripe/DESIGN.md").map((row: { source: string; blob: string }) => ({ path: row.source, sha: row.blob, type: "blob" })) }));
     } }), /fixed path missing: nexu-io\/open-design@6afe7eae156bfa29251a51fd0636649c257f7444\/design-systems\/stripe\/DESIGN.md -> references\/design\/stripe.md/u);
     assert.deepEqual(readFileSync(join(directory, "skills/frontend/references/design/aside.md")), aside);
-    assert.equal(existsSync(join(directory, "skills/frontend/.frontend-materialized.json")), false);
+    assert.equal(existsSync(join(directory, "scripts/frontend-materialized.json")), false);
     await assert.rejects(materializeFrontend({ root: join(directory, "not-owned") }), /marked test-owned root/u);
   } finally { cleanup(directory); }
 });
@@ -107,9 +109,13 @@ test("materialization rejects dangling resource, inventory and parent links befo
   for (const kind of ["resource", "inventory", "parent"] as const) await t.test(kind, async () => {
     const directory = fixture();
     try {
-      const inventory = JSON.parse(readFileSync(join(directory, "skills/frontend/.frontend-materialized.json"), "utf8"));
-      const target = kind === "resource" ? "references/ui-ux-db/scripts/core.py" : kind === "inventory" ? ".frontend-materialized.json" : "references/ui-ux-db/scripts";
-      const link = join(directory, "skills/frontend", target), sentinel = join(directory, `absent-${kind}`);
+      const inventory = JSON.parse(readFileSync(join(directory, "scripts/frontend-materialized.json"), "utf8"));
+      const link = kind === "resource"
+        ? join(directory, "skills/frontend/references/ui-ux-db/scripts/core.py")
+        : kind === "inventory"
+          ? join(directory, "scripts/frontend-materialized.json")
+          : join(directory, "skills/frontend/references/ui-ux-db/scripts");
+      const sentinel = join(directory, `absent-${kind}`);
       rmSync(link, { recursive: kind === "parent" });
       if (kind === "parent") mkdirSync(sentinel); else writeFileSync(sentinel, "controlled live target\n");
       symlinkSync(sentinel, link, kind === "parent" ? "junction" : "file");
@@ -139,10 +145,12 @@ test("actual tarball ships every frontend resource and native skill resourceBase
     const packed = spawnSync(command, args, { cwd: root, encoding: "utf8", timeout: 120000, env: { ...process.env, DSMM_FRONTEND_PACK_DIR: `"${directory}"` } });
     assert.equal(packed.status, 0, packed.stderr);
     const receipt = JSON.parse(packed.stdout)[0];
-    const paths = new Set(receipt.files.map((file: { path: string }) => file.path));
+    const paths = new Set<string>(receipt.files.map((file: { path: string }) => file.path));
     for (const row of frontendRecipe() as Array<{ target: string }>) assert.ok(paths.has(`skills/frontend/${row.target}`), row.target);
     assert.ok(paths.has("skills/frontend/references/perfection/state-and-flow.md"));
-    assert.ok(paths.has("skills/frontend/.frontend-materialized.json"));
+    assert.ok(paths.has("THIRD_PARTY_NOTICES.md"));
+    const skillMetaPaths = [...paths].filter((file) => file.startsWith("skills/") && /(?:^|\/)(?:LICENSE[^/]*|NOTICE[^/]*|ATTRIBUTION[^/]*|SOURCE|pyrightconfig\.json|\.[^/]+|openai\.yaml)$/u.test(file));
+    assert.deepEqual(skillMetaPaths, [], "tarball skills/ must exclude license, ignore, inventory, and upstream metadata files");
     const extract = spawnSync("tar", ["-xzf", join(directory, receipt.filename), "-C", directory], { encoding: "utf8", timeout: 30000 });
     assert.equal(extract.status, 0, extract.stderr);
     const staged = join(directory, "package");
@@ -162,8 +170,11 @@ test("actual tarball ships every frontend resource and native skill resourceBase
       assert.ok(loaded.content.trim().length > 0);
       assert.deepEqual(loaded.resourceBase, { kind: "directory", path: join(staged, "skills", name) });
     }
+    for (const row of frontendRecipe() as Array<{ target: string }>) {
+      assert.ok(existsSync(join(staged, "skills/frontend", row.target)), row.target);
+    }
     assert.ok(existsSync(join(staged, "skills/frontend/references/perfection/state-and-flow.md")));
-    assert.equal(checkFrontendAssets(staged).outcome, "ready");
+    assert.deepEqual(pythonResourceProblems(staged), []);
     assert.equal(readdirSync(directory).filter((file) => file.endsWith(".tgz")).length, 1);
   } finally { cleanup(directory); }
 });

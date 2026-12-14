@@ -56,7 +56,7 @@ Active Deepwork uses one DSMM-maintained source for model-neutral execution guid
 
 The runtime catalog determines tool and skill availability. The six development skills apply at their respective software engineering stages; other work uses applicable domain skills and native delegation. A later user request supersedes only conflicting earlier user instructions. A permission gate may use the Host's explicitly offered approval for the same operation; user refusal or final denial ends it. If independent review is required, self-review does not satisfy it.
 
-Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The shared GPT resource includes the read-wide-once and independent-call batching improvements from Senpi `#5161/#5162`. The [Astra 6.3+ resource](../prompts/source/deepwork/gpt-6-3-astra.md) retains the complete MIT notice for Senpi `2026.12.12` at `35b6f67742514ebb2458ceae651fca555100e83c`. The [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) retains the complete MIT notice for Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`. These identify source material, independently of the model version that selects it; leading HTML attribution comments remain in packaged source files and are stripped when loading runtime prompt assets.
+Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The shared GPT resource includes the read-wide-once and independent-call batching improvements from Senpi `#5161/#5162`. Upstream MIT notices for the [Astra 6.3+ resource](../prompts/source/deepwork/gpt-6-3-astra.md) (Senpi `2026.12.12` at `35b6f67742514ebb2458ceae651fca555100e83c`) and the [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) (Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`) are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md); prompt source files contain no HTML license headers.
 
 Locale guidance is registered in the exact Agent scope independently of Deepwork
 mode, the Deepwork module and subagent tools. It uses that Agent's captured
@@ -161,9 +161,7 @@ look-before-asking guidance comes from the v7.0.1
 [brainstorming skill](https://github.com/obra/superpowers/blob/v7.0.1/skills/brainstorming/SKILL.md);
 and implied-input plus unjudged-evidence guidance comes from the v7.0.1
 [reviewer template](https://github.com/obra/superpowers/blob/v7.0.1/skills/requesting-code-review/code-reviewer.md)
-and related skill references. Each of the six adapted skill directories retains
-Jesse Vincent's upstream MIT notice in its local `LICENSE` file without embedding
-HTML attribution comments in `SKILL.md` bodies.
+and related skill references. Upstream copyright and MIT notices for the six adapted skills are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) without scattered per-skill `LICENSE` files or HTML attribution comments in `SKILL.md` bodies.
 
 Local entry skills retain the native DSH resourceBase, permission, tool, depth,
 stopping, escalation, Git and workflow-ownership contracts. Conditional detail
@@ -177,21 +175,21 @@ or nested workflow controllers.
 
 ## Frontend resources and provenance
 
-The full `skills/frontend/` tree is maintained in this repository and shipped in
-the npm package. `scripts/frontend-recipe.mjs`, fixed upstream commits,
-`skills/frontend/.frontend-materialized.json`, and
-`skills/frontend/ATTRIBUTION.md` define its provenance and integrity boundary.
-Third-party licenses and notices remain with their resources. The local
+The full `skills/frontend/` runtime tree is maintained in this repository and shipped in
+the npm package without upstream metadata or license files inside `skills/`.
+`scripts/frontend-recipe.mjs`, fixed upstream commits,
+`scripts/frontend-materialized.json`, and root `THIRD_PARTY_NOTICES.md` define its
+provenance and license boundary. The local
 `references/perfection/state-and-flow.md` and state/flow additions to `references/visual-qa.md`
-reference OMO `59b4ac1f67` in the attribution notice; they are not fixed-pin materialization
+reference OMO `59b4ac1f67` in `THIRD_PARTY_NOTICES.md`; they are not fixed-pin materialization
 inputs and require no new inventory entries.
 
 Ordinary build and `check:frontend` are offline. They require the complete local
 resource set and never download or replace files. `pnpm run sync:frontend` is the
 only network materialization command; use it only with explicit authorization. It
-fetches missing files from the fixed commits, verifies Git blob identities and
-license blobs, and refuses unsafe destinations. Review and commit the resulting
-resource and inventory changes together.
+fetches missing files from the fixed commits, verifies Git blob identities, and
+refuses unsafe destinations. Review and commit the resulting resource and inventory
+changes together.
 
 ## LSP dependency boundary
 

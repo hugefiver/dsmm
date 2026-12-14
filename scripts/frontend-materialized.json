@@ -4,24 +4,18 @@
       "repository": "nexu-io/open-design",
       "commit": "6afe7eae156bfa29251a51fd0636649c257f7444",
       "license": "Apache-2.0",
-      "licenseBlob": "eb79c35bd865477e525b18e56f35d56fbe0f7110",
-      "licenseTarget": "LICENSE-Apache-2.0.txt",
       "notice": null
     },
     "taste-skill": {
       "repository": "Leonxlnx/taste-skill",
       "commit": "06d6028b5c623016c59ce8536f578e5a1127b499",
       "license": "MIT",
-      "licenseBlob": "48a2f6640b81ff8eca9ce7f6a96337692713ef5b",
-      "licenseTarget": "LICENSE-taste-skill.txt",
       "notice": null
     },
     "ui-ux-pro-max": {
       "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
       "commit": "f32d6a61cdf0bfd57404c45854583fd19ff95088",
       "license": "MIT",
-      "licenseBlob": "1e71cbf26660f31903807d099fe902c098fc7e4c",
-      "licenseTarget": "LICENSE-ui-ux-pro-max.txt",
       "notice": null
     }
   },
@@ -830,27 +824,6 @@
       "target": "references/ui-ux-db/data/stacks/laravel.csv",
       "reason": "actual core.py STACK_CONFIG dependency at this fixed pin",
       "blob": "c32f2084373cc2f917c414949bb8e691825a529e"
-    },
-    {
-      "upstream": "open-design",
-      "source": "LICENSE",
-      "target": "LICENSE-Apache-2.0.txt",
-      "reason": "verbatim fixed-pin license and copyright notice; committed, not ignored",
-      "blob": "eb79c35bd865477e525b18e56f35d56fbe0f7110"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "LICENSE",
-      "target": "LICENSE-taste-skill.txt",
-      "reason": "verbatim fixed-pin license and copyright notice; committed, not ignored",
-      "blob": "48a2f6640b81ff8eca9ce7f6a96337692713ef5b"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "LICENSE",
-      "target": "LICENSE-ui-ux-pro-max.txt",
-      "reason": "verbatim fixed-pin license and copyright notice; committed, not ignored",
-      "blob": "1e71cbf26660f31903807d099fe902c098fc7e4c"
     }
   ]
 }

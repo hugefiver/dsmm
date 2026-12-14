@@ -44,10 +44,9 @@ test("metadata inventory exposes packaged resource identity without carrying bod
     assert.deepEqual(loaded, { ...meta, content: parsed.content });
     assert.doesNotMatch(loaded.content, /^---\r?\nname:/u, "body excludes YAML frontmatter, not legitimate source Markdown separators");
     assert.doesNotMatch(loaded.content, /<!--[\s\S]*?(?:obra\/superpowers|Local fork|Selectively adapted)[\s\S]*?-->/iu, `${name}: body excludes source attribution comment`);
-    if (["brainstorming", "writing-plans", "requesting-code-review", "receiving-code-review", "subagent-driven-development", "dispatching-parallel-agents"].includes(name)) {
-      assert.equal(existsSync(join(meta.resourceBase.path, "LICENSE")), true, `${name}: retains upstream MIT LICENSE`);
-    }
+    assert.equal(existsSync(join(meta.resourceBase.path, "LICENSE")), false, `${name}: omits scattered LICENSE file`);
   }
+  assert.equal(existsSync(join(process.cwd(), "THIRD_PARTY_NOTICES.md")), true, "centralized THIRD_PARTY_NOTICES.md exists at package root");
   const aborted = AbortSignal.abort();
   await assert.rejects(readBundledSkill("brainstorming", aborted));
 });
