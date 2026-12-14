@@ -2,6 +2,7 @@ import { type Context, symbols } from "@deepseek-ai/cordis";
 import type { DshAgent } from "./dsh-types.js";
 import { buildDsmmLocaleGuidance } from "./locale-guidance.js";
 import { agentScopeService } from "./native-scope.js";
+import { buildDsmmChildReportingGuidance } from "./prompts.js";
 import { registerRoleHarnessIdentity } from "./role-identity.js";
 import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
@@ -13,6 +14,7 @@ interface AgentPromptState {
   reconcile(): void;
   promptRealm?: object;
   locale?: () => void;
+  childReporting?: () => void;
   identity?: () => void;
   role?: DsmmRoleId;
   child?: boolean;
@@ -32,12 +34,21 @@ export function registerAgentPromptScope(ctx: Context, controller: DeepworkModeC
     const prompt = agentScopeService(ctx, "systemPrompt")!;
     const realm: object = Reflect.get(prompt, symbols.original) ?? prompt;
     if (state.promptRealm !== realm) {
-      state.identity?.(); state.locale?.();
+      state.identity?.(); state.locale?.(); state.childReporting?.();
       state.identity = undefined; state.role = undefined; state.child = undefined; state.stripRolePersona = undefined;
       state.locale = prompt.section({ name: "dsmm:locale", order: 49, text(context) {
         if (context.scope !== agent) return "";
         const settings = getSettings(agent);
         return settings.locale === undefined ? "" : buildDsmmLocaleGuidance(settings);
+      } });
+      state.childReporting = prompt.section({ name: "dsmm:child-reporting", order: getSettings(agent).promptOrder + 1, interpolate: false, text(context) {
+        if (context.scope !== agent) return "";
+        if (!policy.identity(agent).child) return "";
+        const toolSet = (context as typeof context & { toolSet?: { view(scope: object): ReadonlyMap<string, unknown> } }).toolSet;
+        const hasSendMessage = toolSet !== undefined
+          ? toolSet.view(agent).has("send_message")
+          : (agentScopeService(ctx, "tools")?.schemas(agent) ?? []).some(tool => tool.name === "send_message");
+        return hasSendMessage ? buildDsmmChildReportingGuidance() : "";
       } });
       state.promptRealm = realm;
     }
@@ -61,7 +72,7 @@ export function registerAgentPromptScope(ctx: Context, controller: DeepworkModeC
   const retire = () => {
     if (retired) return;
     retired = true;
-    state.stopMode?.(); state.identity?.(); state.locale?.();
+    state.stopMode?.(); state.identity?.(); state.locale?.(); state.childReporting?.();
     agentPrompts.delete(ctx);
   };
   state.stopMode = controller.watch(changed => { if (changed === agent) state.reconcile(); });

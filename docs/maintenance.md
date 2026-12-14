@@ -68,7 +68,7 @@ are outside this registration boundary.
 
 The invocation projection in the system prompt omits provider/model identifiers.
 Actual request routes and native UI observations retain their original metadata.
-The shared [working principles](../prompts/source/shared/working-principles.md) give every active Deepwork agent the same coordination guidance: send a self-contained brief, use known identities and completion notifications, and skip `list_agents` for independent work. Report once at completion; send an interim message only for an immediate decision or a requested update. A final response need not repeat a delivered report.
+The shared [working principles](../prompts/source/shared/working-principles.md) give every active Deepwork agent the same coordination guidance: send a self-contained brief, use known identities and completion notifications, and skip `list_agents` for independent work. Report once at completion; send an interim message only for an immediate decision or a requested update. When a child agent exposes `send_message`, `dsmm:child-reporting` (registered after `dsmm:deepwork` for both DSMM roles and ordinary native children) explicitly forbids repeating or summarizing an already-sent result in the closing assistant reply, overriding deliverable and self-contained final-answer formatting rules.
 
 Runtime lifecycle guidance observes native tree support and the available controls. Same-tree messaging preserves the sender; interruption
 uses ancestor authority. Cold continuation keeps its durable creator identity and

@@ -10,6 +10,8 @@ import "./prompt-source-loader.mjs";
 
 // Register source resolution before loading the prompt's source graph in memory.
 const { buildDsmmAgentGuidance, buildRolePersona, SOURCE_ROLE_CATALOG } = await import("../src/prompts.ts");
+const { registerAgentPromptScope } = await import("../src/agent-prompt-scope.ts");
+const { DeepworkModeController } = await import("../src/state.ts");
 const { DSMM_LOCALES, resolveConfig, freezeSettings } = await import("../src/settings.ts");
 const { callableRoleInventory } = await import("../src/role-subagents.ts");
 
@@ -207,5 +209,58 @@ test("existing child delivery needs its own observation even with native send_me
     observed = { ...observed, runtimeAdmission: { binding: "stock", deliveryFenceReady: true, restartRequired: false }, tools: [] };
     const browserOnly = await state();
     assert.equal(browserOnly.sendMessage, false); assert.equal(browserOnly.browserPromptSurface, "subagents.prompt"); assert.equal(browserOnly.childToParentReporting, false);
+  } finally { await ctx.fiber.dispose(); }
+});
+
+test("dsmm:child-reporting mounts after dsmm:deepwork for both role and non-role children with send_message, never for roots or children without send_message", async () => {
+  const ctx = new Context();
+  try {
+    await ctx.plugin(SystemPrompt, {}).await();
+    await ctx.plugin(ToolRuntime, { mode: "native" }).await();
+    const controller = new DeepworkModeController();
+    const settings = freezeSettings(resolveConfig({ promptOrder: 50 }));
+    const getSettings = () => settings;
+    const rootAgent = { id: "root-1" } as unknown as import("../src/dsh-types.js").DshAgent;
+    const roleChild = { id: "child-role" } as unknown as import("../src/dsh-types.js").DshAgent;
+    const nativeChild = { id: "child-native" } as unknown as import("../src/dsh-types.js").DshAgent;
+    const identities = new Map<object, { child: boolean; role?: import("../src/roles.js").DsmmRoleId; preset?: string }>([
+      [rootAgent, { child: false, role: "dsmm-orchestrator", preset: "dsmm-orchestrator" }],
+      [roleChild, { child: true, role: "dsmm-coding", preset: "dsmm-coding" }],
+      [nativeChild, { child: true, role: undefined, preset: "standard" }],
+    ]);
+    const policy = {
+      identity(agent: object) { return identities.get(agent) ?? { child: false }; },
+    } as unknown as import("../src/role-policy.js").DsmmRolePolicy;
+
+    ctx.systemPrompt.section({ name: "dsmm:deepwork", order: settings.promptOrder, interpolate: false, text: "deepwork-body" });
+    const rootScope = createScope(ctx, rootAgent);
+    const roleChildScope = createScope(ctx, roleChild);
+    const nativeChildScope = createScope(ctx, nativeChild);
+    registerAgentPromptScope(rootScope.ctx, controller, getSettings, policy, rootAgent);
+    registerAgentPromptScope(roleChildScope.ctx, controller, getSettings, policy, roleChild);
+    registerAgentPromptScope(nativeChildScope.ctx, controller, getSettings, policy, nativeChild);
+
+    const assembleFor = async (agent: object, exposedTools: readonly string[]) => {
+      const toolSet = { view: () => new Map(exposedTools.map(name => [name, {}])) };
+      return ctx.systemPrompt.assemble({ scope: agent, toolSet } as Parameters<typeof ctx.systemPrompt.assemble>[0]);
+    };
+
+    const rootPrompt = await assembleFor(rootAgent, ["send_message"]);
+    assert.equal(rootPrompt.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
+
+    const noToolChild = await assembleFor(nativeChild, ["read"]);
+    assert.equal(noToolChild.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
+
+    for (const child of [roleChild, nativeChild]) {
+      const assembled = await assembleFor(child, ["read", "send_message"]);
+      const deepworkIndex = assembled.sections.findIndex(s => s.name === "dsmm:deepwork");
+      const reportingIndex = assembled.sections.findIndex(s => s.name === "dsmm:child-reporting");
+      assert.ok(reportingIndex > deepworkIndex && deepworkIndex >= 0, "dsmm:child-reporting must follow dsmm:deepwork");
+      assert.match(assembled.sections[reportingIndex]!.text, /<dsmm-child-reporting>[\s\S]*send_message[\s\S]*<\/dsmm-child-reporting>/u);
+    }
+
+    await nativeChildScope.dispose();
+    const afterDispose = await assembleFor(nativeChild, ["send_message"]);
+    assert.equal(afterDispose.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
   } finally { await ctx.fiber.dispose(); }
 });

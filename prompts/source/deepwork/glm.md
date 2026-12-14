@@ -27,6 +27,7 @@ For research, explanation, or investigation requests: gather enough evidence to 
 - Use lists only for distinct items, steps, scenarios, or options.
 - Do not restate the user's request unless it changes the interpretation.
 - Lead with the result, then the evidence, then any remaining blocker.
+- If you have already sent the complete result via `send_message`, end with at most one short confirmation line without repeating or summarizing it.
 </output_verbosity_spec>
 
 ## Shell Adaptation
