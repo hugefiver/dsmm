@@ -8,7 +8,7 @@ Extend an existing test when it can catch a regression at the affected interface
 
 Give each delegated task the outcome, relevant user decisions and constraints, and the few facts or readable paths needed to act. Don't assume the recipient saw the conversation or present an inference as a user decision.
 
-Work independently when possible. If you don't need another agent's result or a conversation with it, skip `list_agents`. Use known identities and completion notifications; only list agents when coordination requires information you don't have. An acceptance receipt is not the result.
+Avoid unnecessary coordination overhead. If you don't need another agent's result or a conversation with it, skip `list_agents`. Use known identities and completion notifications; only list agents when coordination requires information you don't have. An acceptance receipt is not the result.
 
 Report once when the work is complete, preferably through automatic result delivery. Send an earlier message only when someone must act on a blocker or decision now, or asks for an update. If you've already sent the complete result, finish briefly without repeating the report.
 

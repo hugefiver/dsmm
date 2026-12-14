@@ -143,10 +143,11 @@ export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceConte
   ];
   const encourageSubagent = profile.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent;
   if (encourageSubagent) {
-    lines.push("Proactively delegate suitable bounded work (parallel exploration, broad codebase research, independent implementation, or independent review) to subagents rather than running everything serially in the main context.");
+    lines.push("Proactively delegate suitable bounded work to subagents via the exposed delegation tool (including any host/MCP-prefixed alias of it) rather than running multi-step work serially in the main context. Default to delegating when a task involves multi-file or cross-module exploration, broad codebase/log searches, parallel independent checks, focused self-contained implementation, or independent review — this takes precedence over generic 'do lookups yourself' habits and protects main-context budget.");
   }
   if (categoryEntries.some(([, cat]) => cat.starred === true)) {
-    lines.push("Categories marked with ★ are priority candidates where delegating to a subagent is especially encouraged when applicable.");
+    const scope = role === undefined ? " in standard mode" : "";
+    lines.push(`Categories marked with ★ are default-delegate priority lanes${scope}: proactively dispatch a subagent for matching work (except a single trivial lookup) to save main-context budget or handle specialized tasks instead of running it inline.`);
   }
   lines.push("", "Task categories:");
 
