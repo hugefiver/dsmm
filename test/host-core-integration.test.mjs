@@ -1,19 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import { runtimeAdmissionView } from "../lib/runtime-integration.js";
 import { parseSubagentRuntimeAdmissionView } from "../lib/profile-remote.js";
 
 test("MAIN keeps Core configuration, ordinary execution and RPC services usable without subagents", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: false }, { spawn: false, nativePermissionSettings: true,
-    async beforeDsmm(ctx) {
-      for (const runtime of ctx.registry.values()) if (runtime.callback === SubagentRuntime)
-        for (const fiber of [...runtime.fibers]) await fiber.dispose();
-      await ctx.plugin(TypertRegistry).await();
-    } });
+  const f = await nativeRoutingFixture({ defaultActive: false }, { spawn: false, withoutSubagents: true, nativePermissionSettings: true,
+    async beforeDsmm(ctx) { await ctx.plugin(TypertRegistry).await(); } });
   try {
     assert.equal(f.ctx.get("subagents"), undefined);
     assert.ok(f.ctx.get("dsmmDeploymentConfig"));
@@ -24,7 +19,7 @@ test("MAIN keeps Core configuration, ordinary execution and RPC services usable 
     assert.equal(state.binding, "unavailable");
     assert.equal(state.deliveryFenceReady, false);
     const root = await f.create();
-    const result = await root.ctx.tools.execute({ agent: root, name: "read", callId: ToolCallId("core-read"), arguments: {}, signal: new AbortController().signal });
+    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "read", callId: ToolCallId("core-read"), arguments: {}, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result));
     await runFixtureTurn(root);
     assert.equal(f.adapter.calls.length, 1);
@@ -45,10 +40,10 @@ test("MAIN never enrolls a retained unbound Agent merely because it is resident"
     assert.equal(admission.owns(retained), false);
     assert.equal(profiles.hasAdmission(retained), false);
     assert.equal(admission.invocation(retained), undefined);
-    const result = await retained.ctx.tools.execute({ agent: retained, name: "read", callId: ToolCallId("unbound-read"), arguments: {}, signal: new AbortController().signal });
+    const result = await executeFixtureTool(retained.ctx.tools, { agent: retained, name: "read", callId: ToolCallId("unbound-read"), arguments: {}, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result));
     await assert.rejects(f.subagents.startActivation({ provider: "dsmm-role-reviewer", label: "Unbound retained caller", delivery: "caller", signal: new AbortController().signal,
-      request: { parent: retained, prompt: [{ type: "text", text: "Must not delegate" }] } }), { code: "UNAUTHORIZED" });
+      parent: retained, prompt: [{ type: "text", text: "Must not delegate" }] }), { code: "UNAUTHORIZED" });
     assert.equal(f.adapter.calls.length, 0);
     assert.deepEqual(f.agents.list(), [retained]);
     await runFixtureTurn(retained);
@@ -68,7 +63,7 @@ test("read-only child policy fences own-layer aliases and re-registered allowed 
     const child = await f.createAuxiliary("dsmm-reviewer", undefined, "one-shot", root);
     try {
       const tools = f.ctx.get("agentPresets").serviceFor(child, "tools") ?? child.ctx.tools;
-      const execute = name => tools.execute({ agent: child, name, callId: ToolCallId(`readonly-${name}`), arguments: {}, signal: new AbortController().signal });
+      const execute = name => executeFixtureTool(tools, { agent: child, name, callId: ToolCallId(`readonly-${name}`), arguments: {}, signal: new AbortController().signal });
       assert.ok(tools.get("read", child));
       let effects = 0;
       for (const name of ["write_alias", "read"]) {

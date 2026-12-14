@@ -13,6 +13,7 @@ import type { PermissionRuleSnapshot, PermissionRulesSaveAuthority } from "../sr
 import { nativeConfigRun } from "./permission-deployment-fixture.ts";
 import type { DsmmPluginConfig } from "../src/settings.ts";
 import { registerNativePermissionRules } from "../src/permission-native-rules.ts";
+import { executeFixtureTool } from "./native-routing-fixture.ts";
 
 const sdk = createRequire(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-tools"));
 const { ApprovalService, setApprovalPolicy } = await import(pathToFileURL(sdk.resolve("@deepseek-ai/dsh-user-approval")).href);
@@ -215,7 +216,7 @@ test("source-bound deployment policy permits a stable identified native call thr
     registerNativePermissionRules(profile.ctx, { runtime: owner.backend.runtime,
       identify: current => current === definition ? { kind: "webFetch", context: profile.ctx, assertCurrent() {} } : undefined, assertCurrent() {} });
     owner.root.session.append("turn/start", { turn: 1 });
-    const result = await profile.ctx.tools.execute({ callId: ToolCallId(randomUUID()), name: definition.name, arguments: {}, agent: owner.root, signal: new AbortController().signal });
+    const result = await executeFixtureTool(profile.ctx.tools, { callId: ToolCallId(randomUUID()), name: definition.name, arguments: {}, agent: owner.root, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result)); assert.equal(bodies, 1);
     const policy = owner.backend.runtime.getPolicy();
     assert.equal(owner.backend.runtime.getPolicy(), policy); assert.ok(Object.isFrozen(policy)); assert.ok(Object.isFrozen(policy.policy));
@@ -232,7 +233,7 @@ test("next actual native consumption refreshes direct-file edits and native whol
     profile.ctx.tools.register(definition);
     registerNativePermissionRules(profile.ctx, { runtime: owner.backend.runtime, identify: current => current === definition ? { kind: "webFetch", context: profile.ctx, assertCurrent() {} } : undefined, assertCurrent() {} });
     owner.root.session.append("turn/start", { turn: 1 });
-    const execute = () => profile.ctx.tools.execute({ name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: owner.root, signal: new AbortController().signal });
+    const execute = () => executeFixtureTool(profile.ctx.tools, { name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: owner.root, signal: new AbortController().signal });
     await owner.deployment.store.save("{}", "absent");
     assert.equal((await execute()).isError, false); const oldSignal = owner.backend.runtime.signal;
     const entry = { id: "owned", mode: "allow", sandboxMode: "danger-full-access", match: { tool: "pwsh", commandPattern: "go test", workingDirectory: run.root } };
@@ -345,7 +346,7 @@ test("command patterns: external legacy or mixed disabled sources fail refresh a
     profile.ctx.tools.register(definition);
     registerNativePermissionRules(profile.ctx, { runtime: owner.backend.runtime, identify: current => current === definition ? { kind: "webFetch", context: profile.ctx, assertCurrent() {} } : undefined, assertCurrent() {} });
     owner.root.session.append("turn/start", { turn: 1 });
-    const execute = () => profile.ctx.tools.execute({ name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: owner.root, signal: new AbortController().signal });
+    const execute = () => executeFixtureTool(profile.ctx.tools, { name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: owner.root, signal: new AbortController().signal });
     const entry = { id: "valid", mode: "ask", sandboxMode: "workspace-write", match: { tool: "pwsh", workingDirectory: run.root, commandPattern: "go test" } };
     const valid = JSON.stringify({ permissionControl: { nativeCommands: { enabled: true, entries: [entry] } } });
     await owner.deployment.store.save(valid, "absent"); await owner.backend.runtime.refresh();
@@ -388,7 +389,7 @@ test("deployment policy changes and same-source no-op saves refresh their projec
     profile.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native exact tool-call approval" }; }, { global: true });
     profile.ctx.on("approval/request", async request => { answers++; pendingSignal = request.signal; await hold?.(); return outcome; }, { global: true });
     owner.root.session.append("turn/start", { turn: 1 });
-    const execute = () => profile.ctx.tools.execute({ callId: ToolCallId(randomUUID()), name: definition.name, arguments: {}, agent: owner.root, signal: new AbortController().signal });
+    const execute = () => executeFixtureTool(profile.ctx.tools, { callId: ToolCallId(randomUUID()), name: definition.name, arguments: {}, agent: owner.root, signal: new AbortController().signal });
     for (const noOp of [false, true]) {
       const previous = owner.backend.runtime.getPolicy(), signal = owner.backend.runtime.signal, entered = gate(), held = gate();
       const beforeBodies = bodies, beforeAnswers = answers;

@@ -1,5 +1,5 @@
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
-import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
+import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ConnectionGenerationState } from "@deepseek-ai/dsh-client-connection/client";
 import type { ComposerBlock, ComposerBlocks } from "@deepseek-ai/dsh-client-ui-conversation/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
@@ -13,7 +13,8 @@ import { safeIssue } from "./diagnostics.js";
 import { isConfigRevision } from "../config-revision.js";
 import { writableSelectionVersion } from "./configuration-display.js";
 import type { SessionProfileSnapshot } from "../profile-types.js";
-import type { ModelCatalog, SessionSelectModelRequest, SessionSelectModelValue } from "@deepseek-ai/dsh-api-session-controller";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
+import type { SessionSelectModelRequest, SessionSelectModelValue } from "@deepseek-ai/dsh-api-session-controller";
 import { editStructuredPath, moveFallback, structuredDocument } from "./structured.js";
 import type { JsonPath } from "./structured.js";
 import type { ProfileBlankNative, ProfileWorkspace } from "./profile-blank.js";
@@ -84,7 +85,7 @@ export interface NumberDraftState {
   invalid: boolean;
   sourceValue: number | undefined;
 }
-export interface ModelCatalogRemote { modelCatalog(): Promise<RemoteResult<ModelCatalog>> }
+export interface ModelCatalogRemote { catalog(): Promise<RemoteResult<ModelCatalog>> }
 export interface ProfileModelSelectorRemote { selectModel(request: SessionSelectModelRequest): Promise<RemoteResult<SessionSelectModelValue>> }
 type ModelInteractionSource = HostObservable<Pick<ModelDirectoryState, "status">>;
 function modelSelectionWatermark(window: SessionEventWindow): number {
@@ -576,7 +577,7 @@ export class ProfilesController {
     const remote = this.catalogRemote, generation = ++this.catalogGeneration;
     this.publish({ catalogBusy: true });
     try {
-      const catalog = await this.unwrap(remote.modelCatalog());
+      const catalog = await this.unwrap(remote.catalog());
       if (!this.disposed && generation === this.catalogGeneration) this.publish({ catalog, catalogUnavailable: false });
     } catch {
       if (!this.disposed && generation === this.catalogGeneration) this.publish({ catalogUnavailable: true });

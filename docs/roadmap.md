@@ -2,9 +2,9 @@
 
 ## Version policy
 
-**Current Host acceptance target: DSH `0.2.2-rc.5`.** When DSMM changes its declared adaptation target, update this line and run compatibility regression once. All other Host acceptance uses only the current target. On RC5, DSMM `0.3.34` Web cards opened the corresponding role and native child conversations. The native Plugins manager enabled and disabled the LSP entry across Host restarts, exposing nine tools when enabled and none when disabled.
+**Current Host acceptance target: DSH `0.3.0-rc.1`.** DSMM `0.4.0` pins the development SDK to that version. The declared `engines.dsh` range, `>=0.3.0-rc.1`, covers stable DSH versions `>=0.3.0` and includes `0.3.0-rc.1` and `0.3.0-rc.2`. Where Host behavior differs, the acceptance target's contract takes precedence. Run older-Host compatibility checks once per target change; subsequent acceptance uses only the current target.
 
-**DSMM supports DSH `>=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0`.** Official DSH rc.3 gives `engines.dsh` precedence over peer ranges. The SDK remains pinned to `0.2.1-rc.2` for development. The 0.2.2 support range starts at `0.2.2-rc.1` and excludes `0.2.2-alpha.*`. Each DSMM version declares its supported Host range independently of its development dependencies. Older SDKs and old configuration schemas aren't runtime compatibility targets. Historical-session support is limited to the existing native reader and validated continuation paths. Broader historical-version behavior repair and migration are outside the current scope. A dependency upgrade or support outside the declared range requires deliberate reassessment, not an automatic runtime switch.
+The native reader and validated continuation paths determine historical-session support. DSMM does not rewrite historical sessions or migrate Host storage.
 
 Published `0.3.0` retains its original rc.1 package, tag, assets and version-bound release identity.
 

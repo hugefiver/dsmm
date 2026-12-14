@@ -43,6 +43,7 @@ export async function installFixtureController(ctx: Context): Promise<void> {
       return { async loadAll() { return structuredClone({ tables, global }); },
         async putRecord(table: string, key: string, value: unknown) { tables[table][key] = structuredClone(value); },
         async deleteRecord(table: string, key: string) { delete tables[table][key]; },
+        async deleteRecords(table: string, keys: readonly string[]) { for (const key of keys) delete tables[table][key]; },
         async setGlobal(value: unknown) { global = structuredClone(value); }, async close() {} };
     } }, async close() {}
   });
@@ -52,6 +53,6 @@ export async function installFixtureController(ctx: Context): Promise<void> {
   await ctx.plugin(workspace.default, {}).await();
   const controller = await load("dsh-api-session-controller");
   assert.deepEqual(controller.SessionController.inject.filter((name: string) => ctx.get(name) === undefined), []);
-  await ctx.plugin(controller.default, { nativeOpen: false }).await();
+  await ctx.plugin(controller.default, {}).await();
   assert.ok(ctx.get("sessionController"));
 }

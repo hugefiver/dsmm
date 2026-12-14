@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AgentRequestFrame, DshContext, DshLlmCallConfig, DshModelSelection } from "../src/dsh-types.js";
+import type { AgentRequestFrame, DshContext, DshLlmCallConfig } from "../src/dsh-types.js";
+import type { ModelSelection } from "@deepseek-ai/dsh-agent";
 import { installAdmissionModelRoute, registerModelRouting } from "../src/model-routing.js";
 import { registerRuntimeRecovery } from "../src/runtime-recovery.js";
 import { resolveConfig } from "../src/settings.js";
@@ -11,14 +12,17 @@ import { preparedRequestRouting } from "../src/request-routing.js";
 import { bindRoleInvocation } from "../src/role-invocation.js";
 import { liveRolePolicyIdentity, persistedRoleRoute, roleRouteLock } from "../src/role-routing.js";
 import { resolveRoleRuntimePolicy } from "../src/routing-policy.js";
-import { canonicalHeader, Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import type { Session } from "@deepseek-ai/dsh-session";
+import { canonicalHeader } from "@deepseek-ai/dsh-session-store";
+import { createSession } from "./session-fixture.ts";
 import { LlmError, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 
 type Listener = (frame: AgentRequestFrame, next: () => Promise<DshLlmCallConfig>) => Promise<DshLlmCallConfig>;
 function roleSession(id: string): Session {
-  const initial = Session.create(SessionId(id));
-  return Session.create(initial.id, [], { ...initial.header, agentPreset: "dsmm-orchestrator" });
+  const initial = createSession(SessionId(id));
+  return createSession(initial.id, [], { ...initial.header, agentPreset: "dsmm-orchestrator" });
 }
 function harness(config: DsmmPluginConfig = {}, admitted = false, scope: DsmmProfileAdmission["scope"] = "global-default") {
   let listener: Listener | undefined;
@@ -63,8 +67,8 @@ test("child initial routing yields to assembled manual intent and retains admitt
   const manual = { provider: "native", model: "chosen" };
   const backup = { provider: "native", model: "backup", reasoningEffort: "low" };
   const h = harness({ roleRouting: { "dsmm-reviewer": { primary, fallbackRoutes: [backup] } } });
-  const seed = Session.create(SessionId("routing-child"));
-  const session = Session.create(seed.id, [], { ...seed.header, origin: "subagent" });
+  const seed = createSession(SessionId("routing-child"));
+  const session = createSession(seed.id, [], { ...seed.header, origin: "subagent" });
   h.frame.agent.session = session as unknown as AgentRequestFrame["agent"]["session"];
   session.append("step/start", { turn: 1, step: 1 });
   h.frame.agent.ctx = { get(name) { return (name === "llm" ? { resolveCallConfig: async (call: DshLlmCallConfig) => call } : undefined) as never; } };
@@ -88,8 +92,8 @@ test("child initial routing yields to assembled manual intent and retains admitt
 });
 
 test("a child's accepted manual selection preserves stop-only and arbitrary downstream parameters", async () => {
-  const h = harness(), seed = Session.create(SessionId("manual-parameters-child"));
-  const session = Session.create(seed.id, [], { ...seed.header, origin: "subagent" });
+  const h = harness(), seed = createSession(SessionId("manual-parameters-child"));
+  const session = createSession(seed.id, [], { ...seed.header, origin: "subagent" });
   h.frame.agent.session = session as unknown as AgentRequestFrame["agent"]["session"];
   const primary = { provider: "native", model: "initial", reasoningEffort: "max" };
   bindRoleInvocation(h.frame.agent, { target: "dsmm-reviewer", effectiveLevel: "normal", routeSource: "primary", initialRoute: primary, candidates: [primary], exactEffort: true, policy: resolveRoleRuntimePolicy(h.settings, "dsmm-reviewer") });
@@ -110,7 +114,7 @@ test("a child's accepted manual selection preserves stop-only and arbitrary down
 
 test("manual selection made after assembly does not override the captured native step", async () => {
   const h = harness(), initial = { provider: "native", model: "assembled", temperature: 0 }, later = { provider: "native", model: "later" };
-  const session = Session.create(SessionId("routing-root"));
+  const session = createSession(SessionId("routing-root"));
   h.frame.agent.session = session as unknown as AgentRequestFrame["agent"]["session"];
   session.append("step/start", { turn: 1, step: 1 });
   try {
@@ -246,8 +250,8 @@ test("rc.1 matching keeps downstream-only controls while explicit candidate fiel
 test("fixed-step root admission refreshes its own initial choice, but skips the primary after Apply, reset or a native selection", async () => {
   const primary = { provider: "fixture", model: "primary" }, native = { provider: "fixture", model: "native" };
   const session = roleSession("fixed-admission");
-  let current: DshModelSelection = native, probes = 0;
-  const model = { current: () => current, select(route: DshModelSelection) { current = route; session.append("model/selection", route); } };
+  let current: ModelSelection = native, probes = 0;
+  const model = { current: () => current, select(route: ModelSelection) { current = route; session.append("model/selection", route); } };
   const context: DshContext = { llm: { resolveModelInfo: async () => { throw new Error("unused"); },
     resolveCallConfig: async call => { probes++; return call; } } };
   const admit = async (scope: DsmmProfileAdmission["scope"], modelName: string) => {
@@ -271,10 +275,10 @@ test("child admission installs its invocation once and leaves later fixed-select
   const primary = { provider: "fixture", model: "child-primary" }, manual = { provider: "fixture", model: "child-manual" };
   const settings = resolveConfig({ defaultActive: true, roleRouting: { "dsmm-reviewer": { primary } } });
   const admission: DsmmProfileAdmission = { settings, epoch: "child-selection", scope: "deployment-baseline", profile: null };
-  const seed = Session.create(SessionId("child-selection-once"));
-  const session = Session.create(seed.id, [], { ...seed.header, origin: "subagent" });
-  let current: DshModelSelection = { provider: "fixture", model: "inherited" };
-  const model = { current: () => ({ ...current }), select(selection: DshModelSelection) {
+  const seed = createSession(SessionId("child-selection-once"));
+  const session = createSession(seed.id, [], { ...seed.header, origin: "subagent" });
+  let current: ModelSelection = { provider: "fixture", model: "inherited" };
+  const model = { current: () => ({ ...current }), select(selection: ModelSelection) {
     if (current.provider === selection.provider && current.model === selection.model && current.reasoningEffort === selection.reasoningEffort) return;
     current = { ...selection }; session.append("model/selection", { ...selection });
   } };
@@ -306,7 +310,7 @@ test("request-time Apply and reset keep the actually configured model across col
       const currentCall = { ...native, maxTokens: 60, temperature: 0 };
       const expected = { ...primary, maxTokens: 60, temperature: 0 };
       assert.deepEqual(await h.listener!(h.frame, async () => currentCall), expected);
-      cold.frame.agent.session = Session.create(session.id, session.snapshotEvents(), session.header);
+      cold.frame.agent.session = createSession(session.id, session.snapshotEvents(), session.header);
       assert.deepEqual(await cold.listener!(cold.frame, async () => currentCall), expected);
       const changed = { ...native, reasoningEffort: "high" };
       assert.deepEqual(await cold.listener!(cold.frame, async () => changed), changed);
@@ -326,7 +330,7 @@ test("Apply leaves a native-owned root's changing assemblies native, including a
     session.append("request/header", { header: canonicalHeader({ config: first }), reason: "initial" });
     h.readmit(config, "session-override");
     assert.deepEqual(await h.listener!(h.frame, async () => next), next);
-    cold.frame.agent.session = Session.create(session.id, session.snapshotEvents(), session.header);
+    cold.frame.agent.session = createSession(session.id, session.snapshotEvents(), session.header);
     assert.deepEqual(await cold.listener!(cold.frame, async () => next), next);
   } finally { h.dispose(); cold.dispose(); }
 });
@@ -335,7 +339,7 @@ test("ordinary mode activation never preflights a configured DSMM route or chang
   const primary = { provider: "fixture", model: "unavailable" };
   const settings = resolveConfig({ defaultActive: false, rootModelPolicy: "configured", roleRouting: { "dsmm-orchestrator": { primary } } });
   const admission: DsmmProfileAdmission = { settings, epoch: "ordinary-mode", scope: "global-default", profile: null };
-  const session = Session.create(SessionId("ordinary-mode-route"));
+  const session = createSession(SessionId("ordinary-mode-route"));
   const native = { provider: "fixture", model: "native" };
   const model = { current: () => native, select() { throw new Error("ordinary mode must not select"); } };
   let preflights = 0;

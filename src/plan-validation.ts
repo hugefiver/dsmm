@@ -1,5 +1,6 @@
 import { isAbsolute, posix, relative, resolve, sep } from "node:path";
-import type { DshPreToolDecision, DshToolExecution } from "./dsh-types.js";
+import { parsePatch, PatchParseError } from "@deepseek-ai/dsh-fs-patch";
+import type { DshAgent, DshPreToolDecision, DshToolExecution } from "./dsh-types.js";
 
 const GUARD_PREFIX = "[dsmm safety]";
 const PLAN_PATH_PATTERN = /^(?:docs\/superpowers\/plans|\.omo\/plans)\/[^/]+\.md$/iu;
@@ -66,18 +67,35 @@ function validateEdit(arguments_: Record<string, unknown>): DshPreToolDecision {
   if (arguments_.replace_all !== undefined && typeof arguments_.replace_all !== "boolean") {
     return { kind: "deny", reason: `${GUARD_PREFIX} cannot validate plan edit: replace_all must be boolean` };
   }
-  return { kind: "deny", reason: `${GUARD_PREFIX} unsupported-full-preview: protected plan edit requires an authorized complete pre-commit document preview, unavailable on rc.2. Use a complete document write; native permissions, observation and CAS still apply.` };
+  return { kind: "deny", reason: `${GUARD_PREFIX} unsupported-full-preview: protected plan edits require a complete document write.` };
 }
 
 export function validatePlanMutation(exec: DshToolExecution): DshPreToolDecision | undefined {
   const name = exec.name.toLowerCase();
-  if (name !== "write" && name !== "edit") return undefined;
+  if (name !== "write" && name !== "edit" && name !== "apply_patch") return undefined;
 
   const arguments_ = asRecord(exec.arguments);
+  const agent = exec.agent;
+  const directory = exec.host ? exec.host.cwd : agent?.ctx?.get?.<{ get(session: DshAgent["session"]): string }>("workingDirectory")?.get(agent.session) ?? agent?.session.header?.cwd;
+  if (name === "apply_patch") {
+    if (typeof arguments_?.input !== "string") return undefined;
+    const protectedPath = (path: string) => hasPlanPathSuffix(directory ? posix.resolve(normalizedPath(directory), normalizedPath(path)) : path);
+    try {
+      for (const operation of parsePatch(arguments_.input)) {
+        if (protectedPath(operation.path) || (operation.kind === "update" && operation.moveTo !== undefined && protectedPath(operation.moveTo))) {
+          return { kind: "deny", reason: `${GUARD_PREFIX} protected plans require a complete document write. Submit other changes separately.` };
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof PatchParseError)) throw error;
+      // The native parser owns malformed-patch diagnostics and rejects before mutation.
+    }
+    return undefined;
+  }
   const suppliedPath = stringField(arguments_, ["file_path", "path"]);
   if (arguments_ === undefined || suppliedPath === undefined) return undefined;
 
-  const cwd = resolve(exec.agent?.session.header?.cwd ?? process.cwd());
+  const cwd = resolve(directory ?? process.cwd());
   const target = resolve(cwd, suppliedPath);
   if (isOutside(cwd, target)) {
     if (!hasPlanPathSuffix(suppliedPath)) return undefined;

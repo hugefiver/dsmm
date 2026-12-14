@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-const loader = new URL("./prompt-source-loader.mjs", import.meta.url).href;
+const loader = new URL(process.env.DSMM_TEST_DSH_ENTRY ? "./host-llm-source-loader.mjs" : "./prompt-source-loader.mjs", import.meta.url).href;
 const fixture = fileURLToPath(new URL("./host-core-integration.test.mjs", import.meta.url));
 
 test("package MAIN executes its real Host admission, native lifecycle and Core regression suite", { timeout: 70000 }, (t) => {

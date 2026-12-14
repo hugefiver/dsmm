@@ -99,6 +99,7 @@ test("subagent routing structured JSONC helpers preserve comments across route e
   }
 }\n`;
   const moved = moveRoutingChainItem(initial, "quick", 0, 1);
+  assert.ok(moved !== null);
   assert.ok(moved.includes("// profile comment"));
   assert.ok(moved.includes("// category comment"));
   const movedDoc = parseStructuredRoutingDocument(moved);
@@ -333,7 +334,7 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
 });
 
 test("SubagentRoutingController fences stale session reads and blocks updates when canModify is false", async () => {
-  let resolveOldRead: ((result: RemoteResult<SubagentRoutingSessionSnapshot>) => void) | null = null;
+  const oldRead = Promise.withResolvers<RemoteResult<SubagentRoutingSessionSnapshot>>();
   let updates = 0;
   const makeSession = (sessionId: string, canModify: boolean): SubagentRoutingSessionSnapshot => ({
     sessionId,
@@ -356,7 +357,7 @@ test("SubagentRoutingController fences stale session reads and blocks updates wh
     select: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
     delete: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
     describeSession: async (sessionId) => sessionId === "ses-old"
-      ? new Promise(resolve => { resolveOldRead = resolve; })
+      ? oldRead.promise
       : ok(makeSession(sessionId, false)),
     updateSession: async (sessionId) => {
       updates += 1;
@@ -370,7 +371,7 @@ test("SubagentRoutingController fences stale session reads and blocks updates wh
     for (let i = 0; i < 20 && controller.store.getSnapshot().sessionBusy !== null; i++) await Promise.resolve();
     assert.equal(controller.store.getSnapshot().session?.sessionId, "ses-new");
 
-    resolveOldRead?.(ok(makeSession("ses-old", true)));
+    oldRead.resolve(ok(makeSession("ses-old", true)));
     await Promise.resolve();
     assert.equal(controller.store.getSnapshot().session?.sessionId, "ses-new");
 

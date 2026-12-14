@@ -7,7 +7,7 @@ import { DEFAULT_DSMM_SETTINGS, isRootRoleEnabled, resolveConfig } from "../lib/
 import type { DsmmSettings } from "../lib/settings.js";
 import type { DshContext } from "../lib/dsh-types.js";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import { nativeRoutingFixture, headerRoutes, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, headerRoutes, runFixtureTurn } from "./native-routing-fixture.ts";
 
 type PresetDefinition = { id: string; name?: string; plugins?: RolePluginRow[] };
 
@@ -44,7 +44,7 @@ test("native DSH registration exposes only selectable compositions while delegat
     await assert.rejects(f.create({ agentPreset: "dsmm-reviewer" }), /not-found|Unknown agent preset|not eligible.*root/iu);
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
     const enabled = DSMM_ROLES.filter(role => role.id !== "dsmm-orchestrator" && DEFAULT_DSMM_SETTINGS.roles[role.id]);
-    const schemas = root.ctx.tools.schemas(root).filter(row => row.name.startsWith("dsmm_"));
+    const schemas = root.ctx.tools.getAll(root).filter(row => row.name.startsWith("dsmm_"));
     assert.deepEqual(schemas.map(row => row.name).sort(), [
       ...enabled.filter(role => role.kind === "role").map(role => role.id.replace(/-/gu, "_")), "dsmm_category"
     ].sort());
@@ -59,9 +59,9 @@ test("native DSH registration exposes only selectable compositions while delegat
     }
     const child = await f.createAuxiliary("dsmm-plan-critic", undefined, "one-shot", root);
     try {
-      const names = child.ctx.tools.schemas(child).map(schema => schema.name);
+      const names = child.ctx.tools.getAll(child).map(schema => schema.name);
       assert.ok(names.includes("read") && names.includes("dsmm_code_search"));
-      assert.equal((await child.ctx.tools.execute({ agent: child, name: "write", arguments: {}, callId: ToolCallId("registry-readonly"), signal: new AbortController().signal })).isError, true);
+      assert.equal((await executeFixtureTool(child.ctx.tools, { agent: child, name: "write", arguments: {}, callId: ToolCallId("registry-readonly"), signal: new AbortController().signal })).isError, true);
       await runFixtureTurn(child);
     } finally { await f.releaseAuxiliary(child); }
   } finally { await f.dispose(); }
@@ -132,7 +132,7 @@ test("native preset child inventory is profile-invariant, selectable-only and re
     try {
       const root = await f.create({ agentPreset: "dsmm-orchestrator" });
       const tools = root.ctx.tools;
-      const schemas = tools.schemas(root);
+      const schemas = tools.getAll(root);
       if (toolTopology === "per-role") {
         assert.ok(tools.get("dsmm_reviewer", root));
         assert.equal(tools.get("dsmm_builder", root), undefined);
@@ -144,15 +144,15 @@ test("native preset child inventory is profile-invariant, selectable-only and re
         assert.equal(targets.includes("dsmm-builder") || targets.includes("dsmm-oracle"), false);
       }
       const name = toolTopology === "per-role" ? "dsmm_reviewer" : "dsmm_role";
-      const result = await tools.execute({ agent: root, name, arguments: { description: "Registry route admission", prompt: "Return useful local output",
+      const result = await executeFixtureTool(tools, { agent: root, name, arguments: { description: "Registry route admission", prompt: "Return useful local output",
         ...(toolTopology === "parameterized" ? { role: "dsmm-reviewer" } : {}) }, callId: ToolCallId("registry-review"), signal: new AbortController().signal });
       assert.equal(result.isError, false);
       assert.deepEqual(f.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [primary]);
       assert.deepEqual(headerRoutes(root), [], "child route admission does not modify the native root route");
       for (const role of ["dsmm-builder", "dsmm-oracle"]) {
         await assert.rejects(f.subagents.startActivation({ provider: `dsmm-role-${role.slice(5)}`, label: "Disabled role", delivery: "caller", signal: new AbortController().signal,
-          request: { parent: root, prompt: [] } }));
-        const denied = await tools.execute({ agent: root, name: toolTopology === "per-role" ? role.replace(/-/gu, "_") : "dsmm_role",
+          parent: root, prompt: [] }));
+        const denied = await executeFixtureTool(tools, { agent: root, name: toolTopology === "per-role" ? role.replace(/-/gu, "_") : "dsmm_role",
           arguments: { description: "Disabled role", prompt: "No publication", role }, callId: ToolCallId(role), signal: new AbortController().signal });
         assert.equal(denied.isError, true);
       }

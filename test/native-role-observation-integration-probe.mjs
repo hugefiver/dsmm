@@ -31,7 +31,7 @@ export async function apply(ctx, config) {
   const codec = ROLE_CONTROL_REMOTE.descriptors.find(row => row.method === "observe").result.create();
   const starts = new Map();
   ctx.on("subagent/start", info => {
-    starts.set(info.runId, { childId: info.id, local: info.local });
+    starts.set(info.runId, { childId: info.id, parentSessionId: info.parentSessionId, local: info.local });
     record({ type: "observation-native-start", runId: info.runId, childId: info.id, local: info.local });
   });
   ctx.on("subagent/end", info => record({ type: "observation-native-end", runId: info.runId,
@@ -39,7 +39,7 @@ export async function apply(ctx, config) {
   let observing = false;
   ctx.on("session/event", (session, event) => {
     const parent = ctx.agents.get(session.id);
-    if (!parent || !ctx.agents.roots().includes(parent)) return;
+    if (!parent || session.header.origin === "subagent" || ctx.subagents.rootOf(parent) !== parent) return;
     if (event.type === "tool/result") record({ type: "observation-tool-result", parentId: parent.id,
       callId: event.data.message.toolCallId, isError: event.data.message.isError === true, meta: event.data.meta });
     if (!observing && event.type === "request/header") {
@@ -81,10 +81,10 @@ async function observeHeld(ctx, parent, codec, starts, config) {
     assert.deepEqual(call.initialRoute.route, { provider: "local", model: "child-model", reasoningEffort: "high" });
     assert.equal(call.actualRoute.source, "own-native-request-header");
     assert.deepEqual(call.actualRoute.route, { provider: "local", model: "child-model", reasoningEffort: "high" });
-    assert.deepEqual(starts.get(call.runId), { childId: call.childId, local: true });
+    assert.deepEqual(starts.get(call.runId), { childId: call.childId, parentSessionId: parent.id, local: true });
     const child = ctx.agents.get(call.childId);
     assert.ok(child);
-    assert.equal(ctx.agents.isOwnedBy(child.id, parent), true);
+    assert.equal(ctx.subagents.rootOf(child), parent);
     const ownHeader = child.session.snapshotEvents().findLast(event => event.type === "request/header");
     assert.equal(ownHeader.data.header.config.model, call.actualRoute.route.model);
     assert.equal(ownHeader.data.header.config.reasoningEffort, call.actualRoute.route.reasoningEffort);

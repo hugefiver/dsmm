@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { resolve } from "node:path";
 import { symbols } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-user-approval";
@@ -8,7 +9,8 @@ import { TOOL_ABORTED } from "@deepseek-ai/dsh-tools";
 import type { PreToolDecision, ToolDefinition, ToolExecution, ToolRunContext } from "@deepseek-ai/dsh-tools";
 import type { NativeCommandEntry } from "./permission-settings.js";
 import { PermissionRefusal, permissionOutcome } from "./permission-errors.js";
-import { nativeStandingFullAccess } from "./permission-native-access.js";
+import { ptcExecutionChecks } from "./ptc-roots.js";
+import { captureExecutionTarget, nativeStandingFullAccess } from "./permission-native-access.js";
 import type { NativePermissionMode } from "./permission-native-access.js";
 import { CommandApprovals } from "./command-approval.js";
 import type { CommandApprovalBinding, CommandApprovalScope, CommandRuleContribution } from "./command-approval.js";
@@ -53,8 +55,10 @@ export function permissionApprovalAdapter(ctx: Context, listener: (request: Requ
   return Reflect.apply(factory, approval, [listener]) as typeof listener;
 }
 interface Binding {
+  readonly checkTarget: () => void;
   readonly token: ToolExecution["token"]; readonly session?: Agent["session"];
   readonly exec: Readonly<ToolExecution>; readonly registration: PermissionRegistration;
+  readonly cwd: string;
   readonly args: unknown; readonly agent: ToolExecution["agent"]; readonly callId: ToolExecution["callId"]; readonly name: string;
   readonly root?: Agent; readonly integrity: PermissionExecutionIntegrity;
   signal: AbortSignal;
@@ -104,7 +108,8 @@ export class PermissionControl {
     const standing = registration.standingMode(exec);
     const target = simple ? "danger-full-access" : officialMode ?? (entry === undefined ? undefined : isSandboxWidening(entry.sandboxMode, standing) ? entry.sandboxMode : entry.mode === "allow" ? standing ?? entry.sandboxMode : undefined);
     const rules = simple || nativeOnly || contributions.length === 0 ? undefined : this.commandApprovals.capture(exec, contributions, {
-      ...source, deferredCommit: true, owner: authority?.owner, ownerGeneration: authority?.ownerGeneration, realm: authority?.realm, assertCurrent: () => integrity.assertCurrent(),
+      ...source, deferredCommit: true, owner: authority?.owner, ownerGeneration: authority?.ownerGeneration,
+      permissionRevision: authority?.permissionRevision, realm: authority?.realm, assertCurrent: () => integrity.assertCurrent(),
     });
     const ask = !simple && (rules === undefined ? action === "ask" || entry?.mode === "ask" : rules.missing.length > 0);
     const ruleNames = (rules?.missing ?? contributions).map(rule => {
@@ -113,10 +118,10 @@ export class PermissionControl {
     });
     const reason = `DSMM command: ${String(args.command)}\nWorking directory: ${cwd}\n${ruleNames.length === 0 ? "" : `Command rules: ${ruleNames.join(", ")}\n`}Sandbox mode: ${target ?? "native standing policy"}. ${target === "danger-full-access" ? "Command execution may write outside the workspace to any OS-permitted location; this is not a cache-only or path-whitelist grant." : "Exact native tool invocation under the stated native sandbox policy."}`;
     const lifetime = new AbortController();
-    const binding: Binding = { exec, token: exec.token, session: exec.agent?.session, args: exec.arguments, agent: exec.agent, callId: exec.callId, name: exec.name,
+    const binding: Binding = { exec, checkTarget: captureExecutionTarget(exec), token: exec.token, session: exec.agent?.session, args: exec.arguments, agent: exec.agent, callId: exec.callId, name: exec.name,
       registration, root: authority?.root, integrity, entry, officialMode, simple,
       target: target === "workspace-write" || target === "danger-full-access" ? target : undefined,
-      reason, ask, rules, lifetime,
+      reason, cwd, ask, rules, lifetime,
       signal: AbortSignal.any([exec.signal, lifetime.signal, this.lifetime.signal,
         ...integrity.signal === undefined ? [] : [integrity.signal], ...registration.signal === undefined ? [] : [registration.signal]]),
       entered: false, nativeRequest: false, askSatisfied: !ask };
@@ -152,10 +157,12 @@ export class PermissionControl {
   private checkIntegrity(binding: Binding): void {
     if (binding.signal.aborted || binding.exec.signal.aborted) throw new HarnessError("Permission-controlled call cancelled.", TOOL_ABORTED);
     const { exec, registration } = binding;
+    binding.checkTarget();
     if (exec.token !== binding.token || exec.agent?.session !== binding.session || exec.arguments !== binding.args || exec.agent !== binding.agent || exec.callId !== binding.callId || exec.name !== binding.name
       || !registration.active || !registration.unchanged() || registration.definition.execute !== (registration.wrapper ?? registration.body)
-      || this.ctx.tools.get(binding.name, binding.agent) !== registration.registered) throw new PermissionRefusal("stale");
+      || exec.definition !== registration.registered) throw new PermissionRefusal("stale");
     binding.integrity.assertCurrent();
+    if (ptcExecutionChecks.get(exec)?.() === false) throw new PermissionRefusal("stale");
     registration.assertIntegrity?.(exec);
     binding.rules?.assertCurrent();
   }
@@ -203,7 +210,7 @@ export class PermissionControl {
         }
         binding.mode = binding.approvedTarget;
       }
-      this.commandApprovals.commit(binding.exec);
+      this.checkIntegrity(binding);
       return await this.execution.run(binding, () => body(binding.signal, binding.simple ? Object.freeze({ ...args as Record<string, unknown>,
         sandbox_permissions: "danger-full-access", justification: binding.reason }) : args));
     } finally { this.finish(binding.exec); }
@@ -225,16 +232,19 @@ export class PermissionControl {
     const covers = binding.entry !== undefined && (binding.entry.sandboxMode === "danger-full-access" || binding.officialMode === "workspace-write");
     const outcome = await this.request(binding, actual, service, covers && binding.entry!.mode === "allow" && !binding.ask);
     binding.rules?.resolved(outcome);
-    if (outcome === "allowed-once") this.commandApprovals.commit(binding.exec);
     return outcome;
   }
   approvedTarget(exec: Readonly<ToolExecution>): NativePermissionMode | undefined {
     const binding = this.bindings.get(exec); if (binding === undefined) return undefined;
     this.checkIntegrity(binding); return binding.approvedTarget;
   }
-  sandboxMode(): NativePermissionMode | undefined {
-    const binding = this.execution.getStore(); if (binding === undefined || binding.mode === undefined) return undefined;
-    this.checkIntegrity(binding); const mode = binding.mode; binding.mode = undefined; binding.approvedTarget = undefined; return mode;
+  sandboxMode(workdir: unknown): NativePermissionMode | undefined {
+    const binding = this.execution.getStore(); if (binding === undefined) return undefined;
+    this.checkIntegrity(binding);
+    // Bash retains relative segments in its absolute spec; PowerShell resolves them up front.
+    if (binding.exec.host === undefined && binding.cwd && (typeof workdir !== "string" || resolve(workdir) !== resolve(binding.cwd))) throw new PermissionRefusal("stale");
+    this.commandApprovals.commit(binding.exec);
+    const mode = binding.mode; binding.mode = undefined; binding.approvedTarget = undefined; return mode;
   }
   finish(exec: Readonly<ToolExecution>): void {
     const binding = this.bindings.get(exec);

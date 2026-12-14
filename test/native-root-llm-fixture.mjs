@@ -21,7 +21,8 @@ const nativeGraph = registerHooks({ resolve(specifier, context, next) {
 } });
 after(() => nativeGraph.deregister());
 export const loadNative = name => import(pathToFileURL(native.resolve(name)).href);
-export const nativeCli = join(dirname(native.resolve("@deepseek-ai/dsh/package.json")), "lib", "bin.js");
+const installAnchor = native.resolve("@deepseek-ai/dsh/package.json");
+export const nativeCli = join(dirname(installAnchor), "lib", "bin.js");
 
 /** All services and admissions are production modules; only the remote HTTP peer is local. */
 export async function nativeRootLlmFixture(t, config = {}, controls = {}) {
@@ -64,7 +65,6 @@ export async function nativeRootLlmFixture(t, config = {}, controls = {}) {
   const { prepareProfile, PROFILE_ROOT_FILENAME } = await loadNative("@deepseek-ai/dsh/profile-boot");
   const { createLaunchEnvironmentSnapshot } = await loadNative("@deepseek-ai/dsh-launch-environment");
   const { credentialRef } = await loadNative("@deepseek-ai/dsh-credentials");
-  const { Config: providerConfig } = await loadNative("@deepseek-ai/dsh-llm-pi-ai");
   const { createUserMessage } = await loadNative("@deepseek-ai/dsh-llm");
   const profileDir = bootApi.resolveProfileDir("native-root", home);
   const packageDir = join(profileDir, "node_modules", "@dsmm", "dsmm");
@@ -120,8 +120,17 @@ export default class FixtureCredentials extends CredentialProvider {
   async deleteRecord() {}
 }`);
   }
-  if (controls.cli) await writeFile(join(profileDir, "route-input.mjs"), `export const inject = ['dsmmCoreLlmOwner'];
-export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ ...await next(), customParameters: ${JSON.stringify(controls.cli)} })); }
+  if (controls.cli) await writeFile(join(profileDir, "route-input.mjs"), `import { writeFile } from 'node:fs/promises';
+export const inject = ['agentPresets', 'dsmmCoreLlmOwner'];
+export function apply(ctx, config) {
+  if (config.preset) ctx.on('agent/created', async ({ agent }) => {
+    await ctx.agentPresets.mount(agent.ctx, config.preset);
+  }, { global: true, prepend: true });
+  if (config.permissionFile) ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.callId === 'owned-read-2') await writeFile(config.permissionFile, JSON.stringify({ permissionControl: { outsideReads: 'deny' } }));
+    return next();
+  }, { global: true, prepend: true });
+}
 `);
   // The ordinary module fixture supplies its own base composition, not a migration receipt.
   const baseBundle = "@dsmm/native-root-base-fixture", baseDir = join(profileDir, "node_modules", baseBundle);
@@ -129,7 +138,6 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
   const rows = basePatches.flatMap(patch => patch.insert ?? []);
   for (const [id, source, target] of [
     ["llm", "llm", "llm-runtime"], ["settings", "settings", "managed-settings"],
-    ["session-persistence-jsonl", "session-persistence-jsonl", "session-persistence"],
     ["tool-fs", "tool-fs", "permission-fs"], ["tool-fs-search", "tool-fs-search", "permission-fs-search"],
     ["tool-web", "tool-web", "permission-web"],
     ...controls.migrateShell ? [["tool-bash", "tool-bash", "permission-bash"], ["tool-pwsh", "tool-pwsh", "permission-pwsh"]] : [],
@@ -148,8 +156,7 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
   await writeFile(join(profileDir, "cordis.patch.yml"), JSON.stringify([
     { id: "llm", disabled: true },
     { insert: [{ id: "dsmm-llm", name: "@dsmm/dsmm/llm-runtime" }] },
-    { id: "session-persistence-jsonl", disabled: true },
-    { insert: [{ id: "dsmm-session-persistence", name: "@dsmm/dsmm/session-persistence", config: { root: join(root, "sessions"), compression: "none" } }] },
+    { id: "session-persistence-jsonl", config: { root: join(root, "sessions"), compression: "none" } },
     ...controls.managedSettings ? [{ id: "settings", disabled: true },
       { insert: [{ id: "dsmm-settings", name: "@dsmm/dsmm/managed-settings" }] }] : [],
     ...controls.cli ? [{ id: "credentials", disabled: false, config: { path: join(home, ".credentials.yaml"), watch: false } }] : [],
@@ -159,27 +166,25 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
       { insert: [{ id: `dsmm-tool-${kind}`, name: `@dsmm/dsmm/permission-${kind}`, ...kind === "fs-search" ? { config: { sampleOverCapGlobResults: false } } : {} }] }]) : [],
     ...controls.lateSpawn ? [{ id: "subagent-spawn-in-process", disabled: true }] : [],
     ...controls.deferredCredentials ? [{ id: "credentials", disabled: true }, { insert: [{ id: "fixture-credentials", name: "./credential-fixture.mjs" }] }] : [],
-    ...controls.cli ? [{ insert: [{ id: "request-input", name: "./route-input.mjs" }] }] : [],
-    { insert: [{ id: "agent-presets", name: "@deepseek-ai/dsh-agent-preset-registry", config: { default: "dsmm-orchestrator" } }] },
+    ...controls.cli ? [{ insert: [{ id: "request-input", name: "./route-input.mjs", config: { preset: controls.rootPreset,
+      permissionFile: controls.migrateFs ? join(home, "plugins", "dsmm", "config.json") : undefined } }] }] : [],
+    { id: "agent-preset-registry", disabled: false, config: { default: "dsmm-orchestrator" } },
     { id: "hmr", disabled: true },
     { id: "session-title-llm", disabled: true },
     ...controls.llmRealm ? ["dsmm-llm", "agent-loop", "llm-pi-ai", "llm-deepseek", "llm-deepseek-account", "compaction-basic", "command-compact", "session-checkpoint-policy", "dsmm"].map(id => ({ id, isolate: { llm: controls.llmRealm } })) : [],
     ...controls.approvalPolicy ? [{ id: "approval", config: { policy: controls.approvalPolicy } },
       { id: "permission", config: { presets: { fixture: { sandbox: "workspace-write", approval: controls.approvalPolicy } }, defaultPreset: "fixture" } }] : [],
-    ...controls.loopConfig ? [{ id: "agent-loop", config: { ...controls.loopConfig,
-      agents: (controls.loopConfig.agents ?? []).map(agent => ({ cwd: workspace, ...agent })) } }] : [],
+    ...controls.loopConfig ? [{ id: "agent-loop", config: controls.loopConfig }] : [],
     { id: "llm-pi-ai", config: { providers: { local: provider } } },
     { id: "agent-default-model", config: { provider: "local", model: "root-model" } },
-    { id: "dsmm", inject: ["profileContext", "agents"], config: { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true, ...config,
-      ...controls.nativeSubagent ? { runtime: { ...config.runtime, enabled: false } } : {} } },
+    { id: "dsmm", inject: ["profileContext", "agents"], config: { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true, ...config } },
   ]));
   if (controls.cli) return { root, home, profileDir, workspace, bodies, errors, provider };
   const profile = prepareProfile("native-root");
-  const resolution = await bootApi.createRuntimeResolution({ installAnchor: nativeEntry, profile });
-  const profileContext = { name: "native-root", dir: profile.dir, patchPath: profile.patchPath, installAnchor: nativeEntry, startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, overlays: [], telemetryDisabledEnv: "1" };
+  const resolution = await bootApi.createRuntimeResolution({ installAnchor, profile });
+  const profileContext = { name: "native-root", dir: profile.dir, patchPath: profile.patchPath, installAnchor, startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, overlayPaths: [], telemetryDisabledEnv: "1" };
   ctx = await bootApi.boot("dsmm-native-root", join(profile.dir, PROFILE_ROOT_FILENAME), bootApi.readProfilePatches("dsmm-native-root", profileContext, profile), async host => {
     host.provide("profileContext", profileContext);
-    if (controls.configuredIdentities) host.provide("configuredAgentIdentities", controls.configuredIdentities);
     host.provide("launchEnvironment", createLaunchEnvironmentSnapshot([{ source: "process", values: { DSH_HOME: home, DSH_AGENTS_HOME: agentsHome } }]));
     host.on("agent/error", ({ error }) => errors.push(error));
     host.on("llm/stream", (request, next) => { requests.push(request); return next(); }, { global: true });
@@ -187,8 +192,7 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
   });
   assert.ok(ctx.get("dsmmCoreLlmOwner"), "ordinary main module must publish real Core admission");
   assert.ok(ctx.get("sessionPersistence"), "the native fixture requires its durable session backend");
-  inspectSourceCandidateRuntime(ctx, { mode: controls.nativeSubagent ? "stock" : "default", deliveryFenceReady: !controls.lateSpawn,
-    deepworkMounted: controls.globalConfig?.modules?.deepwork?.enabled !== false });
+  inspectSourceCandidateRuntime(ctx);
   await ctx.credentials.set(credentialRef("DSMM_ROOT_FICTIONAL"), "fictional-loopback-key");
   let sequence = 0;
   const handles = [];
@@ -196,10 +200,10 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
     async spawn() {
       const entry = [...ctx.loader.entries()].find(row => row.options.name === "@deepseek-ai/dsh-subagent-spawn-in-process");
       assert.ok(entry); await entry.update({ disabled: false }); await ctx.loader.await();
-      await ctx.get("dsmmRuntimeIntegration").ready();
+      assert.ok(ctx.subagents.getProvider("spawn")?.continuable);
     },
     async create(preset, route) {
-      const handle = await ctx.agents.create({ sessionId: `native-root-${++sequence}`, meta: { cwd: workspace, ...(preset ? { agentPreset: preset } : {}) }, agentOptions: { provider: "local", model: "root-model" },
+      const handle = await ctx.agents.create({ sessionId: `native-root-${++sequence}`, meta: { cwd: workspace, ...(preset ? { agentPreset: preset } : {}) }, agentOptions: { provider: route?.provider ?? "local", model: route?.model ?? "root-model", reasoningEffort: route?.reasoningEffort },
         setup: async scope => {
           if (preset) await ctx.get("agentPresets").mount(scope, preset);
           // The public request waterfall is the native input seam for full routes.
@@ -212,9 +216,8 @@ export function apply(ctx) { ctx.on('agent/request', async (_frame, next) => ({ 
       const entry = [...ctx.loader.entries()].find(row => row.options.id === "llm-pi-ai");
       const current = entry.options.config.providers.local;
       const config = { providers: { local: { ...current, ...patch } } };
-      const expected = providerConfig(config).providers.get().local;
       await entry.update({ config }); await ctx.loader.await();
-      for (const key of Object.keys(patch)) assert.deepEqual(entry.fiber.config.providers.get().local[key], expected[key], `live provider field ${key}`);
+      for (const [key, value] of Object.entries(patch)) assert.deepEqual(entry.fiber.config.providers.local[key], value, `live provider field ${key}`);
     },
   };
 }

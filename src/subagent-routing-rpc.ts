@@ -1,6 +1,7 @@
 import { symbols } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
+import { ownsOperatorPeer } from "./operator-peer.js";
 import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 import type {} from "@deepseek-ai/dsh-typert-registry";
 import { parseProfileErrorInfo } from "./profile-remote.js";
@@ -68,17 +69,17 @@ export class DsmmSubagentRoutingHost extends TypertRemoteService {
     return this.invoke(async () => {
       const invocation = this.ctx.invocation!;
       const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
-      if (connection === undefined || connection.browserPeer !== invocation.peer) {
+      if (!ownsOperatorPeer(this.ctx, connection, invocation.peer)) {
         throw new DsmmProfileError("not-owned", "The native Host operator must own this session routing operation.");
       }
       const connectionOwner: unknown = Reflect.get(connection, symbols.original) ?? connection;
-      const signal = AbortSignal.any([invocation.signal, connection.browserPeer.signal, this.lifetime.signal]);
+      const signal = AbortSignal.any([invocation.signal, invocation.peer.signal, this.lifetime.signal]);
       const checkAuthority = (): DshAgentsRegistry => {
         if (signal.aborted) throw new DsmmProfileError("cancelled", "The session routing operation was cancelled.");
         if (!readOnly) assertLocalSettingsOperator(this.ctx);
         const currentConnection = this.ctx.get("connection") as HostConnectionHandle | undefined;
         const currentOwner: unknown = currentConnection === undefined ? undefined : Reflect.get(currentConnection, symbols.original) ?? currentConnection;
-        if (currentOwner !== connectionOwner || currentConnection?.browserPeer !== invocation.peer) {
+        if (currentOwner !== connectionOwner || !ownsOperatorPeer(this.ctx, currentConnection, invocation.peer)) {
           throw new DsmmProfileError("not-owned", "The native Host operator connection is no longer active.");
         }
         const agents = this.ctx.get("agents") as DshAgentsRegistry | undefined;
@@ -141,7 +142,7 @@ export class DsmmSubagentRoutingHost extends TypertRemoteService {
       const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
       const webServer = this.ctx.get("webServer") as { host?: string } | undefined;
       const settings = this.ctx.get("settings") as { writable?: boolean } | undefined;
-      const canModify = connection?.browserPeer === this.ctx.invocation?.peer
+      const canModify = ownsOperatorPeer(this.ctx, connection, this.ctx.invocation?.peer)
         && webServer?.host === "127.0.0.1" && settings?.writable === true;
       return this.runtime.describeSession(agent, this.settings(agent), canModify);
     }, true);

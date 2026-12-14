@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { InjectFace, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
-import type { ModelCatalog } from "@deepseek-ai/dsh-api-session-controller";
+import type { InjectFace, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import { EditableChoice } from "./EditableChoice.js";
 import type {
   DifficultyOverrideMode,

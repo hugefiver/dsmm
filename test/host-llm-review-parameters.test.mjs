@@ -23,12 +23,12 @@ test("parameter projection reaches the official loop and stock defaults without 
     assert.equal(Object.hasOwn(header.config, "reasoningEffort"), false);
     assert.equal(Object.hasOwn(header.config, "customParameters"), false);
     assert.deepEqual(requested, saved);
-    await applyRoleProfile(f, `off-${spelling}`, { primary: requested, fallbackRoutes: [] }, { modelParameters: { passthrough: false } });
+    await applyRoleProfile(f, `off-${spelling.toLowerCase()}`, { primary: requested, fallbackRoutes: [] }, { modelParameters: { passthrough: false } });
     const role = await runDoc(f);
-    assert.equal(role.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
-    assert.deepEqual(role.capture.invocation.requestedRoute, requested);
-    assert.equal(role.capture.modelParameterPolicy.mode, "native-defaults");
-    assert.deepEqual(role.capture.runtimePolicyCapture.roleRouting["dsmm-doc-search"].primary, requested);
+    assert.equal(role.result.isError, false, f.errors.map(error => error.stack).join("\n"));
+    assert.deepEqual(role.invocation.requestedRoute, requested);
+    assert.equal(role.invocation.modelParameterPolicy.mode, "native-defaults");
+    assert.deepEqual(role.admission.settings.roleRouting["dsmm-doc-search"].primary, requested);
   });
   await t.test("native standard-option refusal is preserved", async t => {
     const requested = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", stop: [], customParameters: false };
@@ -36,7 +36,7 @@ test("parameter projection reaches the official loop and stock defaults without 
     const f = await fixture(t, { config: projectModelRouteParameters(requested, "dsmm-config", false), stockPrepared: true });
     await f.run("Do not silently discard a native standard parameter");
     assert.equal(f.errors.length, 1);
-    assert.equal(f.failures.at(-1)?.failure.code, "UNSUPPORTED_OPTION");
+    assert.equal(f.errors[0].code, "UNSUPPORTED_ROUTE_PARAMETERS");
     assert.equal(f.bodies.length, 0);
     assert.deepEqual(requested, saved);
   });
@@ -48,15 +48,15 @@ test("raw alias fields and empty arrays keep their original JSON with native bud
     customParameters: false, full: false, zero: 0, nil: null, emptyObject: {}, nested: [[], {}, null, false, 0] };
   await applyRoleProfile(f, "raw-aliases", { primary, fallbackRoutes: [] });
   const call = await runDoc(f);
-  assert.equal(call.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
+  assert.equal(call.result.isError, false, JSON.stringify(call.result));
   for (const [key, value] of Object.entries(primary)) if (key !== "provider") assert.deepEqual(f.bodies[0][key], value);
-  assert.deepEqual(call.capture.invocation.initialRoute, primary);
+  assert.deepEqual(call.invocation.initialRoute, primary);
   const before = f.bodies.length;
   await applyRoleProfile(f, "raw-over-budget", { primary: { ...primary, max_tokens: 32768 }, fallbackRoutes: [] });
-  assert.equal((await runDoc(f)).result.stopReason, "error");
+  assert.equal((await runDoc(f)).result.error.info.code, "DSMM_INCOMPLETE");
   assert.equal(f.bodies.length, before);
   await applyRoleProfile(f, "wrong-token-protocol", { primary: { provider: "apai", model: "gpt-6.1-sol", max_output_tokens: 128 }, fallbackRoutes: [] });
-  assert.equal((await runDoc(f)).result.stopReason, "error");
+  assert.equal((await runDoc(f)).result.error.info.code, "DSMM_INCOMPLETE");
   assert.equal(f.bodies.length, before);
 });
 
@@ -65,10 +65,12 @@ test("native Root intent retains stock metadata and does not take the configured
     const controls = { production: true, nativeConfig: { provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "medium", temperature: 0, maxTokens: 128 },
       dsmm: { modelParameters: { passthrough }, roleRouting: { "dsmm-orchestrator": { primary: { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", role_only: false } } } } };
     const f = await fixture(t, controls);
+    f.agent.model.select({ provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "medium" });
     await f.run("Native explicit unsupported effort must stay native");
     assert.equal(f.bodies.length, 0);
     assert.equal(f.errors.length, 1);
     delete controls.nativeConfig.reasoningEffort;
+    f.agent.model.select({ provider: "apai", model: "gpt-5.6-terra" });
     await f.run("Native omitted effort uses stock defaults");
     const body = f.bodies.findLast(body => body.temperature === 0 && body.max_tokens === 128);
     assert.ok(body);
@@ -77,7 +79,7 @@ test("native Root intent retains stock metadata and does not take the configured
     assert.equal(Object.hasOwn(body, "role_only"), false);
     const agents = f.ctx.agents.list();
     await assert.rejects(f.ctx.subagents.startActivation({ provider: "dsmm-role-doc-search", label: "Unsupported native effort", delivery: "caller",
-      request: { parent: f.agent, prompt: [], agentOptions: { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium" } }, signal: new AbortController().signal }));
+      parent: f.agent, prompt: [], agentOptions: { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium" }, signal: new AbortController().signal }));
     assert.deepEqual(f.ctx.agents.list(), agents);
   });
 });

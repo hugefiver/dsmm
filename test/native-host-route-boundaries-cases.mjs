@@ -6,6 +6,8 @@ import { configure, hostFixture, rateLimit, retryBounds, runCli, sse, successful
 
 const entry = process.env.DSMM_TEST_DSH_ENTRY;
 const complete = (body, res) => sse(res, body, { content: "host-boundary-complete" });
+const userTexts = body => body.messages.filter(message => message.role === "user")
+  .flatMap(message => message.content).filter(block => block.type === "text").map(block => block.text);
 const configured = { provider: "local", model: "configured-model" };
 const roleRoute = patch => ({ "dsmm-orchestrator": { primary: configured, ...patch } });
 function ownerEvidence(result, owner) {
@@ -26,7 +28,7 @@ async function resumeWithoutPicking(f, name, sessionId, steps, model, temperatur
   const requests = [];
   let driverCalls = 0;
   f.handler = (body, res) => {
-    if (body.messages.some(message => message.role === "user" && message.content === prompt)) {
+    if (userTexts(body).includes(prompt)) {
       requests.push(body);
       return requests.length < steps ? toolCall(res, body, "read", { file_path: "observed.txt" }) : complete(body, res);
     }
@@ -129,7 +131,7 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
     await t.test("fixed-selection resident child keeps its explicit native model on the next turn", async caseContext => {
       await configure(f, { residentChild: true, settings: { subagents: { enableRunInBackground: true, backgroundMode: "continuable" } } });
       let parentCalls = 0, fixedSelection;
-      const manual = body => body.messages.some(message => message.role === "user" && message.content === "host-boundary-child-manual-next-turn");
+      const manual = body => userTexts(body).includes("host-boundary-child-manual-next-turn");
       f.handler = (body, res) => {
         if (manual(body)) return sse(res, body, { content: "host-boundary-child-second-complete" });
         if (body.model === "child-model") return sse(res, body, { content: "host-boundary-child-initial-complete" });
@@ -184,8 +186,7 @@ await test("real isolated Host CLI route, owner, tools, child and recovery bound
     await t.test("Apply keeps the current model; explicit profile selection and the later picker reach HTTP and survive resume", async caseContext => {
       await configure(f, { lifecycle: true });
       let outerRequests = 0, pickerSteps = 0;
-      const label = body => body.messages.findLast(message => message.role === "user" && typeof message.content === "string"
-        && message.content.startsWith("host-boundary-lifecycle:"))?.content.slice("host-boundary-lifecycle:".length);
+      const label = body => userTexts(body).findLast(text => text.startsWith("host-boundary-lifecycle:"))?.slice("host-boundary-lifecycle:".length);
       f.handler = (body, res) => {
         if (label(body) === "picker-next-turn" && ++pickerSteps === 1) return toolCall(res, body, "read", { file_path: "observed.txt" });
         if (label(body)) return complete(body, res);

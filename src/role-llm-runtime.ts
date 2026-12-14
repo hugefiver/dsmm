@@ -46,7 +46,7 @@ declare module "@deepseek-ai/cordis" { interface Context { dsmmCoreLlmOwner: Dsm
 export function createDsmmRoleLlmOwner(ctx: Context, providers: Pick<DsmmPiAiProviderOwner, "generation"> & { requiresRaw?(config: DsmmLlmCallConfig): boolean }): DsmmLlmHostOwner {
   const nativeFallback = async (frame: Parameters<DsmmLlmHostOwner["preflight"]>[0], proposal: DsmmLlmCallConfig) => {
     const config = snapshotDsmmCall(proposal);
-    if (requiresDsmmCallAdmission(config, providers, frame.agent)) throw new LlmError("Enhanced requests require exact Core admission", "DSMM_NOT_READY");
+    if (requiresDsmmCallAdmission(config, providers, frame.agent)) throw LlmError.fromFailure({ message: "Enhanced requests require exact Core admission", code: "DSMM_NOT_READY" });
     assertResidentRootCurrent(frame.agent, ctx.get("dsmmNativeAdmission"));
     // Missing opaque fields do not prove native equivalence: standard options
     // must still resolve using this request's complete frozen configuration.

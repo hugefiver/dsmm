@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { createContext, runInContext } from "node:vm";
@@ -40,7 +41,7 @@ async function nativeModelsModule(): Promise<NativeModels> {
   const neverRender = () => { throw new Error("This native controller test must not pretend to render browser primitives"); };
   return factory((id) => {
     if (id === "@deepseek-ai/dsh-client-store") return store;
-    if (id === "@deepseek-ai/dsh-client-ui-primitives") return { Button: neverRender, Input: neverRender };
+    if (id === "@deepseek-ai/dsh-client-ui-primitives/client") return { Button: neverRender, Input: neverRender };
     if (id === "react-dom") return { createPortal: neverRender };
     return require(id);
   });
@@ -48,10 +49,8 @@ async function nativeModelsModule(): Promise<NativeModels> {
 
 async function nativeIntentFixture() {
   const f = await nativeRoutingFixture();
-  const reducer = await installed("@deepseek-ai/dsh-api-session-controller", "model-selection-projection.js") as { installModelSelectionProjection(ctx: Context): void };
   const events = await installed("@deepseek-ai/dsh-api-session-controller", "client/contract/events.js") as { MutableSessionEventSource: new () => Feed };
   const { ModelDirectory } = await nativeModelsModule();
-  reducer.installModelSelectionProjection(f.ctx);
   const root = await f.create();
   const feed = new events.MutableSessionEventSource();
   f.ctx.on("session/event", (session, event) => { if (session === root.session) feed.append({ type: "event", event }); });
@@ -61,14 +60,14 @@ async function nativeIntentFixture() {
     if (session !== root.session || key !== "modelSelection") return;
     frames++; projected = value; for (const listener of projectionListeners) listener();
   });
-  const intent = { provider: "fixture", model: "same-native-pending", reasoningEffort: "high" };
+  const intent = { provider: "fixture", model: "same-native-pending", reasoningEffort: ReasoningEffortId("high") };
   root.session.append("model/selection", { ...intent });
   const projection = { getSnapshot: () => projected, subscribe: (listener: () => void) => { projectionListeners.add(listener); return () => { projectionListeners.delete(listener); }; } };
   const nativeAck = deferred<RemoteResult<SessionSelectModelValue>>();
   const catalog = { store: { getSnapshot: () => ({ status: "ready", error: null, value: { default: intent, groups: [], failures: [], routableProviders: ["fixture"] } }), subscribe: () => () => {} }, reasoningFor: () => undefined };
   // The actual directory and actual SnapshotStore publish selecting before
   // this held RPC acknowledgment. No store.write/set or synthetic invalidate.
-  const directory = new ModelDirectory({ selectModel: () => nativeAck.promise }, root.id, () => true, catalog, projection, () => true);
+  const directory = new ModelDirectory(() => nativeAck.promise, root.id, () => undefined, catalog, projection, () => true);
   const profileAck = deferred<RemoteResult<SessionProfileSnapshot>>();
   const initial: SessionProfileSnapshot = { sessionId: root.id, globalDefault: { selectedId: null, appliedRevision: null, selectionRevision: "absent" }, selection: { selectedId: null, appliedRevision: null, selectionRevision: "absent" }, scope: "global-default", admissionEpoch: "old-epoch", switchAllowed: true, canSelectModel: true, canToggleMode: true, canApplyOverlay: true };
   const remote: DsmmProfilesRemote = {
@@ -123,7 +122,9 @@ test("production optional observer dependency roster resolves the actual native 
   try {
     client.provide("sessions", { scope: () => client, binding: () => binding, subagentAddress: () => undefined });
     new FixtureRemote(client);
-    client.provide("remote.session", { modelCatalog: async () => success({ default: { provider: "fixture", model: "default" }, groups: [], failures: [], routableProviders: ["fixture"] }) });
+    client.provide("remote.session", {});
+    client.provide("remote.subagents", {});
+    client.provide("remote.models", { catalog: async () => success({ default: { provider: "fixture", model: "default" }, groups: [], failures: [], routableProviders: ["fixture"] }) });
     await client.plugin(ModelDirectoryResolver).await();
     const bundle = await readFile(new URL("../lib/client.js", import.meta.url), "utf8");
     const gate = bundle.match(/sessionCtx\.inject\((\[[^\]]+\]), \(modelCtx\)/u);

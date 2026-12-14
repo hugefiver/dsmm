@@ -1,4 +1,6 @@
-import { Context, symbols } from "@deepseek-ai/cordis";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
+import { Context, Service, symbols } from "@deepseek-ai/cordis";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import type { Config as AgentLoopConfig } from "@deepseek-ai/dsh-agent-loop";
 import type {} from "./runtime-integration.js";
@@ -8,7 +10,7 @@ import type { DsmmPiAiOwnerOptions, DsmmPiAiProviderOwner } from "./native-pi-ai
 import { createDsmmRoleLlmOwner } from "./role-llm-runtime.js";
 
 export interface DsmmLlmColdStartupOptions {
-  /** Original validated declarative AgentLoop config, including all configured Agents. */
+  /** Validated loop settings. Create and resume Agents through ctx.agents after startup. */
   readonly agentLoop: AgentLoopConfig;
   readonly provider: DsmmPiAiOwnerOptions;
   /** Install routing/admission guards and return their exact live request owner before constructing the loop. */
@@ -16,7 +18,7 @@ export interface DsmmLlmColdStartupOptions {
 }
 
 export interface DsmmLlmColdStartup {
-  /** Append to profileContext.overlays before readProfilePatches; Settings recomposition must see this same layer. Provider handoff remains explicit in the stock provider row. */
+  /** Save this patch list as a profileContext.overlayPaths file before readProfilePatches so Settings recomposes the same layer. */
   readonly patches: readonly [{ readonly id: "agent-loop"; readonly disabled: true }, { readonly insert: readonly [{ readonly id: string; readonly name: string; readonly config: DsmmPiAiOwnerOptions["config"] }] }];
   /** Pass to the public dsh-app-boot prepare callback, before the standard profile entries mount. */
   prepare(ctx: Context): Promise<void>;
@@ -41,13 +43,17 @@ export function createDsmmLlmColdStartup(options: DsmmLlmColdStartupOptions): Ds
     async prepare(ctx) {
       const loader = ctx.get("loader");
       if (host !== undefined || ctx.get("agentLoop") !== undefined || loader === undefined || ctx.fiber.entry !== undefined || [...ctx.loader.entries()].length > 0) throw new Error("DSMM LLM composition must be installed exactly once before the Loader tree mounts");
-      const profile = ctx.get("profileContext");
-      if (profile === null || typeof profile !== "object" || !("overlays" in profile) || !Array.isArray(profile.overlays)
-        || !profile.overlays.some((patch: unknown) => patch !== null && typeof patch === "object" && "insert" in patch && Array.isArray(patch.insert)
-          && patch.insert.some((entry: unknown) => entry !== null && typeof entry === "object" && "id" in entry && "name" in entry && entry.id === options.provider.settingsNamespace && entry.name === `cordis:${builtin}`))) {
-        throw new Error("DSMM LLM startup patches must be included in the authoritative profileContext.overlays before readProfilePatches");
-      }
+      const profile = ctx.get("profileContext") as { installAnchor: string; overlayPaths: string[] } | undefined;
+      if (!profile?.installAnchor || !profile.overlayPaths?.length) throw new Error("DSMM LLM startup requires a Host profile with overlay paths");
       host = ctx;
+      const boot = await import(pathToFileURL(createRequire(profile.installAnchor).resolve("@deepseek-ai/dsh-app-boot")).href);
+      const patches = profile.overlayPaths.flatMap(path => boot.loadOverlayPatches("dsmm", path)) as {
+        id?: string; disabled?: boolean; insert?: { id: string; name: string }[];
+      }[];
+      if (!patches.some(patch => patch.id === "agent-loop" && patch.disabled === true)
+        || !patches.some(patch => patch.insert?.some(entry => entry.id === options.provider.settingsNamespace && entry.name === `cordis:${builtin}`))) {
+        throw new Error("DSMM LLM startup patches must be included in profileContext.overlayPaths before readProfilePatches");
+      }
       const { createDsmmPiAiProviderPlugin } = await import("./native-pi-ai-wire.js");
       ctx.loader.builtins[builtin] = { default: createDsmmPiAiProviderPlugin(options.provider, owner => { provider = owner; }) };
       ctx.inject(dependencies, async scope => {
@@ -60,7 +66,15 @@ export function createDsmmLlmColdStartup(options: DsmmLlmColdStartupOptions): Ds
           const isolated = scope.isolate("llm");
           const owner = await (options.establish ?? createDsmmRoleLlmOwner)(isolated, provider);
           const llm = new DsmmAwareLlmRuntime(isolated, stock, owner);
-          const loop = new AgentLoop(isolated, options.agentLoop);
+          // The isolated LLM is not visible to child plugins until this owning fiber settles.
+          class OwnedLoop extends AgentLoop {
+            static async start() {
+              const loop = new OwnedLoop(isolated, options.agentLoop);
+              await loop[Service.init]();
+              return loop;
+            }
+          }
+          const loop = await OwnedLoop.start();
           mounted = Object.freeze({ loop, llm, provider });
           scope.effect(() => () => { mounted = undefined; });
         } catch (error) { failure = error; throw error; }

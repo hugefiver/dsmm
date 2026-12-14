@@ -40,7 +40,7 @@ test("native tree root switches after completion and user stop for subsequent re
     assert.ok(typeof result.value.subagentId === "string");
     const child = f.agents.get(SessionId(result.value.subagentId));
     assert.ok(child !== undefined);
-    await (f.subagents as unknown as { waitForTreeWork(root: Agent): Promise<void> }).waitForTreeWork(root);
+    await f.subagents.waitForTreeWork(root);
     await root.whenIdle();
     return child;
   }
@@ -68,7 +68,7 @@ test("native tree root switches after completion and user stop for subsequent re
     await f.disposeAgent(root);
     restored = await f.agents.resume({ resumeSessionId: root.id, agentOptions: options, async setup(scope, agent) {
       await f.ctx.agentPresets.mount(scope, agent.session.header.agentPreset);
-      installModelSelection(scope, { current: undefined, assembled: undefined });
+      installModelSelection(scope);
     } });
     root = restored.agent;
     assert.equal((await runtime.getSession(structural(root))).selection.selectedId, b.id);

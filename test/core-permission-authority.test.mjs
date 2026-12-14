@@ -3,14 +3,14 @@ import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { createCorePermissionAuthority } from "../src/core-permission-authority.ts";
 import { PermissionRefusal } from "../src/permission-control.ts";
-import { DsmmRolePolicy } from "../src/role-policy.ts";
-import { DeepworkModeController } from "../src/state.ts";
 import { nativeRootLlmFixture, loadNative } from "./native-root-llm-fixture.mjs";
+
+const { executeFixtureTool } = await import("./native-routing-fixture.ts");
 
 async function adapter(f) {
   const getSettings = f.ctx.dsmmProfileRuntime.getSettings;
   const owner = [...f.ctx.loader.entries()].find(entry => entry.options.id === "dsmm").fiber;
-  const policy = new DsmmRolePolicy(f.ctx, getSettings, new DeepworkModeController(f.ctx, agent => getSettings(agent).modules.deepwork.enabled));
+  const policy = f.ctx.dsmmNativeAdmission.policy;
   const lifetime = new AbortController();
   owner.ctx.effect(() => () => lifetime.abort());
   const factory = createCorePermissionAuthority(owner.ctx, { getSettings, rolePolicy: policy, signal: lifetime.signal });
@@ -22,7 +22,7 @@ async function probe(f, agent, name = "authority_probe", args = {}) {
   let execution;
   const detach = f.ctx.on("tools/pre-execute", async (exec, next) => { if (exec.agent === agent && exec.name === name) execution = exec; return next(); }, { global: true, prepend: true });
   try {
-    const result = await agent.ctx.tools.execute({ agent, name, arguments: args, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
+    const result = await executeFixtureTool(agent.ctx.tools, { agent, name, arguments: args, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
     assert.ok(execution, "the native ToolRuntime must supply the execution object");
     return { execution, result };
   } finally { detach(); }
@@ -71,7 +71,7 @@ test("live Core admissions bind stable signals, admission and disposal", async t
   assert.equal(changed.owner, a.owner.ctx);
 
   const releaseRestriction = root.ctx.tools.restrict({ deny: ["authority_probe"] });
-  const denied = await root.ctx.tools.execute({ ...exec, callId: ToolCallId(randomUUID()) });
+  const denied = await executeFixtureTool(root.ctx.tools, { ...exec, callId: ToolCallId(randomUUID()) });
   assert.equal(denied.isError, true, "a new call must use the current native restriction");
   releaseRestriction();
   const live = a.authority.current(exec);
@@ -92,7 +92,7 @@ test("Core writable checks use live native policy without DW integration or idle
     res.write(`data: ${JSON.stringify({ ...base, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
     res.end("data: [DONE]\n\n");
   } });
-  assert.equal(f.ctx.get("dsmmRuntimeIntegration"), undefined);
+  assert.equal(f.ctx.subagents.getProvider("dsmm-role-reviewer"), undefined);
   const a = await adapter(f), root = await f.create();
   const { setSandboxMode } = await loadNative("@deepseek-ai/dsh-sandbox-policy");
   setSandboxMode(root.session, "read-only");
@@ -121,7 +121,7 @@ test("Core writable checks use live native policy without DW integration or idle
   assert.deepEqual(f.errors, []);
 });
 
-test("actual invocation children borrow only their registered holder and independent Root policy", { timeout: 30000 }, async t => {
+test("actual invocation children use their live admission and independent Root policy", { timeout: 30000 }, async t => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const f = await nativeRootLlmFixture(t, { subagents: { toolTopology: "parameterized" } }, { cleanup: () => release(), async respond(body, res) {
@@ -136,22 +136,21 @@ test("actual invocation children borrow only their registered holder and indepen
   const { ToolCallId } = await loadNative("@deepseek-ai/dsh-llm");
   const created = Promise.withResolvers();
   const detachCreated = f.ctx.on("agent/created", ({ agent }) => {
-    if (f.ctx.agents.isOwnedBy(agent.id, root)) created.resolve(agent);
+    if (agent.session.header.parentSession === root.id) created.resolve(agent);
   }, { global: true });
   t.after(detachCreated);
-  const parentCall = root.ctx.tools.execute({ agent: root, name: "dsmm_role", arguments: { role: "dsmm-doc-search", description: "Read-only child", prompt: "Complete the bounded probe" },
+  const parentCall = executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_role", arguments: { role: "dsmm-doc-search", description: "Read-only child", prompt: "Complete the bounded probe" },
     callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
-  const host = f.ctx.dsmmRuntimeIntegration;
-  await Promise.race([created.promise, parentCall.then(result => { assert.fail(JSON.stringify(result)); })]);
-  const holder = host.registry.list(root, host.owner)[0];
-  assert.ok(holder);
-  await holder.ready;
-  const child = f.ctx.agents.get(holder.invocation.childId);
-  assert.ok(child);
+  const host = f.ctx.dsmmNativeAdmission;
+  const child = await Promise.race([created.promise, parentCall.then(result => { assert.fail(JSON.stringify(result)); })]);
+  const admission = await host.ensure(child);
+  assert.equal(f.ctx.subagents.rootOf(child), root);
+  assert.equal(host.invocation(child).target, "dsmm-doc-search");
   const { execution: exec } = await probe(f, child, "read", { file_path: `${f.workspace}/AGENTS.md` });
   const current = a.authority.current(exec);
   assert.equal(current.agent, child); assert.equal(current.root, root); assert.equal(current.realm, child.ctx);
-  assert.equal(current.run, holder);
+  assert.equal(current.admissionRevision, admission.epoch);
+  assert.equal(current.owner, host);
   assert.equal(a.authority.current(exec).signal, current.signal);
   const operator = a.authority.rootCurrent(root, exec);
   assert.equal(operator.realm, root.ctx); assert.notEqual(operator.realm, current.realm);
@@ -162,7 +161,9 @@ test("actual invocation children borrow only their registered holder and indepen
   const { result: write } = await probe(f, child);
   assert.equal(write.isError, true, "the read-only child cannot execute an unapproved tool");
   release();
-  await parentCall; await holder.drained;
+  assert.equal((await parentCall).isError, false);
+  await f.ctx.subagents.drainDescendants([root]);
+  assert.equal(f.ctx.agents.get(child.id), undefined);
   assert.throws(() => a.authority.current(exec));
   assert.deepEqual(f.errors, []);
 });
@@ -173,7 +174,7 @@ test("ordinary native child permission authority uses its real Core parent and i
   const { ToolCallId } = await loadNative("@deepseek-ai/dsh-llm");
   const a = await adapter(f), root = await f.create();
   const started = await f.ctx.subagents.startActivation({ provider: "spawn", label: "Core native child", delivery: "parent", signal: new AbortController().signal,
-    request: { parent: root, prompt: [{ type: "text", text: "Answer in the native child" }], agentOptions: { provider: "local", model: "root-model" } } });
+    parent: root, prompt: [{ type: "text", text: "Answer in the native child" }], agentOptions: { provider: "local", model: "root-model" } });
   const child = f.ctx.agents.get(started.childId);
   assert.ok(child);
   const { execution } = await probe(f, child, "read", { file_path: `${f.workspace}/AGENTS.md` });
@@ -185,7 +186,7 @@ test("ordinary native child permission authority uses its real Core parent and i
   const operator = a.authority.rootCurrent(root, execution);
   assert.equal(operator.realm, root.ctx);
   const restrict = child.ctx.tools.restrict({ deny: ["read"] });
-  const denied = await child.ctx.tools.execute({ ...execution, callId: ToolCallId(randomUUID()) });
+  const denied = await executeFixtureTool(child.ctx.tools, { ...execution, callId: ToolCallId(randomUUID()) });
   assert.equal(denied.isError, true, "a new call must use the child's current native restriction");
   restrict();
   a.authority.assertCurrent(a.authority.current(execution), execution);

@@ -1,6 +1,6 @@
 # Deepwork runtime profiles
 
-DSMM 0.3.16 targets exactly DSH `0.2.1-rc.2`. See [compatibility](compatibility.md) for installation boundaries.
+DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`. The Host acceptance target is DSH `0.3.0-rc.1`. See [compatibility](compatibility.md) for installation boundaries.
 
 A named Deepwork profile is a runtime-policy document, not a native deployment profile or Agent preset. Open **Settings → Deepwork Profiles** to browse and edit it. Native **Plugins → DSMM** edits deployment layers instead, as described in [settings and status](settings-status.md).
 

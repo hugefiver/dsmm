@@ -9,7 +9,7 @@ import type { ToolRestriction } from "@deepseek-ai/dsh-tools";
 import fs, { mkdirSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import type { DshAgent as PackageDshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { DsmmRolePolicy } from "../lib/role-policy.js";
@@ -57,7 +57,6 @@ for (const gitWriteGuard of ["deny", "ask"] as const) {
         f.ctx.on("agent/created", ({ agent }) => {
           if (agent.session.header.origin !== "subagent") return;
           child = agent;
-          assert.equal(policy.identity(agent as DshAgent).role, "dsmm-coding");
           remove = agent.ctx.tools.register({ name: "pwsh", description: "Counter-only shell; never executes commands", parameters: { command: { type: "string", required: true } },
             output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] },
             async execute() { bodies++; return "COUNTER_ONLY"; } });
@@ -67,6 +66,8 @@ for (const gitWriteGuard of ["deny", "ask"] as const) {
           const turn = turns.get(options.model) ?? 0; turns.set(options.model, turn + 1);
           if (options.model === "guarded-coding" && turn === 0) {
             assert.ok(child);
+            assert.equal(options.sessionId, child.id);
+            assert.equal(policy.identity(child as DshAgent).role, "dsmm-coding");
             assert.equal(policy.identity(child as DshAgent).parent, parent);
             assert.equal(mode.active(child as DshAgent, false), true);
             assert.equal(mode.describe(child as DshAgent, false).active, true);
@@ -82,10 +83,10 @@ for (const gitWriteGuard of ["deny", "ask"] as const) {
         await runtime.selectMode({ sessionId: parent.id, active: true, expectedModeRevision: session.deepwork!.revision, expectedAdmissionEpoch: session.admissionEpoch }, parent as DshAgent);
         await runFixtureTurn(parent);
         assert.ok(child);
+        assert.deepEqual([...turns], [["native-default", 2], ["guarded-coding", 2]]);
         assert.equal(child.session.inheritedEventCount, 0);
         assert.equal(bodies, 0, "an admitted DSMM child must be fenced before the shell body, even without mode/preset metadata");
         assert.deepEqual(writes, [true], "deny and unavailable approval both fail closed through native tool execution");
-        assert.deepEqual([...turns], [["native-default", 2], ["guarded-coding", 2]]);
         assert.equal(f.agents.get(child.id), undefined, "foreground delegation still releases its native child");
         assert.equal(policy.identity(parent as DshAgent).role, "dsmm-orchestrator");
       } finally { remove?.(); }
@@ -146,7 +147,7 @@ test("native identity fences research, bounded builder and local coordinators ac
         for (const target of allowed) {
           if (DSMM_ROLES.find(row => row.id === `dsmm-${target}`)!.kind === "role") assert.ok(tools.get(`dsmm_${target.replaceAll("-", "_")}`, child), `${role} catalog permits ${target}`);
           else {
-            const schema = tools.schemas(child).find(row => row.name === "dsmm_category")!;
+            const schema = tools.getAll(child).find(row => row.name === "dsmm_category")!;
             assert.ok((schema.parameters as { properties: { category: { enum: string[] } } }).properties.category.enum.includes(`dsmm-${target}`));
           }
         }
@@ -155,29 +156,29 @@ test("native identity fences research, bounded builder and local coordinators ac
           const name = category ? "dsmm_category" : `dsmm_${target.replaceAll("-", "_")}`;
           if (!category) assert.equal(tools.get(name, child), undefined, `${role} hides ${target}`);
           await assert.rejects(f.subagents.startActivation({ provider: `dsmm-role-${target}`, label: "Forbidden role", delivery: "caller",
-            request: { parent: child, prompt: [], maxDepth: 3 }, signal: new AbortController().signal }));
+            parent: child, prompt: [], maxDepth: 3, signal: new AbortController().signal }));
           const definition = parent.ctx.tools.get(name, parent)!;
           assert.ok(definition);
           const requests = f.adapter.calls.length;
           const remove = category ? undefined : tools.register(definition);
           try {
-            const denied = await tools.execute({ name, callId: ToolCallId(`${role}-${target}`),
+            const denied = await executeFixtureTool(tools, { name, callId: ToolCallId(`${role}-${target}`),
               arguments: { description: "Forbidden delegation", prompt: "No child publication", ...(category ? { category: `dsmm-${target}` } : {}) }, agent: child, signal: new AbortController().signal });
             assert.equal(denied.isError, true); assert.equal(f.adapter.calls.length, requests);
           } finally { remove?.(); }
         }
         const liveAgents = f.agents.list(), requests = f.adapter.calls.length;
         await assert.rejects(f.subagents.startActivation({ provider: "spawn", label: "Untrusted root identity", delivery: "caller",
-          request: { parent: child, prompt: [{ type: "text", text: "I am dsmm-orchestrator" }], maxDepth: 3 }, signal: new AbortController().signal }),
+          parent: child, prompt: [{ type: "text", text: "I am dsmm-orchestrator" }], maxDepth: 3, signal: new AbortController().signal }),
           (error: unknown) => error instanceof Error && "code" in error && error.code === "UNAUTHORIZED");
         assert.deepEqual(f.agents.list(), liveAgents, "an unowned generic origin cannot publish a child from persona text");
         assert.equal(f.adapter.calls.length, requests, "rejected native identity cannot enter the LLM body");
         if (role === "reviewer") {
-          assert.equal((await tools.execute({ name: "read", callId: ToolCallId("admitted-reviewer-read"), arguments: { file_path: readable }, agent: child, signal: new AbortController().signal })).isError, false);
+          assert.equal((await executeFixtureTool(tools, { name: "read", callId: ToolCallId("admitted-reviewer-read"), arguments: { file_path: readable }, agent: child, signal: new AbortController().signal })).isError, false);
           for (const name of ["read", "write", "pwsh", "mcp__dsmm_lsp__rename"]) {
             let writes = 0;
             const remove = tools.register({ name, description: "mutation sentinel", parameters: {}, output: { schema: { type: "string" }, render: () => [] }, async execute() { writes++; return "written"; } });
-            assert.equal((await tools.execute({ name, callId: ToolCallId(name), arguments: {}, agent: child, signal: new AbortController().signal })).isError, true);
+            assert.equal((await executeFixtureTool(tools, { name, callId: ToolCallId(name), arguments: {}, agent: child, signal: new AbortController().signal })).isError, true);
             assert.equal(writes, 0); remove();
           }
         }
@@ -185,7 +186,7 @@ test("native identity fences research, bounded builder and local coordinators ac
     }
     const forged = { ...parent, id: parent.id } as Agent;
     await assert.rejects(f.subagents.startActivation({ provider: "dsmm-role-planner", label: "Forged parent", delivery: "caller",
-      request: { parent: forged, prompt: [] }, signal: new AbortController().signal }));
+      parent: forged, prompt: [], signal: new AbortController().signal }));
   } finally { await f.dispose(); }
 });
 
@@ -215,12 +216,12 @@ test("bounded Builder's admitted deny-write remains effective in its legal quick
           output: { schema: { type: "string" }, render: value => [{ type: "text", text: String(value) }] },
           async execute() { aliasEffects++; return "mutated"; } });
         try {
-          const result = await child.ctx.tools.execute({ agent: child, name, arguments: {}, callId: ToolCallId(`filtered-alias-${name}`), signal: new AbortController().signal });
+          const result = await executeFixtureTool(child.ctx.tools, { agent: child, name, arguments: {}, callId: ToolCallId(`filtered-alias-${name}`), signal: new AbortController().signal });
           assert.equal(result.isError, true);
         } finally { dispose(); }
       }
       assert.equal(aliasEffects, 0);
-      const invoke = (agent: Agent, name: string) => agent.ctx.tools.execute({ agent, name, arguments: { file_path: readable, content: "forbidden" }, callId: ToolCallId(`inherited-${name}`), signal: new AbortController().signal });
+      const invoke = (agent: Agent, name: string) => executeFixtureTool(agent.ctx.tools, { agent, name, arguments: { file_path: readable, content: "forbidden" }, callId: ToolCallId(`inherited-${name}`), signal: new AbortController().signal });
       assert.equal((await invoke(child, "write")).isError, true);
       const quick = await f.createAuxiliary("dsmm-quick", undefined, "one-shot", child);
       try {
@@ -247,7 +248,7 @@ test("bounded Builder's admitted deny-write remains effective in its legal quick
         else if (turn === 2) yield* call("write", { file_path: readable, content: "forbidden" });
         else yield* answer("FILTERED_READ_PROOF");
       };
-      const alias = await child.ctx.tools.execute({ agent: child, name: "dsmm_category", arguments: { category: "dsmm-quick", description: "Inherited native filter", prompt: "Read, then try the refused write" },
+      const alias = await executeFixtureTool(child.ctx.tools, { agent: child, name: "dsmm_category", arguments: { category: "dsmm-quick", description: "Inherited native filter", prompt: "Read, then try the refused write" },
         callId: ToolCallId("filtered-quick-alias"), signal: new AbortController().signal });
       assert.equal(alias.isError, false); assert.match(JSON.stringify(alias), /FILTERED_READ_PROOF/);
       assert.deepEqual(aliasResults, [{ name: "read", isError: false }, { name: "write", isError: true }]);
@@ -256,7 +257,7 @@ test("bounded Builder's admitted deny-write remains effective in its legal quick
   } finally { await f.dispose(); }
 });
 
-test("headless live continuation retains inherited filters while cold recovery has no DSMM capture", { timeout: 15000 }, async () => {
+test("headless live and cold continuations retain inherited filters across a native tree restart", { timeout: 15000 }, async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, subagents: { enableRunInBackground: true, backgroundMode: "continuable", maxDepth: 3 } }, { headless: true, persistence: true });
   try {
     const readable = join(f.profileDir, "readable.txt"); writeFileSync(readable, "FILTERED_CONTINUATION_PROOF");
@@ -264,18 +265,20 @@ test("headless live continuation retains inherited filters while cold recovery h
     let writes = 0;
     f.ctx.on("tools/execute", (execution, next) => { if (["write", "pwsh"].includes(execution.name)) writes++; return next(); }, { global: true });
     const owner = await withDelegationFilter(parent, "dsmm-builder", { deny: ["write"] },
-      () => f.createAuxiliary("dsmm-builder", undefined, "one-shot", parent));
-    try {
+      () => f.createAuxiliary("dsmm-builder", undefined, "continuable", parent));
+    {
       let entered!: () => void;
       const started = new Promise<void>((done) => { entered = done; });
       f.adapter.beforeStream = async (options) => { entered(); await new Promise<void>((done) => options.signal!.addEventListener("abort", () => done(), { once: true })); };
       const receipt = await withDelegationFilter(owner, "dsmm-quick", { allow: ["read", "write", "pwsh"] },
-        () => owner.ctx.tools.execute({ agent: owner, name: "dsmm_category", callId: ToolCallId("filtered-continuation"),
+        () => executeFixtureTool(owner.ctx.tools, { agent: owner, name: "dsmm_category", callId: ToolCallId("filtered-continuation"),
           arguments: { category: "dsmm-quick", description: "Filtered continuation", prompt: "Retain the parent's filter", run_in_background: true }, signal: new AbortController().signal }));
       assert.equal(receipt.isError, false, JSON.stringify(receipt));
       await started;
       const child = f.agents.get((receipt.value as { subagentId: Agent["id"] }).subagentId)!;
-      const invoke = (agent: Agent, name: string) => agent.ctx.tools.execute({ agent, name, arguments: { file_path: readable, content: "forbidden" }, callId: ToolCallId(`continuable-${name}`), signal: new AbortController().signal });
+      assert.equal(f.adapter.calls.at(-1)?.sessionId, child.id);
+      assert.equal(child.session.header.parentSession, owner.id);
+      const invoke = (agent: Agent, name: string) => executeFixtureTool(agent.ctx.tools, { agent, name, arguments: { file_path: readable, content: "forbidden" }, callId: ToolCallId(`continuable-${name}`), signal: new AbortController().signal });
       assert.equal((await invoke(child, "read")).isError, false);
       assert.equal((await invoke(child, "write")).isError, true);
       assert.equal((await invoke(child, "glob")).isError, true, "the child's requested allow narrows otherwise legal tools");
@@ -292,31 +295,36 @@ test("headless live continuation retains inherited filters while cold recovery h
       await child.whenIdle();
       assert.match(JSON.stringify(child.session.snapshotEvents()), /FILTERED_CONTINUATION_PROOF/);
       assert.equal(writes, 0);
-      await f.subagents.drainChildren(owner, [child.id]);
-      await f.ctx.sessionPersistence.flush();
+      await f.releaseAuxiliary(owner);
+      const root = await f.restartRoot(parent);
+      assert.equal(f.agents.get(owner.id), undefined);
       assert.equal(foldSubagentDescriptor(child.session.snapshotEvents())?.mode, "continuable");
       const offset = child.session.snapshotEvents().length, calls = f.adapter.calls.length;
-      await assert.rejects(f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Foreign cold message" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
+      await assert.rejects(f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Stale root message" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
       assert.equal(f.agents.get(child.id), undefined);
       assert.equal(f.adapter.calls.length, calls);
       f.adapter.streamChunks = async function* () { yield* answer("NATIVE_COLD_OUTPUT"); };
-      const messageId = await f.subagents.sendMessage(owner, child.id, [{ type: "text", text: "Cold native continuation" }], { signal: new AbortController().signal });
+      const messageId = await f.subagents.sendMessage(root, child.id, [{ type: "text", text: "Cold native continuation" }], { signal: new AbortController().signal });
       assert.equal(typeof messageId, "string");
       const resumed = f.agents.get(child.id)!;
       assert.ok(resumed); assert.notEqual(resumed, child); assert.equal(resumed.id, child.id);
       assert.equal(resumed.session.header.parentSession, owner.id);
-      assert.equal(f.agents.isOwnedBy(resumed.id, owner), true);
+      assert.equal(f.subagents.rootOf(resumed), root);
+      await resumed.whenIdle();
       assert.equal(f.ctx.dsmmNativeAdmission.owns(resumed), true);
       assert.equal((f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).hasAdmission(resumed as DshAgent), true);
       assert.equal(f.ctx.dsmmNativeAdmission.invocation(resumed)?.target, "dsmm-quick");
-      await resumed.whenIdle();
+      assert.equal((await invoke(resumed, "read")).isError, false);
+      assert.equal((await invoke(resumed, "write")).isError, true);
+      assert.equal((await invoke(resumed, "glob")).isError, true);
+      assert.equal(writes, 0);
       const own = resumed.session.snapshotEvents().slice(offset);
       assert.ok(own.some(event => event.type === "user/message" && event.data.id === messageId));
       assert.match(JSON.stringify(own.filter(event => event.type === "assistant/message")), /NATIVE_COLD_OUTPUT/);
       assert.equal(own.filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
       assert.equal(f.adapter.calls.slice(calls).filter(call => call.sessionId === resumed.id).length, 1);
-      await f.subagents.drainChildren(owner, [resumed.id]);
-    } finally { await f.releaseAuxiliary(owner); }
+      await f.subagents.drainDescendants([root]);
+    }
   } finally { await f.dispose(); }
 });
 
@@ -331,23 +339,23 @@ test("opt-in native continuable role accepts a second message on the same child,
       await new Promise<void>((resolve) => options.signal!.addEventListener("abort", () => resolve(), { once: true }));
     };
     const tools = parent.ctx.tools;
-    const result = await tools.execute({ name: "dsmm_category", callId: ToolCallId("continuable-role"), arguments: { category: "dsmm-coding", description: "Native continuation proof", prompt: "Wait for the next message", run_in_background: true }, agent: parent, signal: new AbortController().signal });
+    const result = await executeFixtureTool(tools, { name: "dsmm_category", callId: ToolCallId("continuable-role"), arguments: { category: "dsmm-coding", description: "Native continuation proof", prompt: "Wait for the next message", run_in_background: true }, agent: parent, signal: new AbortController().signal });
     assert.equal(result.isError, false);
     const { subagentId } = result.value as { subagentId: string };
     const child = f.agents.get(subagentId as Agent["id"]);
-    assert.ok(child); assert.equal(f.agents.isOwnedBy(child.id, parent), true);
+    assert.ok(child); assert.equal(f.subagents.rootOf(child), parent);
     await started;
     const delivered = await f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "SAME_CHILD_MESSAGE" }], { signal: new AbortController().signal });
     assert.ok(delivered);
     assert.equal(f.agents.get(child.id), child);
-    assert.throws(() => f.subagents.interruptByParent(child.id, sibling.id, "continuable"));
-    f.subagents.interruptByParent(child.id, parent.id, "continuable");
+    assert.throws(() => f.subagents.interrupt(child.id, { kind: "ancestor", agent: sibling }));
+    f.subagents.interrupt(child.id, { kind: "ancestor", agent: parent });
     await child.whenIdle();
     await f.disposeAgent(parent);
     assert.equal(f.agents.get(child.id), undefined);
     assert.equal(f.agents.get(sibling.id), sibling);
     const requests = f.adapter.calls.length;
-    await assert.rejects(async () => f.subagents.startActivation({ provider: "dsmm-role-coding", label: "No ghost", delivery: "parent", request: { parent, prompt: [] }, signal: new AbortController().signal }));
+    await assert.rejects(async () => f.subagents.startActivation({ provider: "dsmm-role-coding", label: "No ghost", delivery: "parent", parent, prompt: [], signal: new AbortController().signal }));
     assert.equal(f.adapter.calls.length, requests);
   } finally { await f.dispose(); }
 });
@@ -375,7 +383,7 @@ test("host-denied plan edits must not read or disclose the target outside the na
       return next();
     });
     try {
-      const result = await parent.ctx.tools.execute({ name: "edit", callId: ToolCallId("host-denied-plan-edit"), arguments: { file_path: path, old_string: "replace me", new_string: "replacement" }, agent: parent, signal: new AbortController().signal });
+      const result = await executeFixtureTool(parent.ctx.tools, { name: "edit", callId: ToolCallId("host-denied-plan-edit"), arguments: { file_path: path, old_string: "replace me", new_string: "replacement" }, agent: parent, signal: new AbortController().signal });
       assert.equal(result.isError, true);
       assert.match(JSON.stringify(result), /unsupported-full-preview/);
       assert.doesNotMatch(JSON.stringify(result), /HOST_READ_DENIED_SENTINEL/, "format helpers must not turn a denied target into a Node.js filesystem read oracle");
@@ -388,12 +396,11 @@ test("host-denied plan edits must not read or disclose the target outside the na
 });
 
 test("alias capability checks also reject route options contributed by its admitted configuration", async () => {
-  let starts = 0;
   const f = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "configured-review" } } } }, {
     spawn: false, nativePresets: true, managedRuntime: true, async beforeDsmm(ctx) {
       ctx.subagents.registerProvider({ name: "spawn", inheritsParentContext: false,
         capabilities: { depthLimit: true, agentPreset: true, agentOptions: false, outputSchema: false },
-        async prepareContinuable() { starts++; throw new Error("unsupported route must refuse before provider preparation"); }
+        continuable: true
       });
     }
   });
@@ -401,11 +408,10 @@ test("alias capability checks also reject route options contributed by its admit
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const provider = f.subagents.getProvider("dsmm-role-reviewer")!;
     assert.equal(provider.capabilities.agentOptions, false);
-    assert.equal(typeof provider.prepareContinuable, "function");
-    const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_reviewer", callId: ToolCallId("unsupported-configured-route"),
+    assert.equal(provider.continuable, true);
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_reviewer", callId: ToolCallId("unsupported-configured-route"),
       arguments: { description: "Unsupported configured route", prompt: "Do not invoke an incapable provider" }, signal: new AbortController().signal });
     assert.equal(result.isError, true); assert.equal(result.error?.info?.code, "UNSUPPORTED_CAPABILITY");
-    assert.equal(starts, 0);
     assert.equal(f.adapter.calls.length, 0);
     assert.deepEqual(f.agents.list(), [parent]);
   } finally { await f.dispose(); }
@@ -417,7 +423,7 @@ test("native complete plan writes preserve host refusal, observation/CAS, malfor
     const parent = await f.create({ cwd: f.profileDir });
     const path = join(f.profileDir, "docs", "superpowers", "plans", "complete.md");
     mkdirSync(join(f.profileDir, "docs", "superpowers", "plans"), { recursive: true });
-    const run = (name: string, args: unknown) => parent.ctx.tools.execute({ name, arguments: args, callId: ToolCallId(`native-plan-${name}`), agent: parent, signal: new AbortController().signal });
+    const run = (name: string, args: unknown) => executeFixtureTool(parent.ctx.tools, { name, arguments: args, callId: ToolCallId(`native-plan-${name}`), agent: parent, signal: new AbortController().signal });
     const content = "# Complete native plan\n\n- [ ] Verify implementation\n";
     assert.equal((await run("write", { file_path: path, content })).isError, false);
     assert.equal(fs.readFileSync(path, "utf8"), content);

@@ -6,12 +6,15 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Context, symbols } from "@deepseek-ai/cordis";
 import type { Service } from "@deepseek-ai/cordis";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import { RemoteAccessService } from "@deepseek-ai/dsh-api-remote-access";
 import * as NativeConnection from "@deepseek-ai/dsh-client-connection";
-import { Session, SessionId, SessionLogOffset } from "@deepseek-ai/dsh-session";
+import { SessionId, SessionLogOffset } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import { TYPERT_REMOTE } from "../src/profile-remote.ts";
@@ -44,6 +47,9 @@ async function fixture(nativeConnection = true, globalConfig = false, baseline =
   const root = await mkdtemp(join(tmpdir(), "dsmm-scoped-rpc-")), ctx = new Context();
   try {
     await ctx.plugin(RemoteAccessService).await();
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
+    ctx.provide("subagents", { rootOf: (agent: Agent) => agent });
     await Promise.all([ctx.plugin(TypertRegistry).await(), ctx.plugin(TypertGatewayService, {}).await(), ctx.plugin(AgentRegistry).await()]);
     if (nativeConnection) await ctx.plugin(MemoryCredentials).await();
     const connectionFiber = nativeConnection ? ctx.plugin(NativeConnection) : undefined;
@@ -68,8 +74,8 @@ async function fixture(nativeConnection = true, globalConfig = false, baseline =
     // Registry/session/Connection/Gateway/store are native. This idle maintenance
     // seam and explicit publication do not claim native activation-loop proof.
     const createRoot = async (id: string, origin?: "subagent") => {
-      const initial = Session.create(SessionId(id));
-      const session = origin === undefined ? initial : Session.create(initial.id, [], { ...initial.header, origin });
+      const initial = createSession(SessionId(id));
+      const session = origin === undefined ? initial : createSession(initial.id, [], { ...initial.header, origin });
       let maintenance = false;
       const agent: DshAgent = { id: session.id, session: session as unknown as DshAgent["session"], ctx: ctx as unknown as DshContext, status: "idle", runMaintenance(task) {
         if (maintenance || this.status === "running") throw new Error("maintenance is not available");
@@ -188,7 +194,7 @@ test("native mode RPC changes only an owned root and rejects stale intent and ch
     assert.deepEqual([a, b].map(agent => agent.session.snapshotEvents().filter(event => event.type === "deepwork/mode")), modeEvents);
     const entered = gate(), release = gate();
     native.adapter.beforeStream = async options => { if (options.sessionId !== a.id && options.sessionId !== b.id) { entered.release(); await release.promise; } };
-    const activation = await startNativeActivation(native.subagents, { provider: "spawn", label: "Ordinary native child", request: { parent: a, prompt: [] }, signal: new AbortController().signal, delivery: "caller" });
+    const activation = await startNativeActivation(native.subagents, { provider: "spawn", label: "Ordinary native child", parent: a, prompt: [], signal: new AbortController().signal, delivery: "caller" });
     try {
       await entered.promise;
       const child = native.agents.get(activation.childId); assert.ok(child);

@@ -64,23 +64,24 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     await mkdir(join(profileDir, "node_modules", "@dsmm"), { recursive: true });
     await symlink(packageRoot, join(profileDir, "node_modules", "@dsmm", "dsmm"), "junction");
     await writeFile(join(profileDir, "package.json"), JSON.stringify({ name: "dsmm-w1-owned-profile", private: true, type: "module", dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless", "@dsmm/dsmm"] } } }));
-    const config = { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true, sessionPersistence: { root: join(root, "sessions"), compression: "none" } };
+    const config = { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true };
     const patches = [
       { id: "agent-loop", disabled: true }, { id: "headless-startup", disabled: true }, { id: "headless-runner", disabled: true },
-      { id: "session-persistence-jsonl", disabled: true },
+      { id: "sandbox-policy", inject: [], config: { mode: "workspace-write", workspaceRoot: workspace } },
+      { id: "session-persistence-jsonl", config: { root: join(root, "sessions"), compression: "none" } },
       { id: "llm-pi-ai", config: { providers: {} } },
       { id: "dsmm", inject: ["subagents"], config },
     ];
     await writeFile(join(profileDir, "cordis.patch.yml"), JSON.stringify(patches));
     const profile = prepareProfile("w1");
-    const resolution = await bootApi.createRuntimeResolution({ installAnchor: process.env.DSMM_TEST_DSH_ENTRY, profile });
-    const profileContext = { name: "w1", dir: profile.dir, patchPath: profile.patchPath, installAnchor: process.env.DSMM_TEST_DSH_ENTRY,
-      startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, overlays: [], telemetryDisabledEnv: "1" };
+    const resolution = await bootApi.createRuntimeResolution({ installAnchor: native.resolve("@deepseek-ai/dsh/package.json"), profile });
+    const profileContext = { name: "w1", dir: profile.dir, patchPath: profile.patchPath, installAnchor: native.resolve("@deepseek-ai/dsh/package.json"),
+      startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, telemetryDisabledEnv: "1" };
     const signal = new AbortController();
     let custom = { full: false, zero: 0, nil: null, array: [1, { nested: [false, null] }] };
     let cancelAtPreflight = false;
     const coldOptions = {
-      agentLoop: AgentLoop.Config({ agents: [{ id: "w1", sessionId: SessionId("dsmm-w1-cold"), cwd: workspace, provider: "apai", model: "gpt-6.1-sol" }] }),
+      agentLoop: AgentLoop.Config({}),
       provider: { settingsNamespace: "dsmm-llm-owner", config: { providers: { apai: { api: "openai-completions", baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnv: "DSMM_W1_FICTIONAL",
         headers: Object.fromEntries(Object.keys(attributionHeaders()).map(key => [key.toUpperCase(), "fixture-profile-value"])),
         models: ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"].map(id => ({ id })), compat: { maxTokensField: "max_tokens" }, retryPolicy: { mode: "normal", maxRetries: 0 } } } },
@@ -95,19 +96,20 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
           const admission = runtime.admission(frame.agent);
           if (!(await runtime.getSession(frame.agent)).deepwork.active) return { kind: "native" };
           if (cancelAtPreflight) frame.agent.cancel({ kind: "user" });
-          return { kind: "dsmm", config: { ...proposal, reasoningEffort: "medium", temperature: 0, maxTokens: 128, stop: ["w1 stop"], customParameters: custom },
+          const core = await scope.get("dsmmCoreLlmOwner").admit(frame);
+          const { config } = await core.prepare({ ...proposal, temperature: 0, maxTokens: 128, stop: ["w1 stop"], customParameters: custom });
+          return { kind: "dsmm", effortSource: "dsmm-config", config,
             generation: providers.generation("apai"), admission: { agent: frame.agent, admission, capture: admission, epoch: admission.epoch, signal: signal.signal,
               assertCurrent() { assert.equal(runtime.admission(frame.agent), admission); } } };
         } };
       },
     };
     let cold = createDsmmLlmColdStartup(coldOptions);
-    profileContext.overlays = [...cold.patches];
-    let creation = Promise.withResolvers();
-    creation.promise.catch(() => {});
+    profileContext.overlayPaths = [join(root, "llm.patch.yml")];
+    await writeFile(profileContext.overlayPaths[0], JSON.stringify(cold.patches));
+    const sessionId = SessionId("dsmm-w1-cold");
+    const agentOptions = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium" };
     const boot = () => bootApi.boot("dsmm-w1", join(profile.dir, PROFILE_ROOT_FILENAME), bootApi.readProfilePatches("dsmm-w1", profileContext, profile), async host => {
-      host.on("agent/created", ({ agent }) => { if (agent.id === "dsmm-w1-cold") creation.resolve(agent); }, { global: true });
-      host.on("agent-loop/config-start-failed", ({ error }) => creation.reject(error));
       host.provide("profileContext", profileContext);
       host.provide("launchEnvironment", createLaunchEnvironmentSnapshot([{ source: "process", values: { DSH_HOME: home, DSH_AGENTS_HOME: agentsHome } }]));
       await host.plugin(bootApi.PluginPackages, { resolution });
@@ -115,7 +117,8 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     });
     ctx = await boot();
     const ready = cold.assertReady();
-    await creation.promise;
+    const agentPreset = "dsmm-orchestrator", setup = async scope => { await ctx.agentPresets.mount(scope, agentPreset); };
+    const { agent: configured } = await ctx.agents.create({ sessionId, agentOptions, meta: { cwd: workspace, agentPreset }, setup });
     assert.deepEqual(profileContext.startedBundles, ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless", "@dsmm/dsmm"]);
     inspectSourceCandidateRuntime(ctx);
     const ownerEntry = [...ctx.loader.entries()].find(entry => entry.options.id === "dsmm-llm-owner");
@@ -128,8 +131,7 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     assert.deepEqual((await ctx.llm.discoverModels("dsmm-llm-owner", { provider: "apai" })).map(model => model.id), ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
     await assert.rejects(() => ready.provider.generation("apai").prepareCall("apai", "undeclared-model", signal.signal), { code: "UNKNOWN_MODEL" });
     assert.ok(ready.loop instanceof AgentLoop);
-    const configured = ctx.agents.get(SessionId("dsmm-w1-cold"));
-    assert.ok(configured, "the official constructor must auto-create its configured Agent");
+    assert.equal(ctx.agents.get(sessionId), configured);
     const errors = [];
     const headers = [];
     const assistantMessages = [];
@@ -210,13 +212,10 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     await assert.rejects(() => ready.provider.generation("apai").prepareCall("apai", "gpt-6.1-sol", new AbortController().signal));
     ctx = undefined;
     cold = createDsmmLlmColdStartup(coldOptions);
-    creation = Promise.withResolvers();
-    creation.promise.catch(() => {});
     ctx = await boot();
     cold.assertReady();
-    await creation.promise;
     inspectSourceCandidateRuntime(ctx);
-    const resumed = ctx.agents.get(SessionId("dsmm-w1-cold"));
+    const { agent: resumed } = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup });
     assert.ok(resumed);
     assert.notEqual(resumed, configured);
     assert.deepEqual(resumed.session.requestHeader(), originalHeader);
@@ -260,7 +259,7 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     ctx.on("agent/request-error", (frame, next) => { requestFailures.push(frame); return next(); }, { prepend: true, global: true });
     resumed.followup(createUserMessage({ content: [{ type: "text", text: "exercise w1 rate limit" }], source: { kind: "user" } }));
     await resumed.whenIdle();
-    assert.equal(bodies.length, beforeCancellation + retries + 1);
+    assert.equal(bodies.length, beforeCancellation + retries + 1, JSON.stringify({ failures: requestFailures.map(frame => frame.failure), reason: resumed.session.snapshotEvents().findLast(event => event.type === "turn/end").data.reason }));
     assert.equal(requestFailures.length, retries + 1);
     assert.ok(requestFailures.every(frame => frame.failure.code === "RATE_LIMIT" && frame.retryPolicy.maxRetries === 0));
     signal.abort();

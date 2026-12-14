@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import * as NativeSubagentTool from "@deepseek-ai/dsh-tool-subagent";
-import { headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import type { DshAgent } from "../lib/dsh-types.js";
 import { resolveAdmittedDsmmRole } from "../lib/role-policy.js";
@@ -14,19 +14,19 @@ test("the native generic delegation tool cannot bypass a controlled parent's pen
     async beforeDsmm(ctx) { await ctx.plugin(NativeSubagentTool, { provider: "spawn" }).await(); } });
   try {
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
-    const result = await parent.ctx.tools.execute({ agent: parent, name: "subagent", callId: ToolCallId("native-spawn-refusal"),
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "subagent", callId: ToolCallId("native-spawn-refusal"),
       arguments: { description: "generic bypass", prompt: "must not start" }, signal: new AbortController().signal });
     assert.equal(result.isError, true);
     assert.equal(f.adapter.calls.length, 0);
     assert.deepEqual(f.agents.list(), [parent]);
     const ordinary = await f.create();
     assert.ok(ordinary.ctx.tools.get("subagent", ordinary));
-    const stock = await ordinary.ctx.tools.execute({ agent: ordinary, name: "subagent", callId: ToolCallId("native-spawn-off"),
+    const stock = await executeFixtureTool(ordinary.ctx.tools, { agent: ordinary, name: "subagent", callId: ToolCallId("native-spawn-off"),
       arguments: { description: "ordinary native task", prompt: "return a local answer" }, signal: new AbortController().signal });
     assert.equal(stock.isError, false, JSON.stringify(stock));
     await f.subagents.drainDescendants([ordinary]);
     await assert.rejects(f.subagents.startActivation({ provider: "dsmm-role-coding", label: "untrusted direct call", delivery: "caller",
-      request: { parent, agentPreset: "dsmm-coding", prompt: [] }, signal: new AbortController().signal }));
+      parent, agentPreset: "dsmm-coding", prompt: [], signal: new AbortController().signal }));
     assert.deepEqual(f.agents.list(), [parent, ordinary]);
   } finally { await f.dispose(); }
 });
@@ -44,7 +44,7 @@ test("ordinary native identity, persona, route and subagent execution survive De
     const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
     const parentView: Omit<DshAgent, "ctx"> = parent;
     const admission = f.ctx.dsmmNativeAdmission, children: Agent[] = [];
-    f.ctx.on("agent/created", ({ agent }) => { if (f.agents.isOwnedBy(agent.id, parent)) children.push(agent); }, { global: true });
+    f.ctx.on("agent/created", ({ agent }) => { if (agent.session.header.parentSession === parent.id) children.push(agent); }, { global: true });
     const nativeTool = parent.ctx.tools.get("subagent", parent);
     assert.ok(nativeTool);
     let delegate = true;
@@ -73,7 +73,7 @@ test("ordinary native identity, persona, route and subagent execution survive De
       assert.equal(resolveEffectiveDsmmRole(parentView, settings, active), undefined);
       assert.deepEqual(admission.policy.targets(parentView), []);
       assert.equal(parent.ctx.tools.get("subagent", parent), nativeTool);
-      assert.equal(parent.ctx.tools.schemas(parent).some(tool => tool.name.startsWith("dsmm_")), false);
+      assert.equal(parent.ctx.tools.getAll(parent).some(tool => tool.name.startsWith("dsmm_")), false);
       assert.equal((await parent.ctx.get("skills")!.list({ scope: parent })).some(skill => skill.name === "brainstorming"), active);
       delegate = true;
       await runFixtureTurn(parent);
@@ -85,7 +85,8 @@ test("ordinary native identity, persona, route and subagent execution survive De
       assert.deepEqual(calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [route, route, route]);
       assert.deepEqual(headerRoutes(child), [route]);
       assert.equal(admission.invocation(child), undefined);
-      const rootPrompt = JSON.stringify(calls[0].messages.filter(message => message.role === "system"));
+      // The Host appends replacement instructions while keeping prior turns in history.
+      const rootPrompt = JSON.stringify(calls[0].messages.filter(message => message.role === "system").at(-1));
       assert.equal(rootPrompt.includes("NATIVE_HARNESS_IDENTITY"), !active);
       assert.equal(rootPrompt.includes(`powered by the ${route.model} model.`), !active);
       assert.ok(rootPrompt.includes("NATIVE_PERSONA:"));
@@ -94,7 +95,7 @@ test("ordinary native identity, persona, route and subagent execution survive De
       assert.equal(rootPrompt.includes("<workflow-model-calibration>"), false);
       assert.equal(rootPrompt.includes("You are DW Orchestrator."), false);
       assert.ok(JSON.stringify(calls[2].messages).includes("NATIVE_CHILD_RESULT"), "the useful child result returns to the native parent request");
-      await f.subagents.drainChildren(parent, [child.id]);
+      await child.whenIdle();
       await parent.whenIdle();
     }
     assert.equal(children.length, 3);
@@ -106,11 +107,11 @@ test("role adapters reject external-only and history-seeding spawn providers bef
   try {
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" }), capabilities = f.subagents.getProvider("spawn")!.capabilities;
     await f.spawnFiber!.dispose(); let starts = 0;
-    const call = () => parent.ctx.tools.execute({ agent: parent, name: "dsmm_category", callId: ToolCallId("provider-refusal"),
+    const call = () => executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_category", callId: ToolCallId("provider-refusal"),
       arguments: { category: "dsmm-coding", description: "unsupported seed", prompt: "must not run" }, signal: new AbortController().signal });
     const external = f.subagents.registerProvider({ name: "spawn", capabilities, inheritsParentContext: false, async start() { starts++; throw new Error("External start forbidden"); } });
     try { assert.equal((await call()).isError, true); } finally { external(); }
-    const seeded = f.subagents.registerProvider({ name: "spawn", capabilities, inheritsParentContext: false, async prepareContinuable() { return { seed: [] }; } });
+    const seeded = f.subagents.registerProvider({ name: "spawn", capabilities, inheritsParentContext: true, continuable: true });
     try { assert.equal((await call()).isError, true); } finally { seeded(); }
     assert.equal(starts, 0); assert.equal(f.adapter.calls.length, 0); assert.deepEqual(f.agents.list(), [parent]);
   } finally { await f.dispose(); }

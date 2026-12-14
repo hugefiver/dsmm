@@ -33,6 +33,7 @@ export async function configurePatch(f, { enabled, gate, ceiling = false, settin
   await cp(new URL("./native-apply-patch-plugin.mjs", import.meta.url), join(f.packageDir, "native-apply-patch-plugin.mjs"));
   const path = join(f.profileDir, "cordis.patch.yml");
   const rows = JSON.parse(await readFile(path, "utf8"));
+  rows.push({ id: "tool-fs", config: { applyPatch: false } });
   rows.push({ insert: [{ id: "native-apply-patch-fs", name: "@dsmm/dsmm/permission-fs",
     config: { read: false, readImage: false, write: false, edit: false, ...(enabled === undefined ? {} : { applyPatch: enabled }) } }] });
   rows.push({ insert: [{ id: "native-apply-patch-probe", name: join(f.packageDir, "native-apply-patch-plugin.mjs"),

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
+import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 import type { DshAgent } from "./dsh-types.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 
@@ -27,7 +28,7 @@ export interface DsmmLspRuntimeState {
 declare module "@deepseek-ai/cordis" { interface Context {
   dsmmLspState: () => DsmmLspRuntimeState;
   dsmmLspEntry: (scope: Context) => Promise<void>;
-  dsmmProjectLsp: (install: (definition: ToolDefinition) => (() => void) | undefined) => () => void;
+  dsmmProjectLsp: (install: (definition: ToolDefinition, registry: AgentToolRegistry) => (() => void) | undefined) => () => void;
 } }
 
 export async function configureLspLifecycle(core: Context, getSettings: DsmmSettingsGetter): Promise<void> {
@@ -43,13 +44,14 @@ export async function configureLspLifecycle(core: Context, getSettings: DsmmSett
     startup.modules.deepwork.enabled && row && group?.tree.store[row.id]?.disabled === false
       ? { state: "unavailable", diagnostic, tools: [] } : { state: "disabled", tools: [] }));
 
+  const projected = new AgentToolRegistry();
   const owned = new Map<string, ToolDefinition>();
   const observers = new Set<(definition: ToolDefinition, added: boolean) => void>();
   core.provide("dsmmProjectLsp", install => {
     const copies = new Map<ToolDefinition, () => void>();
     const update = (definition: ToolDefinition, added: boolean) => {
       if (!added) { copies.get(definition)?.(); copies.delete(definition); return; }
-      const dispose = install(definition);
+      const dispose = install(definition, projected);
       if (dispose) copies.set(definition, dispose);
     };
     const stop = () => { observers.delete(update); for (const dispose of copies.values()) dispose(); copies.clear(); };
@@ -71,7 +73,7 @@ export async function configureLspLifecycle(core: Context, getSettings: DsmmSett
     const tools = ctx.get("tools");
     diagnostic = "native-tools-unavailable";
     const status = (): DsmmLspRuntimeState => {
-      const names = [...owned].filter(([name, definition]) => tools?.get(name) === definition).map(([name]) => name);
+      const names = [...owned.keys()];
       return names.length ? { state: "ready", tools: names } : { state: "unavailable", diagnostic, tools: [] };
     };
     ctx.effect(() => { current = status; return () => {
@@ -92,14 +94,20 @@ export async function configureLspLifecycle(core: Context, getSettings: DsmmSett
     } catch { return unavailable("native-package-unavailable"); }
     if (typeof plugin.apply !== "function") return unavailable("native-package-unavailable");
     if (!tools) return unavailable("native-tools-unavailable");
-    tools.guard(exec => exec.agent !== undefined && owned.has(exec.name) && owned.get(exec.name) === tools.get(exec.name, exec.agent)
-      && !getSettings(exec.agent as unknown as DshAgent).modules.deepwork.enabled ? "Deepwork LSP is not admitted in this Agent" : undefined);
-    // Observe only this client's registrations, including reconnects. The Host
-    // registry still performs registration and its disposer owns withdrawal.
+    tools.guard(exec => {
+      if (!owned.has(exec.name)) return;
+      let source = exec.definition;
+      while (source?.origin) source = source.origin;
+      if (source !== owned.get(exec.name)) return;
+      if (!exec.agent || projected.get(exec.name, exec.agent) !== source || !getSettings(exec.agent as DshAgent).modules.deepwork.enabled) {
+        return "Deepwork LSP is not admitted in this Agent";
+      }
+    });
+    tools.include(projected);
     const client = { ...plugin, async apply(scope: Context, config: unknown) {
       const registry = scope.tools;
       const register = (definition: ToolDefinition) => {
-        const dispose = registry.register(definition);
+        const dispose = projected.register(definition);
         owned.set(definition.name, definition);
         const release = () => { withdraw(definition); dispose(); };
         try { for (const update of observers) update(definition, true); }

@@ -1,6 +1,6 @@
 # 显式选择 Fake-IP HTTP fetch
 
-`@dsmm/dsmm/web-fetch-fakeip` 是独立 Cordis 插件，向原生 `ctx.web` 注册唯一 fetch provider ID `dsmm-http-fakeip`。它在 DSH 0.2.1 使用包根公开的 `new HttpFetchProvider(limits, resolver)`；DSH 0.2.2 的无 resolver 路径按下述能力边界处理。它不替换 WebRuntime，不注册 `http`，不改变 Search、工具审批、凭据或系统网络。只有用户主动挂载并选择该 provider 时才应启用；不要将它加入 DSMM 默认插件组合。原生 `http` 和 shell 的网络限制不因此得到修复。
+`@dsmm/dsmm/web-fetch-fakeip` 是独立 Cordis 插件，向原生 `ctx.web` 注册唯一 fetch provider ID `dsmm-http-fakeip`。它在 DSH 0.2.1 使用包根公开的 `new HttpFetchProvider(limits, resolver)`；DSH 0.2.2 的无 resolver 路径按下述能力边界处理。DSH 0.3.0-rc.1 下的 resolver 注入能力尚未验证，启用前先用安装包探测确认实际行为（见[测试说明](testing.md)）。它不替换 WebRuntime，不注册 `http`，不改变 Search、工具审批、凭据或系统网络。只有用户主动挂载并选择该 provider 时才应启用；不要将它加入 DSMM 默认插件组合。原生 `http` 和 shell 的网络限制不因此得到修复。
 
 ## 集成与选择
 

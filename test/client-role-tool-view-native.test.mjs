@@ -7,10 +7,10 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import { bootstrapFacade, carrierBootstrap, COMPOSITION_ID, createBootGraph } from "../scripts/profile-ui-harness-browser.mjs";
-import { THEME_CLIENT_IDS } from "../scripts/profile-ui-harness-server.mjs";
+import { THEME_CLIENT_IDS, UI_LIBRARY_IDS, preloadReactChunks } from "../scripts/profile-ui-harness-server.mjs";
 
 const available = process.env.DSMM_TEST_DSH_ENTRY && process.env.DSMM_TEST_PLAYWRIGHT_ENTRY;
-const nativeIds = ["@deepseek-ai/dsh-client-modules", "@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-file-upload", "@deepseek-ai/dsh-api-session-controller", ...THEME_CLIENT_IDS];
+const nativeIds = ["@deepseek-ai/dsh-client-modules", ...UI_LIBRARY_IDS, "@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-ui-tool", "@deepseek-ai/dsh-client-file-upload", "@deepseek-ai/dsh-api-session-controller", ...THEME_CLIENT_IDS];
 
 // The installed ToolCallTree and Slot renderer are unchanged; the composition
 // supplies the session, projection, and workspace navigation boundaries.
@@ -47,7 +47,8 @@ const composition = `window.__ModuleLoader__.load({id:${JSON.stringify(COMPOSITI
       const target=React.useSyncExternalStore(selected.subscribe,selected.getSnapshot);
       return React.createElement('main',{style:{padding:'24px',minWidth:0}},renderSlot('conversation.chat.node',{
          node:{kind:'tool-call',key:'owned-tool-node',data:{root}},cwd:'/workspace',
-        openFile:()=>{},loadImage:async()=>undefined,inspectCall:id=>inspectIds.push(id),useDisclosure
+        openFile:()=>{},loadImage:async()=>undefined,inspectCall:id=>inspectIds.push(id),useDisclosure,
+        usePresentation:select=>select({programCallsOpen:false})
       },{entryKey:'tool-call'}),React.createElement('output',{'aria-label':'Selected conversation'},target.childSessionId));
     }
     ctx.slots.register({name:'root',children:{'conversation.chat.node':{kind:'keyed',scope:'session'}}},Surface);
@@ -107,7 +108,7 @@ async function serve(sdk, bundle, argumentsBundle) {
       system.manifest={...system.manifest,plugins:system.manifest.plugins.filter(row=>row.id!=='dsmm-test-arguments')};
       return system;
     };`;
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Native role ToolCall acceptance</title>${files.filter(file => /^(index|vendor)-.*\.css$/u.test(file)).map(file => `<link rel="stylesheet" href="/native/assets/${file}">`).join("")}<script>${bootstrap}${carrierBootstrap()}window.__DSH_BOOT__=${JSON.stringify(graph)};</script>${rows.map(row => `<script src="${row.url}"></script>`).join("")}</head><body><div id="root"></div><script type="module" src="/native/assets/${index}"></script></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Native role ToolCall acceptance</title>${files.filter(file => /^(index|vendor)-.*\.css$/u.test(file)).map(file => `<link rel="stylesheet" href="/native/assets/${file}">`).join("")}<script>${bootstrap}${carrierBootstrap()}window.__DSH_BOOT__=${JSON.stringify(graph)};</script>${await preloadReactChunks(sdk, bundles)}${rows.map(row => `<script src="${row.url}"></script>`).join("")}</head><body><div id="root"></div><script type="module" src="/native/assets/${index}"></script></body></html>`;
   const server = createServer((req, res) => { void (async () => {
     const url = new URL(req.url, "http://127.0.0.1");
     if (req.method !== "GET") { res.writeHead(405).end(); return; }
@@ -512,14 +513,17 @@ test("role adapter preserves the native ToolCall owner through pending, result a
       assert.equal(await nativeCard.getAttribute('data-state'),'accepted','reused callId must not select another child');
       assert.doesNotMatch(await nativeCard.innerText(), /native-model|native-child/u);
       await page.evaluate(() => window.__roleTool.replay());
-      await page.locator('[data-chat-call-id="replayed-call"]').waitFor();
+      const replayedRow = page.locator('[data-chat-call-id="replayed-call"]');
+      await replayedRow.waitFor();
       assert.equal(await nativeCard.getAttribute('data-state'),'accepted','replay without lifecycle evidence retains the receipt only');
-      assert.equal(await navigationButton(nativeRow).count(), 0, 'a named receipt cannot navigate without same-call correlation');
+      assert.equal(await navigationButton(replayedRow).count(), 0, 'a named receipt cannot navigate without same-call correlation');
       await page.evaluate(name => {
         window.__roleTool.result({kind:'activation',subagentId:'native-child'}, {name});
         window.__roleTool.replay();
       }, toolName);
-      await navigate(nativeRow, 'native-child', 'unknown');
+      const replayToggle = replayedRow.getByRole('button').first();
+      if (await replayToggle.getAttribute('aria-expanded') !== 'true') await replayToggle.click();
+      await navigate(replayedRow, 'native-child', 'unknown');
       for(const code of ['failed','interrupted']) {
         await page.evaluate(({name,code})=>window.__roleTool.result(undefined,{name,isError:true,error:{name:'Error',code,reason:'native original failure'}}),{name:toolName,code});
         assert.equal(await page.locator('[data-dsmm-native-tool]').count(),0,'failed native calls keep their original presenter');
@@ -572,11 +576,14 @@ test("role adapter preserves the native ToolCall owner through pending, result a
     const realToggle = realCard.getByRole('button').first();
     if(await realToggle.getAttribute('aria-expanded')!=='true')await realToggle.click();
     const childId = activation.subagentId ?? await nativeBackend.subagents.resolveName(parent,activation.name,new AbortController().signal);
-    const catalog = await nativeBackend.subagents.listChildren(parent.id, new AbortController().signal);
+    const catalog = nativeBackend.ctx.sessionProjections.getProjections(parent.session, ['subagentCatalog']).values.subagentCatalog;
     const childEntry = catalog.find(entry => entry.id === childId);
     assert.ok(childEntry);
     await page.evaluate(({parentId,catalog}) => window.__roleTool.catalog(parentId,catalog), {parentId:parent.id,catalog});
-    await navigate(realCard, childId, childEntry.mode, parent.id);
+    const realRow = page.locator('[data-chat-call-id="role-call"]');
+    const originalToggle = realRow.getByRole('button').first();
+    if (await originalToggle.getAttribute('aria-expanded') !== 'true') await originalToggle.click();
+    await navigate(realRow, childId, childEntry.mode, parent.id);
     const child = nativeBackend.agents.get(childId);
     const inheritedEventCount = child.session.inheritedEventCount;
     const childEvents = child.session.snapshotEvents();

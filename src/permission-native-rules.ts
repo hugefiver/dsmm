@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute } from "node:path";
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-user-approval";
 import type { PreToolDecision, ToolDefinition, ToolExecution } from "@deepseek-ai/dsh-tools";
@@ -11,7 +11,7 @@ import { intersectPermissionActions } from "./permission-rules.js";
 import type { PermissionRule, PermissionRuleSnapshot, PermissionRulesRuntimeSync } from "./permission-rules.js";
 import type { PermissionRulesStatus } from "./permission-rules.js";
 import type { PermissionControlSettings, PermissionRuleAction } from "./permission-settings.js";
-import { nativeStandingFullAccess } from "./permission-native-access.js";
+import { captureExecutionTarget, commandDirectory, directoryDispatch, ensureExecutionDirectory, nativeStandingFullAccess } from "./permission-native-access.js";
 
 export interface NativePermissionFsTarget { readonly targetKey: unknown; readonly displayPath: string }
 /** Structural public FS capability; keys are never parsed as paths. */
@@ -56,6 +56,7 @@ export interface NativePermissionRulesOptions {
   managedShellDecision?(execution: Readonly<ToolExecution>, action: Exclude<PermissionRuleAction, "deny">, downstream: () => Promise<PreToolDecision>, snapshot: PermissionRuleSnapshot | undefined, asks: readonly PermissionRule[]): Promise<PreToolDecision>;
 }
 interface NativeBinding {
+  readonly checkTarget: () => void;
   readonly exec: Readonly<ToolExecution>;
   readonly token: ToolExecution["token"];
   readonly definition: ToolDefinition;
@@ -73,6 +74,7 @@ interface NativeBinding {
   readonly approval?: Context["approval"];
   readonly fs?: FileSystem;
   readonly workspaceRoot: string;
+  readonly directory: string;
   provenCoLocation?: boolean;
   readonly asks: PermissionRule[];
 }
@@ -82,6 +84,7 @@ export interface NativeShellRuleEvaluation {
   readonly snapshot: PermissionRuleSnapshot;
   readonly nativeOnly: boolean;
   readonly workspaceRoot: string;
+  readonly directory: string;
   readonly signal: AbortSignal;
   readonly fs?: FileSystem;
   readonly asks: PermissionRule[];
@@ -132,10 +135,10 @@ async function outside(exec: Readonly<ToolExecution>, binding: NativeShellRuleEv
 /** The same standing-full or restricted shell semantics used by the ordinary native-rule path. */
 export async function evaluateNativeShellRules(exec: Readonly<ToolExecution>, binding: NativeShellRuleEvaluation, check: () => void,
   input: unknown = exec.arguments, checkIntegrity = check): Promise<PermissionRuleAction> {
-  const shell = binding.identity.shell, policy = binding.snapshot.policy, cwd = binding.workspaceRoot;
+  const shell = binding.identity.shell, policy = binding.snapshot.policy, cwd = binding.directory;
   if (binding.nativeOnly) {
     const row = args(exec, input), explicitCwd = shell?.cwdField === undefined ? undefined : row[shell.cwdField];
-    const workingDirectory = typeof explicitCwd !== "string" ? cwd : isAbsolute(explicitCwd) ? explicitCwd : resolve(cwd, explicitCwd);
+    const workingDirectory = commandDirectory(cwd, explicitCwd);
     if (shell !== undefined && policy.rules.some(rule => !rule.revoked && rule.action === "deny"
       && rule.match.kind === "shell" && rule.match.executable === shell.executable && rule.match.command === row[shell.commandField]
       && rule.match.workingDirectory === workingDirectory)) return "deny";
@@ -193,14 +196,15 @@ export function parseNativePermissionReadPaths(kind: "read" | "glob" | "grep", i
 /** Tool-call-boundary rules only. No body fence, scoped memory, socket isolation or final-inode guarantee. */
 export function registerNativePermissionRules(ctx: Context, options: NativePermissionRulesOptions): () => void {
   if (!options.runtime.status().mounted) return () => {};
-  const bindings = new WeakMap<object, NativeBinding>();
+  const checks = new WeakMap<object, () => void>();
   const asks = new WeakMap<object, { exec: Readonly<ToolExecution>; binding: NativeBinding }>();
   const lifetime = new AbortController();
   const tools = ctx.tools;
   const checkIntegrity = (exec: Readonly<ToolExecution>, binding: NativeBinding): void => {
     if (exec.signal.aborted || binding.signal.aborted) throw new PermissionRefusal("cancelled");
+    binding.checkTarget();
     if (exec !== binding.exec || exec.token !== binding.token || exec.arguments !== binding.args || exec.agent !== binding.agent || exec.callId !== binding.callId || exec.name !== binding.name
-      || tools.get(binding.name, binding.agent) !== binding.definition || binding.definition.execute !== binding.body) throw new PermissionRefusal("stale");
+      || exec.definition !== binding.definition || binding.definition.execute !== binding.body) throw new PermissionRefusal("stale");
     if (exec.agent !== undefined && ctx.agents.get(exec.agent.id) !== exec.agent) throw new PermissionRefusal("not-owned");
     binding.identity.assertIntegrity?.(exec); binding.integrity?.assertCurrent();
   };
@@ -222,7 +226,7 @@ export function registerNativePermissionRules(ctx: Context, options: NativePermi
       const action = intersectPermissionActions([policy[kind].rule, ...policy.rules.filter(rule => !rule.revoked && rule.match.kind === kind).map(rule => rule.action)]);
       return full && action !== "deny" ? "inherit" : action;
     }
-    const cwd = binding.workspaceRoot;
+    const cwd = binding.directory;
     if (full) {
       if (kind === "shell") return evaluateNativeShellRules(exec, binding, () => check(exec, binding), exec.arguments, () => checkIntegrity(exec, binding));
       args(exec);
@@ -235,8 +239,11 @@ export function registerNativePermissionRules(ctx: Context, options: NativePermi
     return evaluateNativeShellRules(exec, binding, () => check(exec, binding));
   };
   const unhook = ctx.on("tools/pre-execute", async (exec, next): Promise<PreToolDecision> => {
-    if (await options.simpleCommandAllowed?.(exec)) return next();
-    const definition = tools.get(exec.name, exec.agent);
+    if (await options.simpleCommandAllowed?.(exec)) {
+      checks.set(exec, captureExecutionTarget(exec));
+      return next();
+    }
+    const definition = exec.definition;
     if (definition === undefined) return next();
     const identity = options.identify(definition, exec);
     if (identity === undefined) return next();
@@ -246,11 +253,12 @@ export function registerNativePermissionRules(ctx: Context, options: NativePermi
     catch (error) { if (!nativeOnly) throw error; }
     const authority = nativeOnly ? undefined : options.captureAuthority?.(exec);
     const integrity = options.captureIntegrity?.(exec);
-    const binding: NativeBinding = { exec, token: exec.token, asks: [], definition, body: definition.execute, identity, snapshot, nativeOnly, authority, integrity,
+    const directory = identity.kind === "webSearch" || identity.kind === "webFetch" ? null : await ensureExecutionDirectory(exec);
+    const binding: NativeBinding = { exec, directory: directory ?? "", checkTarget: captureExecutionTarget(exec, directory), token: exec.token, asks: [], definition, body: definition.execute, identity, snapshot, nativeOnly, authority, integrity,
       args: exec.arguments, agent: exec.agent, name: exec.name, callId: exec.callId,
-      signal: AbortSignal.any([exec.signal, lifetime.signal, ...identity.signal === undefined ? [] : [identity.signal], ...integrity?.signal === undefined ? [] : [integrity.signal]]), approval: ctx.get("approval"), fs: identity.context.get("fs") as FileSystem | undefined,
+      signal: AbortSignal.any([exec.signal, lifetime.signal, ...identity.signal === undefined ? [] : [identity.signal], ...integrity?.signal === undefined ? [] : [integrity.signal]]), approval: ctx.get("approval"), fs: exec.host === undefined ? identity.context.get("fs") as FileSystem | undefined : undefined,
       workspaceRoot: exec.agent?.session.header.cwd ?? "" };
-    bindings.set(exec, binding); check(exec, binding);
+    checks.set(exec, () => checkIntegrity(exec, binding)); check(exec, binding);
     let action: PermissionRuleAction = "inherit";
     if (snapshot !== undefined) {
       try { action = await evaluate(exec, binding as RuleBinding); }
@@ -285,11 +293,15 @@ export function registerNativePermissionRules(ctx: Context, options: NativePermi
     return permissionOutcome(next, ask.binding.signal, "cancelled");
   }), { prepend: true, global: true });
   const unguard = tools.guard(exec => {
-    const binding = bindings.get(exec); if (binding === undefined) return undefined;
-    try { checkIntegrity(exec, binding); return undefined; } catch { return "Native tool execution identity is no longer current."; }
+    try { checks.get(exec)?.(); return undefined; } catch { return "Native tool execution identity is no longer current."; }
   });
-  const unresult = ctx.on("tools/result", exec => { bindings.delete(exec); }, { global: true });
-  const dispose = (): void => { lifetime.abort(); unhook(); unguard(); unresult(); unapproval(); };
+  const dispatch = directoryDispatch(ctx);
+  const unexecute = ctx.on("tools/execute", (exec, next) => {
+    const current = checks.get(exec);
+    return current === undefined ? next() : dispatch.run(exec, current, next);
+  }, { global: true });
+  const unresult = ctx.on("tools/result", exec => { checks.delete(exec); }, { global: true });
+  const dispose = (): void => { lifetime.abort(); unhook(); unguard(); unresult(); unapproval(); unexecute(); dispatch.dispose(); };
   return ctx.effect(() => dispose);
 }
 

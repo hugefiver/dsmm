@@ -16,11 +16,10 @@ for (const name of ["@deepseek-ai/dsh-tool-fs", "@dsmm/dsmm/permission-fs"]) {
     const f = await hostFixture(entry);
     try {
       const native = await import(pathToFileURL(createRequire(f.nativeEntry).resolve("@deepseek-ai/dsh-tool-fs")).href);
-      if (!Object.hasOwn(native.Config({}), "applyPatch")) { t.skip("selected Host has no native applyPatch config"); return; }
+      assert.equal(native.Config({}).edit, true);
       await configure(f);
       const path = join(f.profileDir, "cordis.patch.yml"), rows = JSON.parse(await readFile(path, "utf8"));
-      if (name === "@deepseek-ai/dsh-tool-fs") rows.push({ id: "tool-fs", config: { applyPatch: true } });
-      else rows.push({ id: "tool-fs", disabled: true }, { insert: [{ id: "managed-tool-fs",
+      if (name === "@dsmm/dsmm/permission-fs") rows.push({ id: "tool-fs", disabled: true }, { insert: [{ id: "managed-tool-fs",
         name, config: { applyPatch: true } }] });
       await writeFile(path, JSON.stringify(rows));
       f.handler = (body, res) => f.requests.length === 1

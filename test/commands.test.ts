@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import type { DshCommandInvocation, DshCommandsRegistry, DshContext } from "../lib/dsh-types.js";
 import { DSMM_STATUS_COMMAND, parseDeepworkCommandInput, registerDeepworkCommand, registerDsmmStatusCommand } from "../lib/commands.js";
 import { DEFAULT_DSMM_SETTINGS, resolveConfig } from "../lib/settings.js";
@@ -77,7 +78,7 @@ test("registerDsmmStatusCommand is optional and resolves commands through get wi
 
 test("registered status command reads live settings and has no status-only session side effects", async () => {
   const commands: RegisteredCommand[] = [];
-  const session = Session.create(SessionId("status-command"));
+  const session = createSession(SessionId("status-command"));
   const steered: unknown[] = [];
   let settingsCalls = 0;
   let currentSettings = resolveConfig({
@@ -219,20 +220,23 @@ test("registered command turns the mode on with non-empty input and off without 
     ["default-active-off", { settings: { ...DEFAULT_DSMM_SETTINGS, defaultActive: true }, rawInput: " off", steered: [], active: false }]
   ] as const) await t.test(label, async () => {
     const command = captureCommand(row.settings);
-    const session = Session.create(SessionId(`mode-${label}-command`));
-    const steered: Array<{ role: string; content: Array<{ type: string; text: string }>; source: { kind: string } }> = [];
+    const session = createSession(SessionId(`mode-${label}-command`));
+    const steered: unknown[] = [];
     const result = await command.handler({
       rawInput: row.rawInput,
       agent: {
         async runMaintenance(task) { return task(new AbortController().signal); },
         session,
-        steer: (message) => steered.push(message)
+        steer(message) {
+          assert.ok(message && typeof message === "object" && "role" in message && "content" in message && "source" in message);
+          steered.push({ role: message.role, content: message.content, source: message.source });
+        }
       }
     } satisfies DshCommandInvocation);
 
     assert.deepEqual(session.snapshotEvents().map(({ type, data }) => ({ type, data })), [{ type: "plugin:dsmm/mode", data: { active: row.active } }]);
     assert.equal(new DeepworkModeController({}).active({ session }, row.settings.defaultActive), row.active);
-    assert.deepEqual(steered.map(({ role, content, source }) => ({ role, content, source })),
+    assert.deepEqual(steered,
       row.steered.map((text) => ({ role: "user", content: [{ type: "text", text }], source: { kind: "user" } })));
     assert.equal(result.kind, "success");
   });

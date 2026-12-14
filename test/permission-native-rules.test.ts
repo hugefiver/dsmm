@@ -13,10 +13,13 @@ import { Context } from "@deepseek-ai/cordis";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmRuntime, ToolCallId } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import * as NativeToolRegistry from "@deepseek-ai/dsh-tool-registry-native";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 import * as NativeFs from "@deepseek-ai/dsh-tool-fs";
 import * as NativeSearch from "@deepseek-ai/dsh-tool-fs-search";
@@ -28,7 +31,7 @@ import type { PermissionControlSchemaInput } from "../src/permission-settings.ts
 import { PermissionRulesRuntimeSync, importPermissionRules } from "../src/permission-rules.ts";
 import { parsePermissionShellReadPaths } from "../src/permission-shell.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
-import { permissionFixture } from "./permission-fixture.ts";
+import { executePermissionTool, permissionFixture } from "./permission-fixture.ts";
 
 useIsolatedDshEnvironment();
 
@@ -139,8 +142,9 @@ async function nativeFixture(policy: PermissionControlSchemaInput = {}, fullAcce
     async editText() { throw new Error("owned readonly backend"); }
   }
   try {
+    await ctx.plugin(PersistedSessionDataService).await();
     await Promise.all([ctx.plugin(AgentRegistry).await(), ctx.plugin(SessionStore).await(), ctx.plugin(SessionProjectionRegistry).await(), ctx.plugin(LlmRuntime).await(), ctx.plugin(SystemPrompt, {}).await()]);
-    await ctx.plugin(ToolRuntime, { mode: "native" }).await(); await ctx.plugin(OwnedFs).await();
+    await ctx.plugin(ToolRuntime).await(); await ctx.plugin(NativeToolRegistry).await(); await ctx.plugin(OwnedFs).await();
     await ctx.plugin(WorkingDirectory.default, { defaultDirectory: workspace }).await(); await ctx.plugin(ApprovalService, { policy: "ask" }).await();
     if (fullAccess) ctx.provide("sandboxPolicy", { resolve() { return { mode: "danger-full-access", workspaceRoot: workspace }; } });
     ctx.provide("subprocess", { spawn(request: { argv: string[]; cwd: string; signal: AbortSignal }) {
@@ -168,7 +172,7 @@ async function nativeFixture(policy: PermissionControlSchemaInput = {}, fullAcce
     await ctx.plugin(AgentLoop, {}).await();
     handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()), meta: { cwd: workspace }, agentOptions: { provider: "unused-owned", model: "unused-owned" } });
     const root = handle.agent; root.session.append("turn/start", { turn: 1 });
-    const execute = (name: string, args: unknown, signal = new AbortController().signal) => ctx.tools.execute({ callId: ToolCallId(randomUUID()), name, arguments: args, signal, agent: root });
+    const execute = (name: string, args: unknown, signal = new AbortController().signal) => executePermissionTool(ctx.tools, { callId: ToolCallId(randomUUID()), name, arguments: args, signal, agent: root });
     const update = async (policy: PermissionControlSchemaInput) => { const revision = sync.status().savedRevision, ticket = sync.begin(revision); return sync.commit(ticket, { revision: randomUUID(), policy: resolvePermissionControl(policy) }, async () => {}); };
     return { ctx, root, workspace, outside, directory, identities, sync, execute, update, reads: () => reads, spawns: () => spawns, approvals: () => approvals,
       setOutcome(value: typeof outcome) { outcome = value; }, setAnswer(value: typeof answer) { answer = value; }, setColocated(value: boolean) { colocated = value; },

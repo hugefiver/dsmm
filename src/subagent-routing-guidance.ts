@@ -1,13 +1,11 @@
 import { type Context, symbols } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { boundContextSummary, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
-import type { DshAgent, DshSession, DshSessionEvent, PreStepDecision, PreStepFrame } from "./dsh-types.js";
+import type { DshAgent, DshSession } from "./dsh-types.js";
 import { agentScopeService } from "./native-scope.js";
 import type { DsmmRoleId } from "./roles.js";
 import { roleFromToolName } from "./role-policy.js";
 import type { DsmmRolePolicy } from "./role-policy.js";
-import { sessionEvents } from "./session-scope.js";
 import type { DsmmSettings, DsmmSettingsGetter } from "./settings.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
 import { SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
@@ -56,55 +54,18 @@ function hasDsmmRouteOverrideTool(tools: readonly ToolSchema[]): boolean {
   });
 }
 
-function normalizeAllowedModels(raw: unknown): AllowedSubagentModelRoute[] | undefined {
-  if (!Array.isArray(raw) || raw.length === 0) return undefined;
-  const seen = new Set<string>();
-  const result: AllowedSubagentModelRoute[] = [];
-  for (const item of raw) {
-    if (typeof item !== "object" || item === null) continue;
-    const row = item as Record<string, unknown>;
-    if (typeof row.provider !== "string" || typeof row.model !== "string") continue;
-    const provider = row.provider.trim();
-    const model = row.model.trim();
-    if (!provider || !model) continue;
-    const key = routeKey(provider, model);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push({ provider, model });
-  }
-  return result.length > 0 ? result : undefined;
-}
-
-/**
- * Read DSH's session-captured `subagent/model-selection-policy` (`allowedModels`)
- * without ever mutating host state or session logs.
- */
+/** Read the Host's current live route setting; historical Session records no longer grant access. */
 export function readSessionAllowedSubagentModels(
   ctx: { get?<T>(name: string): T | undefined } | undefined,
-  session: DshSession | undefined,
+  _session: DshSession | undefined,
 ): AllowedSubagentModelRoute[] | undefined {
-  if (session === undefined) return undefined;
-  const projections = ctx?.get?.<{ stateOf?(target: unknown, key: string): unknown }>("sessionProjections");
-  if (projections?.stateOf !== undefined) {
-    try {
-      const projected = normalizeAllowedModels(projections.stateOf(session, "subagentModelSelectionPolicy"));
-      if (projected !== undefined) return projected;
-    } catch {
-      // Projection may not be registered when tool-subagent is not loaded.
-    }
-  }
-  for (const event of sessionEvents(session)) {
-    if (event.type !== "subagent/model-selection-policy") continue;
-    // DSH uses first-policy-wins folding: never skip an empty or malformed first record to accept a later list.
-    const data = event.data as Record<string, unknown> | undefined;
-    return normalizeAllowedModels(data?.allowedModels);
-  }
-  return undefined;
+  const routes = ctx?.get?.<{ allowedRoutes(): AllowedSubagentModelRoute[] | undefined }>("subagentModelSelection")?.allowedRoutes();
+  return routes === undefined || routes.length === 0 ? undefined : routes;
 }
 
 /**
- * Build non-role subagent model-selection prompt guidance grounded in the session's
- * captured DSH `allowedModels` and visible native delegation tool schemas.
+ * Build non-role subagent model-selection prompt guidance grounded in DSH's
+ * current `allowedRoutes()` and visible native delegation tool schemas.
  * Returns empty string whenever the feature is disabled, gated off, or inactive in DSH.
  */
 export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceContext): string {
@@ -221,48 +182,6 @@ interface RoutingPromptState {
 
 const routingPrompts = new WeakMap<Context, RoutingPromptState>();
 
-const ROUTING_BLOCK_PATTERN = /(?:^|\n)(<dsmm-subagent-model-routing>\n[\s\S]*?<\/dsmm-subagent-model-routing>)/u;
-
-function messageText(content: unknown): string {
-  if (!Array.isArray(content)) return "";
-  return content.map(block => typeof block === "object" && block !== null && "text" in block && typeof block.text === "string" ? block.text : "").join("");
-}
-
-function eventMessageText(event: DshSessionEvent): string {
-  if (typeof event.data !== "object" || event.data === null) return "";
-  const data = event.data as Record<string, unknown>;
-  if (event.type === "system/message" && typeof data.message === "object" && data.message !== null) {
-    return messageText((data.message as Record<string, unknown>).content);
-  }
-  return messageText(data.content);
-}
-
-function routingBlock(text: string): string {
-  return ROUTING_BLOCK_PATTERN.exec(text)?.[1] ?? "";
-}
-
-function firstSystemMessage(session: DshSession): DshSessionEvent | undefined {
-  return sessionEvents(session).find(event => event.type === "system/message");
-}
-
-function lastDeliveredGuidance(session: DshSession): string {
-  const logged = sessionEvents(session);
-  let active = logged;
-  if (session.surface !== undefined) {
-    const bySeq = new Map(logged.map(event => [event.seq, event]));
-    active = session.surface.nodes.map(seq => bySeq.get(seq)).filter((event): event is DshSessionEvent => event !== undefined);
-  }
-  for (let index = active.length - 1; index >= 0; index -= 1) {
-    const event = active[index];
-    if (event.type !== "user/message" || typeof event.data !== "object" || event.data === null) continue;
-    const source = (event.data as Record<string, unknown>).source;
-    if (typeof source !== "object" || source === null || (source as Record<string, unknown>).kind !== "dsmm/subagent-routing-update") continue;
-    return routingBlock(eventMessageText(event));
-  }
-  const system = firstSystemMessage(session);
-  return system === undefined ? "" : routingBlock(eventMessageText(system));
-}
-
 export function registerSubagentRoutingPrompt(
   ctx: Context,
   getSettings: DsmmSettingsGetter,
@@ -273,7 +192,6 @@ export function registerSubagentRoutingPrompt(
   const existing = routingPrompts.get(ctx);
   if (existing !== undefined) { existing.reconcile(); return; }
   let retired = false;
-  let removePreStep: (() => void) | undefined;
   const currentGuidance = (): string => {
     const settings = getSettings(agent);
     const session = routingRuntime.sessionState(agent);
@@ -285,7 +203,7 @@ export function registerSubagentRoutingPrompt(
       settings,
       profile: session.admission.document,
       role,
-      tools: tools.schemas(agent as Agent),
+      tools: tools.getAll(agent as Agent),
       allowedModels: readSessionAllowedSubagentModels(ctx, agent.session),
       enabledOverride: session.enabledOverride,
     });
@@ -302,10 +220,10 @@ export function registerSubagentRoutingPrompt(
         name: "dsmm:subagent-model-routing",
         order: 49,
         interpolate: false,
+        replacement: "DSMM subagent model routing changed. Only the routing guidance in this message applies.",
+        retirement: "DSMM subagent model routing was retired. Earlier routing guidance no longer applies.",
         text(context) {
-          if (context.scope !== agent) return "";
-          const committed = firstSystemMessage(agent.session);
-          return committed === undefined ? currentGuidance() : routingBlock(eventMessageText(committed));
+          return context.scope === agent ? currentGuidance() : "";
         },
       });
       state.promptRealm = realm;
@@ -314,31 +232,10 @@ export function registerSubagentRoutingPrompt(
   const retire = () => {
     if (retired) return;
     retired = true;
-    removePreStep?.();
     state.section?.();
     routingPrompts.delete(ctx);
   };
   routingPrompts.set(ctx, state);
-  const listenerOwner = agent.ctx ?? ctx;
-  const remove = listenerOwner.on?.("agent/pre-step", async (frame: PreStepFrame, next: () => Promise<PreStepDecision>) => {
-    const decision = await next();
-    if (frame.agent !== agent || decision.kind !== "enter" || firstSystemMessage(agent.session) === undefined) return decision;
-    const current = currentGuidance();
-    if (current === lastDeliveredGuidance(agent.session)) return decision;
-    const text = current === ""
-      ? "<system-reminder>\nDSMM session configuration updated: non-role subagent model routing guidance is now disabled for this session. Disregard any earlier <dsmm-subagent-model-routing> block in the system prompt or prior reminders and use DSH's native default subagent model selection unless explicitly instructed otherwise.\n</system-reminder>"
-      : `<system-reminder>\nDSMM session configuration updated: the active non-role subagent model routing configuration for this session has changed. Follow this updated routing guide instead of any earlier <dsmm-subagent-model-routing> block:\n\n${current}\n</system-reminder>`;
-    const reminderMessage = createUserMessage({
-      content: [{ type: "text", text }],
-      source: {
-        kind: "dsmm/subagent-routing-update",
-        form: "notice",
-        summary: boundContextSummary(current === "" ? "Subagent routing guidance disabled" : "Subagent routing guidance updated"),
-      },
-    });
-    return { ...decision, messages: [...decision.messages ?? [], reminderMessage] };
-  });
-  if (typeof remove === "function") removePreStep = remove as () => void;
   ctx.effect(() => retire);
   try { state.reconcile(); }
   catch (error) { retire(); throw error; }

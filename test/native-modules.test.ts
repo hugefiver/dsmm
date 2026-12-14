@@ -8,7 +8,8 @@ import { JobRegistry } from "@deepseek-ai/dsh-jobs";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import { createUserMessage, ToolCallId } from "@deepseek-ai/dsh-llm";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { snapshotSubagentDescriptor } from "@deepseek-ai/dsh-subagent";
 import { remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
 import type { StreamChunk } from "@deepseek-ai/dsh-llm";
@@ -23,7 +24,7 @@ import { buildRoleIdentity } from "../lib/prompt-content.js";
 import { classifyDsmmAgent } from "../lib/runtime-integration.js";
 import { appendModeRecord } from "../src/session-metadata.ts";
 import { sessionEvents } from "../src/session-scope.ts";
-import { nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 type DshAgent = Omit<PackageDshAgent, "ctx">;
 
@@ -95,7 +96,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     assert.equal(retrySchema?.min, 0); assert.equal(retrySchema?.max, 10); assert.equal(retrySchema?.step, 1);
     assert.equal(at(editor.nextRoot?.settings, ["modules", "deepwork", "enabled"]), true);
     assert.equal((await mounted.ctx.agentPresets.resolve("dsmm-orchestrator")).broken, undefined);
-    const parent = await mounted.create(), captured = runtime.admission(parent as DshAgent);
+    const parent = await mounted.create({ agentPreset: "dsmm-orchestrator" }), captured = runtime.admission(parent as DshAgent);
     assert.equal(captured.settings.modules.deepwork.enabled, true);
     let entered!: () => void;
     const started = new Promise<void>((done) => { entered = done; });
@@ -107,7 +108,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     };
     t.signal.addEventListener("abort", release, { once: true });
     let updates = 0, disposals = 0;
-    mounted.ctx.on("internal/update", function (_config, _noSave, next) { if (this === mounted.dsmmFiber) updates++; next(); });
+    mounted.ctx.on("internal/update", function (_config, next) { if (this === mounted.dsmmFiber) updates++; next(); });
     mounted.dsmmFiber.ctx.effect(() => () => { disposals++; });
     parent.followup(createUserMessage({ content: [{ type: "text", text: "Busy native parent during global module save" }], source: { kind: "user" } }));
     await started;
@@ -128,7 +129,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     assert.equal(childInvocation.routeSource, "primary");
     assert.equal(childInvocation.initialRoute.provider, "fixture");
     assert.equal(childInvocation.initialRoute.model, "owned-child");
-    assert.equal(mounted.agents.isOwnedBy(childAgent.id, parent), true);
+    assert.equal(mounted.subagents.rootOf(childAgent), parent);
     assert.equal(Reflect.set(childAdmission.settings.modules.deepwork, "enabled", false), false);
     assert.equal(Reflect.set(childInvocation, "target", "dsmm-reviewer"), false);
     assert.equal(childAdmission.settings.modules.deepwork.enabled, true);
@@ -143,14 +144,14 @@ test("real Loader module admission preserves busy captures, fences off work, and
       assert.equal(runtime.admission(childAgent as DshAgent), childAdmission);
       assert.deepEqual(childAdmission.settings, inheritedSettings);
       assert.equal(mounted.ctx.dsmmNativeAdmission.invocation(childAgent), childInvocation);
-      assert.equal(mounted.agents.isOwnedBy(childAgent.id, parent), true);
+      assert.equal(mounted.subagents.rootOf(childAgent), parent);
     });
     release(); await parent.whenIdle(); mounted.adapter.beforeStream = undefined;
     assert.equal(updates, 0); assert.equal(disposals, 0);
     assert.match(JSON.stringify(mounted.adapter.calls[0].messages), /DEEPWORK MODE ENABLED!/u);
 
     const off = await mounted.create(), offCapture = runtime.admission(off as DshAgent);
-    assert.equal(mounted.agents.isOwnedBy(childAgent.id, off), false);
+    assert.notEqual(mounted.subagents.rootOf(childAgent), off);
     assert.equal(offCapture.settings.modules.deepwork.enabled, false);
     assert.equal(offCapture.settings.workflow.reviewCap, 3);
     assert.equal((await runtime.getSession(off as DshAgent)).deepwork!.active, false);
@@ -158,8 +159,8 @@ test("real Loader module admission preserves busy captures, fences off work, and
     assert.equal(off.ctx.tools.get("dsmm_coding", off), undefined);
     const beforeDenied = mounted.adapter.calls.length;
     await assert.rejects(mounted.subagents.startActivation({ provider: "dsmm-role-coding", label: "Disabled module", delivery: "caller", signal: new AbortController().signal,
-       request: { parent: off, prompt: [] } }), { code: "UNAUTHORIZED" });
-    const deniedTool = await off.ctx.tools.execute({ agent: off, name: "dsmm_coding", arguments: { description: "Off", prompt: "Must not dispatch" }, callId: ToolCallId("module-off-alias"), signal: new AbortController().signal });
+       parent: off, prompt: [] }), { code: "UNAUTHORIZED" });
+    const deniedTool = await executeFixtureTool(off.ctx.tools, { agent: off, name: "dsmm_coding", arguments: { description: "Off", prompt: "Must not dispatch" }, callId: ToolCallId("module-off-alias"), signal: new AbortController().signal });
     assert.equal(deniedTool.isError, true);
     const offSnapshot = await runtime.getSession(off as DshAgent);
     await assert.rejects(runtime.selectMode({ sessionId: off.id, active: true, expectedModeRevision: offSnapshot.deepwork!.revision, expectedAdmissionEpoch: offSnapshot.admissionEpoch }, off as DshAgent), { code: "unavailable" });
@@ -189,7 +190,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     await assert.rejects(mounted.create({ agentPreset: "dsmm-planner" }), { code: "agent-preset/not-found" });
     await mounted.ctx.agentPresets.register({ id: "dsmm-fake", name: "Invalid root", description: "Native picker residue", plugins: [] });
     await assert.rejects(mounted.create({ agentPreset: "dsmm-fake" }), { code: "activation" });
-    const resume = Session.create(SessionId("module-off-child-resume"));
+    const resume = createSession(SessionId("module-off-child-resume"));
     resume.append("subagent/descriptor", snapshotSubagentDescriptor({ mode: "continuable", provider: "dsmm-role-coding", label: "Captured DW child" }));
     await assert.rejects(mounted.create({ origin: "subagent" }, undefined, { seed: JSON.parse(JSON.stringify(resume.snapshotEvents())) }), { code: "UNAUTHORIZED" });
     assert.equal(standingBody, 0); assert.equal(standingRequest, 0);
@@ -219,8 +220,8 @@ test("real Loader module admission preserves busy captures, fences off work, and
       assert.deepEqual(childAdmission.profile, captured.profile);
       assert.equal(childAdmission.epoch, captured.epoch);
       assert.equal(mounted.ctx.dsmmNativeAdmission.get(pinnedAgent), pinnedAdmission);
-      assert.equal(mounted.agents.isOwnedBy(pinnedAgent.id, parent), true);
-      assert.equal(mounted.agents.isOwnedBy(pinnedAgent.id, off), false);
+      assert.equal(mounted.subagents.rootOf(pinnedAgent), parent);
+      assert.notEqual(mounted.subagents.rootOf(pinnedAgent), off);
       assert.equal(pinnedAdmission.settings.workflow.reviewCap, captured.settings.workflow.reviewCap);
     });
     const originalBytes = readFileSync(join(mounted.home, "plugins", "dsmm", "config.json"));
@@ -232,10 +233,13 @@ test("real Loader module admission preserves busy captures, fences off work, and
     let gitBodies = 0, readBodies = 0;
     const cold = await nativeRoutingFixture({ ...config, guards: { scope: "always", gitWriteGuard: "deny" }, presets: { materialize: true }, lsp: { enabled: true, command: "module-off-must-not-spawn" } }, {
       nativePresets: true, home: mounted.home, profileDir: mounted.profileDir,
+      fixtureTools: [{ name: "read", description: "Public native read stub; no filesystem access", parameters: {},
+        output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] },
+        async execute() { readBodies++; return "FOREIGN_CHILD_READ_PROOF"; } }],
       async beforeDsmm(ctx) {
         await beforeDsmm(ctx);
         const spawn = ctx.subagents.getProvider("spawn")!;
-        ctx.subagents.registerProvider({ name: "dsmm-role-coding", capabilities: spawn.capabilities, inheritsParentContext: false, prepareContinuable: (request) => spawn.prepareContinuable!(request) });
+        ctx.subagents.registerProvider({ name: "dsmm-role-coding", capabilities: spawn.capabilities, inheritsParentContext: false, continuable: true });
         foreignProvider = ctx.subagents.getProvider("dsmm-role-coding");
         ctx.tools.register({ name: "dsmm_coding", description: "Foreign native tool", parameters: {}, output: { schema: { type: "string" }, render: () => [{ type: "text", text: "FOREIGN_NATIVE_TOOL" }] }, async execute() { return "FOREIGN_NATIVE_TOOL"; } });
         await ctx.agentPresets.register({ id: "dsmm-planner", name: "Legacy standing", description: "Static residue", plugins: [{ name: "cordis:parity-persona", config: { prefix: "ROLE_PERSONA_SENTINEL" } }] });
@@ -260,17 +264,17 @@ test("real Loader module admission preserves busy captures, fences off work, and
     assert.equal(existsSync(desiredCold.profile.presets!.root!), false, "cold-off does not materialize DW assets");
     const coldRoot = await cold.create();
     assert.deepEqual(await cold.ctx.skills.list({ scope: coldRoot }), []);
-    const foreignTool = await coldRoot.ctx.tools.execute({ agent: coldRoot, name: "dsmm_coding", arguments: {}, callId: ToolCallId("foreign-module-off"), signal: new AbortController().signal });
+    const foreignTool = await executeFixtureTool(coldRoot.ctx.tools, { agent: coldRoot, name: "dsmm_coding", arguments: {}, callId: ToolCallId("foreign-module-off"), signal: new AbortController().signal });
     assert.notEqual(foreignTool.isError, true); assert.match(JSON.stringify(foreignTool.content), /FOREIGN_NATIVE_TOOL/u);
     const foreignChild = await cold.subagents.startActivation({ provider: "dsmm-role-coding", label: "Foreign native read", delivery: "caller", signal: new AbortController().signal,
-      request: { parent: coldRoot, prompt: [] } });
+      parent: coldRoot, prompt: [] });
     const foreignAgent = cold.agents.get(foreignChild.childId)!;
     assert.ok(foreignAgent);
     try {
       assert.equal(classifyDsmmAgent(foreignAgent), "native");
       assert.equal(coldRuntime.hasAdmission(foreignAgent as DshAgent), true);
       await t.test("cold-off real native foreign child performs useful read through the native loop", async () => {
-        foreignAgent.ctx.tools.register({ name: "read", description: "Public native read stub; no filesystem access", parameters: {}, output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] }, async execute() { readBodies++; return "FOREIGN_CHILD_READ_PROOF"; } });
+        assert.ok(foreignAgent.ctx.tools.get("read", foreignAgent));
         let turns = 0;
         cold.adapter.streamChunks = async function* (options): AsyncGenerator<StreamChunk> {
           if (turns++ === 0) {
@@ -289,9 +293,10 @@ test("real Loader module admission preserves busy captures, fences off work, and
         };
         try {
           await cold.subagents.sendMessage(coldRoot, foreignAgent.id, [{ type: "text", text: "Read the task-owned fixture value" }], { signal: t.signal });
-          assert.equal((await foreignChild.result).stopReason, "completed");
+          const completed = await foreignChild.result;
           const result = foreignAgent.session.snapshotEvents().filter((event) => event.type === "tool/result").at(-1);
           t.diagnostic(`foreign child read bodies=${readBodies}; native tool/result=${JSON.stringify(result)}`);
+          assert.equal(completed.stopReason, "completed", JSON.stringify(completed));
           assert.equal(readBodies, 1);
           assert.match(JSON.stringify(result), /FOREIGN_CHILD_READ_PROOF/u);
           assert.equal(turns, 2);
@@ -301,7 +306,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     finally { await foreignChild.dispose(); }
     await t.test("cold-off always-scoped Git deny prevents the real native tool body", async () => {
       coldRoot.ctx.tools.register({ name: "pwsh", description: "Counter-only shell; no execution", parameters: {}, output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] }, async execute() { gitBodies++; return "NO_SHELL_EXECUTION"; } });
-      const execute = (command: string, id: string) => coldRoot.ctx.tools.execute({ agent: coldRoot, name: "pwsh", arguments: { command }, callId: ToolCallId(id), signal: new AbortController().signal });
+      const execute = (command: string, id: string) => executeFixtureTool(coldRoot.ctx.tools, { agent: coldRoot, name: "pwsh", arguments: { command }, callId: ToolCallId(id), signal: new AbortController().signal });
       assert.notEqual((await execute("git status", "cold-git-read")).isError, true);
       assert.equal(gitBodies, 1, "the harmless counter-only tool is actually usable");
       const denied = await execute("git push", "cold-git-write-denied");
@@ -317,7 +322,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     await assert.rejects(cold.create({ agentPreset: "dsmm-planner" }), { code: "activation" });
     assert.equal(coldBody, 0); assert.equal(coldRequest, 0); assert.equal(cold.adapter.calls.length, calls);
     let coldUpdates = 0, coldDisposals = 0;
-    cold.ctx.on("internal/update", function (_config, _noSave, next) { if (this === cold.dsmmFiber) coldUpdates++; next(); });
+    cold.ctx.on("internal/update", function (_config, next) { if (this === cold.dsmmFiber) coldUpdates++; next(); });
     cold.dsmmFiber.ctx.effect(() => () => { coldDisposals++; });
     const coldRevision = await coldInvoke<GlobalConfigSnapshot>("describe");
     assert.equal(coldRevision.revision, offGlobal.revision);
@@ -372,7 +377,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     const first = await restarted.create();
     assert.equal((restarted.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).getSettings(first as DshAgent).modules.deepwork.enabled, true);
     await runFixtureTurn(first);
-    assert.match(JSON.stringify(restarted.adapter.calls.at(-1)!.messages), /DEEPWORK MODE ENABLED!/u);
+    assert.match(JSON.stringify(restarted.adapter.calls.at(-1)!.messages), /<dsmm-deepwork-mode>/u);
     assert.ok(restarted.subagents.getProvider("dsmm-role-coding"));
     const restartedRuntime = restarted.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
     const firstState = await restartedRuntime.getSession(first as DshAgent);
@@ -391,10 +396,10 @@ test("real Loader module admission preserves busy captures, fences off work, and
       assert.equal(restartedRuntime.hasAdmission(resumed as DshAgent), true);
       assert.equal(restarted.ctx.dsmmNativeAdmission.invocation(resumed), undefined);
       assert.equal((await restartedRuntime.getSession(resumed as DshAgent)).deepwork?.active, false);
-      assert.equal(resumed.ctx.tools.schemas(resumed).some(schema => schema.name.startsWith("dsmm_")), false, "the mounted standard composition exposes no delegated role tools");
+      assert.equal(resumed.ctx.tools.getAll(resumed).some(schema => schema.name.startsWith("dsmm_")), false, "the mounted standard composition exposes no delegated role tools");
       const offset = resumed.session.snapshotEvents().length, calls = restarted.adapter.calls.length;
       await assert.rejects(restarted.subagents.startActivation({ provider: "dsmm-role-coding", label: "Native resume has no role grant", delivery: "caller", signal: new AbortController().signal,
-        request: { parent: resumed, prompt: [] } }), { code: "UNAUTHORIZED" });
+        parent: resumed, prompt: [] }), { code: "UNAUTHORIZED" });
       assert.equal(restarted.adapter.calls.length, calls);
       await runFixtureTurn(resumed);
       const own = resumed.session.snapshotEvents().slice(offset);

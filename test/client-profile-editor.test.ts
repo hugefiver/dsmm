@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
 import { createContext, runInContext, runInThisContext } from "node:vm";
 import { setImmediate } from "node:timers/promises";
 import test from "node:test";
@@ -23,12 +21,13 @@ import type { DsmmProfilesRemote } from "../src/profile-remote.js";
 import type { ProfileSnapshot, SessionProfileSnapshot, SessionProfileSelectRequest } from "../src/profile-types.js";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
 import { RemoteError } from "@deepseek-ai/dsh-typert-protocol";
-import type { ModelCatalog } from "@deepseek-ai/dsh-api-session-controller";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import type { SessionSelectModelRequest } from "@deepseek-ai/dsh-api-session-controller";
 import type { SessionEventSource } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { SessionEventWindow } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { SessionSnapshot } from "@deepseek-ai/dsh-api-session-controller/client";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { isProfileId } from "../src/profile-remote.ts";
 import { build } from "esbuild";
 import type { EditableChoiceProps } from "../src/client/EditableChoice.js";
@@ -517,7 +516,7 @@ test("native catalog refresh retains exact manual route/effort and only explicit
   const f = fixture();
   await f.controller.refresh(); await f.controller.open("p");
   const catalog: ModelCatalog = { default: { provider: "listed", model: "other" }, routableProviders: ["listed"], groups: [], failures: [] };
-  f.controller.attachCatalog({ modelCatalog: async () => success(catalog) });
+  f.controller.attachCatalog({ catalog: async () => success(catalog) });
   await setImmediate();
   assert.equal(f.controller.store.getSnapshot().editor!.content, content);
   assert.equal(f.controller.store.getSnapshot().dirty, false);
@@ -546,7 +545,7 @@ test("manual medium and fallback routes pass unchanged through save and both pro
     });
     try {
       await f.controller.refresh(); await f.controller.actions.open("p");
-      f.controller.attachCatalog({ modelCatalog: async () => success({ default: { provider: "listed", model: "other" }, routableProviders: ["listed"], groups: [], failures: [] }) });
+      f.controller.attachCatalog({ catalog: async () => success({ default: { provider: "listed", model: "other" }, routableProviders: ["listed"], groups: [], failures: [] }) });
       await setImmediate();
       assert.equal(f.controller.store.getSnapshot().editor!.content, draft);
       f.controller.actions.editPath(["label"], "Manual profile");
@@ -787,7 +786,7 @@ test("the menu presents native readiness as status until its display deadline, t
   const f = fixture({ describeSession: async () => ({ ok: false, error: new RemoteError("dsmm-profiles/refused", "waiting", { code: "unavailable", message: "waiting", field: "sessionId" }) }) });
   const id = SessionId("history-opening");
   const source = createSnapshotStore<SessionSnapshot>({ sessionId: id, running: false, pendingSubmissions: [], subagent: null, removed: false, openState: "open", openError: null,
-    hasMore: false, loadingOlder: false, promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
+    hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
   try {
     await f.controller.refresh(); f.controller.attachSessionSource(id, source); f.controller.setSession(id); await settle(f.controller);
     const waiting = headerMenu(headerTree(component, f.controller));
@@ -915,7 +914,7 @@ test("model-only read also fences newer same-session preset intent before native
   let calls = 0;
   f.controller.attachModelSelector({ selectModel: async (request) => { calls++; return success({ selected: request }); } });
   f.controller.setSession("model-preset-race"); await settle(f.controller);
-  const native = Session.create(SessionId("model-preset-race"));
+  const native = createSession(SessionId("model-preset-race"));
   let window: SessionEventWindow = { entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } };
   let notify = () => {};
   f.controller.attachModelEventSource("model-preset-race", { getSnapshot: () => window, subscribe: (listener) => { notify = listener; return () => {}; } });
@@ -1010,7 +1009,7 @@ test("resident native mode and preset events refresh the menu without loading hi
   let active = false, reads = 0;
   const f = fixture({ describeSession: async (id) => { reads++; return success({ ...session(id), deepwork: { active, explicit: true, locked: false, revision: active ? otherRevision : revision } }); } });
   f.controller.setSession("observed-mode"); await settle(f.controller);
-  const native = Session.create(SessionId("observed-mode"));
+  const native = createSession(SessionId("observed-mode"));
   let window: SessionEventWindow = { entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } };
   let notify = () => {};
   f.controller.attachModelEventSource("observed-mode", { getSnapshot: () => window, subscribe: (listener) => { notify = listener; return () => { notify = () => {}; }; } });
@@ -1032,7 +1031,7 @@ test("mode/preset events during an older in-flight read coalesce one follow-up r
   const mode = (active: boolean) => ({ active, explicit: active, locked: false, revision: active ? otherRevision : revision });
   const f = fixture({ describeSession: async (id) => { reads++; return reads === 1 ? oldRead.promise : success({ ...session(id), deepwork: mode(true) }); } });
   f.controller.setSession("mode-inflight");
-  const native = Session.create(SessionId("mode-inflight"));
+  const native = createSession(SessionId("mode-inflight"));
   let window: SessionEventWindow = { entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } };
   let notify = () => {};
   f.controller.attachModelEventSource("mode-inflight", { getSnapshot: () => window, subscribe: (listener) => { notify = listener; return () => {}; } });
@@ -1146,7 +1145,7 @@ test("a switched view never receives the old session's delayed read or apply res
 test("native catalog withdrawal fences delayed catalog results without rewriting a manual draft", async () => {
   const catalog = deferred<RemoteResult<ModelCatalog>>();
   const f = fixture(); await f.controller.refresh(); await f.controller.open("p");
-  f.controller.attachCatalog({ modelCatalog: async () => catalog.promise });
+  f.controller.attachCatalog({ catalog: async () => catalog.promise });
   f.controller.attachCatalog(null);
   catalog.resolve(success({ default: { provider: "unexpected", model: "unexpected" }, routableProviders: [], groups: [], failures: [] }));
   await setImmediate();
@@ -1230,13 +1229,11 @@ test("new-session page selects the retained native blank's profile and baseline 
 });
 
 async function nativeComposerBlocks(): Promise<ComposerBlocks> {
-  const source = await readFile(join(dirname(sourceRequire.resolve("@deepseek-ai/dsh-client-ui-conversation/package.json")), "lib", "client.js"), "utf8");
-  const start = source.indexOf("//#region lib/types/client/input/blocks.js"), end = source.indexOf("//#endregion", start);
-  assert.ok(start >= 0 && end > start);
-  // Execute the shipped registry with its real native store. This is a
-  // controller seam test, not a substitute for rendering the native composer.
-  const realm = createContext({ _deepseek_ai_dsh_client_store: { createSnapshotStore } });
-  return runInContext(`${source.slice(start, end)}\nnew ComposerBlockRegistry()`, realm) as ComposerBlocks;
+  const compiled = await build({ entryPoints: [sourceRequire.resolve("@deepseek-ai/dsh-client-ui-conversation/src/client/input/blocks.ts")],
+    write: false, platform: "node", format: "cjs" });
+  const module = { exports: {} as { ComposerBlockRegistry: new () => ComposerBlocks } };
+  runInThisContext(`(function(require,module,exports){${compiled.outputFiles[0].text}\n})`)(sourceRequire, module, module.exports);
+  return new module.exports.ComposerBlockRegistry();
 }
 
 test("native composer block is acquired before profile RPC and released only from its exact owned seat", async () => {

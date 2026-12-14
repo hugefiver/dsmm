@@ -73,15 +73,15 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
 
   generation(provider: string): DsmmLlmGeneration {
     const record = this.registrations.get(provider);
-    if (record === undefined) throw new LlmError("Provider registration is not ready", "DSMM_PROVIDER_NOT_READY");
+    if (record === undefined) throw LlmError.fromFailure({ message: "Provider registration is not ready", code: "DSMM_PROVIDER_NOT_READY" });
     const { scope, adapter } = record;
-    if (!(adapter instanceof PiAiAdapter) || scope.fiber.entry?.options.name !== "@deepseek-ai/dsh-llm-pi-ai") throw new LlmError("This provider has no raw executor", "UNSUPPORTED_ROUTE_PARAMETERS");
+    if (!(adapter instanceof PiAiAdapter) || scope.fiber.entry?.options.name !== "@deepseek-ai/dsh-llm-pi-ai") throw LlmError.fromFailure({ message: "This provider has no raw executor", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
     const config = providerConfig(scope);
     if (config === null || typeof config !== "object" || !("providers" in config) || config.providers === null || typeof config.providers !== "object"
-      || !("get" in config.providers) || typeof config.providers.get !== "function") throw new LlmError("Pi-AI live configuration is unavailable", "DSMM_PROVIDER_NOT_READY");
+      || !("get" in config.providers) || typeof config.providers.get !== "function") throw LlmError.fromFailure({ message: "Pi-AI live configuration is unavailable", code: "DSMM_PROVIDER_NOT_READY" });
     const ref = config.providers as ProviderConfig;
     const current = ref.get()[provider];
-    if (current === undefined) throw new LlmError("Pi-AI no longer declares this route", "DSMM_PROVIDER_NOT_READY");
+    if (current === undefined) throw LlmError.fromFailure({ message: "Pi-AI no longer declares this route", code: "DSMM_PROVIDER_NOT_READY" });
     const profile = structuredClone(current);
     const cached = record.generations.get(provider);
     if (cached !== undefined) {

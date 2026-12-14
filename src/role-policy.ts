@@ -4,7 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { SubagentError, delegationDepthOf } from "@deepseek-ai/dsh-subagent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { Context, symbols } from "@deepseek-ai/cordis";
-import type { ToolRestriction, ToolRuntime, ToolDefinition, ToolExecution } from "@deepseek-ai/dsh-tools";
+import type { AgentToolRegistry, ToolRestriction, ToolRuntime, ToolDefinition, ToolExecution } from "@deepseek-ai/dsh-tools";
 import type { DshAgent, DshContext, DshAgentsRegistry } from "./dsh-types.js";
 import { DSMM_ROLES, allowedRoleChildren, isDsmmRoleId } from "./roles.js";
 export { allowedRoleChildren } from "./roles.js";
@@ -17,7 +17,14 @@ import { captureRoleRuntimePolicy } from "./routing-policy.js";
 import type { DeepworkModeController } from "./state.js";
 import { resolveEffectiveDsmmRole, resolveSelectedAgentPreset } from "./session-scope.js";
 import { scopeParentOf } from "./native-scope.js";
+import { ptcExecutionChecks, ptcRoot, stockWrappers } from "./ptc-roots.js";
 import { isNativeModelSelectableDelegationTool, readSessionAllowedSubagentModels } from "./subagent-routing-guidance.js";
+
+// A delegation retains the first live PTC ceiling. Durable filters carry names only.
+const ptcCeilings = new WeakMap<ToolRestriction, {
+  entry: ToolDefinition;
+  definitions: Map<string, { definition: ToolDefinition; execute: ToolDefinition["execute"] }>;
+}>();
 
 export interface DsmmRoleIdentity {
   readonly role?: DsmmRoleId;
@@ -34,7 +41,7 @@ export interface DsmmRoleIdentity {
   readonly independentComposition?: boolean;
 }
 const liveIdentities = new WeakMap<DshAgent, DsmmRoleIdentity>();
-export const READONLY_ROLE_DENIED_TOOLS = ["write", "edit", "bash", "pwsh"] as const;
+export const READONLY_ROLE_DENIED_TOOLS = ["write", "edit", "apply_patch", "bash", "pwsh"] as const;
 const readTools = new Set(["read", "glob", "grep", "read_image", "web_search", "web_fetch", "skill", "load_skill", "structured_output", "send_message", "interrupt_agent", "list_agents", "wait_agent", "list_subagent_models", "team_task_list", "team_task_get", "exit_plan_mode", "ask_user_question", "todo_write", "job_output", "job_list", "job_kill"]);
 const readLsp = new Set(["status", "diagnostics", "goto_definition", "find_references", "find_symbol_related", "symbols", "prepare_rename"]);
 export function roleToolName(role: DsmmRoleId): string { return role.replace(/-/gu, "_"); }
@@ -43,7 +50,10 @@ export function readonlyRoleTool(name: string, settings: DsmmSettings): boolean 
 export function inheritToolFilter(parent?: ToolRestriction, requested?: ToolRestriction): ToolRestriction | undefined {
   if (parent === undefined && requested === undefined) return undefined;
   const allow = parent?.allow === undefined ? requested?.allow : requested?.allow === undefined ? parent.allow : parent.allow.filter(name => requested.allow!.includes(name));
-  return Object.freeze({ ...(allow === undefined ? {} : { allow: Object.freeze([...allow]) }), deny: Object.freeze([...new Set([...parent?.deny ?? [], ...requested?.deny ?? []])]) });
+  const filter = Object.freeze({ ...(allow === undefined ? {} : { allow: Object.freeze([...allow]) }), deny: Object.freeze([...new Set([...parent?.deny ?? [], ...requested?.deny ?? []])]) });
+  const ceiling = (parent && ptcCeilings.get(parent)) ?? (requested && ptcCeilings.get(requested));
+  if (ceiling) ptcCeilings.set(filter, ceiling);
+  return filter;
 }
 export function resolveAdmittedDsmmRole(agent: DshAgent, settings: DsmmSettings, active: boolean): DsmmRoleId | undefined {
   const identity = liveIdentities.get(agent);
@@ -70,6 +80,35 @@ export class DsmmRolePolicy {
   private readonly toolCalls = new WeakMap<object, ToolCall>();
   private readonly toolIdentities = new WeakMap<DshAgent, { realm: object; definitions: Map<string, ToolDefinition> }>();
   private readonly controlledDefinitions = new WeakSet<ToolDefinition>();
+  private readonly bindings = new WeakMap<DshAgent, Set<AgentToolRegistry>>();
+  trackBindings(agent: DshAgent, registry: AgentToolRegistry): () => void {
+    const sources = this.bindings.get(agent) ?? new Set<AgentToolRegistry>();
+    sources.add(registry);
+    this.bindings.set(agent, sources);
+    return () => { sources.delete(registry); };
+  }
+  visibleDefinitions(agent: DshAgent, tools: ToolRuntime): readonly ToolDefinition[] {
+    const entries = tools.getAll(agent as Agent);
+    const entry = entries.find(tool => tool.name === "run_code");
+    if (!entry) return entries;
+    const registry = ptcRoot(entry);
+    if (registry) return [...entries, ...registry.bindings(agent as Agent)];
+    // Stock PTC has no public registry lookup; only project DSMM-owned bindings.
+    return [...entries, ...[...this.bindings.get(agent) ?? []].flatMap(source => source.getAll(agent as Agent))];
+  }
+  private visibleDefinition(agent: DshAgent, tools: ToolRuntime, name: string): ToolDefinition | undefined {
+    const direct = tools.get(name, agent as Agent);
+    if (direct) return direct;
+    const entry = tools.get("run_code", agent as Agent);
+    if (!entry) return undefined;
+    const registry = ptcRoot(entry);
+    if (registry) return registry.bindings(agent as Agent).find(tool => tool.name === name);
+    for (const source of this.bindings.get(agent) ?? []) {
+      const definition = source.get(name, agent as Agent);
+      if (definition) return definition;
+    }
+    return undefined;
+  }
   constructor(private readonly ctx: DshContext, private readonly getSettings: DsmmSettingsGetter, _mode: DeepworkModeController) {}
   private agents(): DshAgentsRegistry { const agents = this.ctx.get?.<DshAgentsRegistry>("agents"); if (!agents) throw new SubagentError("Native registry unavailable", "UNAUTHORIZED"); return agents; }
   assertLive(agent: DshAgent): void { if (!agent.id || this.agents().get(agent.id) !== agent) throw new SubagentError("Exact live Agent required", "UNAUTHORIZED"); }
@@ -183,8 +222,10 @@ export class DsmmRolePolicy {
   captureTools(agent: DshAgent, tools: ToolRuntime, names: readonly string[] = [], reset = false): void {
     const realm: object = Reflect.get(tools, symbols.original) ?? tools, previous = this.toolIdentities.get(agent);
     const definitions = previous === undefined || reset || previous.realm !== realm ? new Map<string, ToolDefinition>() : previous.definitions;
-    for (const schema of tools.schemas(agent as Agent)) if (!previous || reset || previous.realm !== realm || names.includes(schema.name)) {
-      const definition = tools.get(schema.name, agent as Agent)!; definitions.set(schema.name, definition); if (names.includes(schema.name)) this.controlledDefinitions.add(definition);
+    for (const definition of this.visibleDefinitions(agent, tools)) {
+      const controlled = names.includes(definition.name);
+      if (!previous || reset || previous.realm !== realm || controlled) definitions.set(definition.name, definition);
+      if (controlled) this.controlledDefinitions.add(definition);
     }
     this.toolIdentities.set(agent, { realm, definitions });
   }
@@ -193,19 +234,28 @@ export class DsmmRolePolicy {
     const agent = execution.agent; if (!agent) return;
     if (this.toolCalls.has(execution)) return;
     this.assertLive(agent as DshAgent);
-    const agents = agent.ctx.get("agents")!, tools = agent.ctx.get("agentPresets")?.serviceFor(agent, "tools") ?? agent.ctx.get("tools"), definition = tools?.get(execution.name, agent);
+    const agents = agent.ctx.get("agents")!, tools = agent.ctx.get("agentPresets")?.serviceFor(agent, "tools") ?? agent.ctx.get("tools"), definition = execution.definition;
     this.toolCalls.set(execution, { agent, context: agent.ctx, registry: Reflect.get(agents, symbols.original) ?? agents,
       realm: tools === undefined ? undefined : Reflect.get(tools, symbols.original) ?? tools, scopeParent: scopeParentOf(agent),
       owner: this.identity(agent as DshAgent).owner, parentSession: agent.session.header.parentSession,
       name: execution.name, args: execution.arguments, callId: execution.callId, signal: execution.signal,
-      toolFilter: this.visibleToolCeiling(agent as DshAgent),
+      toolFilter: this.visibleToolCeiling(agent as DshAgent, execution.toolStep),
       ...(definition === undefined || !this.controlledDefinitions.has(definition) ? {} : { definition, body: definition.execute, argumentsJson: JSON.stringify(execution.arguments) }) });
   }
   /** Visible native names are a narrowing ceiling, never permission to execute a definition. */
-  visibleToolCeiling(agent: DshAgent): ToolRestriction {
+  visibleToolCeiling(agent: DshAgent, step?: ToolExecution["toolStep"]): ToolRestriction {
     const native = agent.ctx as Context, tools = native.get("agentPresets")?.serviceFor(agent as Agent, "tools") ?? native.get("tools");
     if (!tools) throw new SubagentError("Native tools unavailable", "UNAUTHORIZED");
-    return Object.freeze({ allow: Object.freeze(tools.schemas(agent as Agent).map(tool => tool.name)) });
+    let visible = this.visibleDefinitions(agent, tools);
+    const entry = visible.find(tool => tool.name === "run_code");
+    const registry = entry && ptcRoot(entry);
+    if (registry && step) {
+      const declared = new Set(registry.bindings(agent as Agent, step));
+      visible = visible.filter(tool => tool === entry || declared.has(tool));
+    }
+    const filter = Object.freeze({ allow: Object.freeze(visible.map(tool => tool.name)) });
+    if (entry && registry) ptcCeilings.set(filter, { entry, definitions: new Map(visible.map(definition => [definition.name, { definition, execute: definition.execute }])) });
+    return filter;
   }
   delegationToolFilter(execution: Readonly<ToolExecution>): ToolRestriction {
     this.assertToolExecution(execution);
@@ -224,7 +274,7 @@ export class DsmmRolePolicy {
       || (tools === undefined ? undefined : Reflect.get(tools, symbols.original) ?? tools) !== call.realm || scopeParentOf(agent) !== call.scopeParent
       || agent.session.header.parentSession !== call.parentSession || owner !== call.owner) throw new SubagentError("Tool caller ownership changed", "UNAUTHORIZED");
     if (call.definition && (execution.name !== call.name || execution.arguments !== call.args || execution.callId !== call.callId || JSON.stringify(execution.arguments) !== call.argumentsJson
-      || call.definition.execute !== call.body || tools?.get(call.name, agent) !== call.definition)) throw new SubagentError("Tool invocation changed", "UNAUTHORIZED");
+      || call.definition.execute !== call.body || execution.definition !== call.definition || !tools || this.visibleDefinition(agent, tools, call.name) !== call.definition)) throw new SubagentError("Tool invocation changed", "UNAUTHORIZED");
   }
   beforeToolDecision<T>(operation: () => T): T { return this.executions.exit(operation); }
   duringToolExecution<T>(execution: Readonly<ToolExecution>, operation: () => Promise<T>): Promise<T> { this.assertToolExecution(execution); return this.executions.run(execution, operation); }
@@ -232,7 +282,8 @@ export class DsmmRolePolicy {
   preToolDenial(agent: DshAgent, name: string, tools?: ToolRuntime, execution?: Readonly<ToolExecution>): string | undefined {
     const identity = this.identity(agent), settings = this.getSettings(agent);
     const native = agent.ctx as Context, realm = tools ?? native.get("agentPresets")?.serviceFor(agent as Agent, "tools") ?? native.get("tools");
-    const definition = realm?.get(name, agent as Agent), owned = definition !== undefined && this.controlledDefinitions.has(definition);
+    const definition = execution?.agent === agent ? execution.definition : realm && this.visibleDefinition(agent, realm, name);
+    const owned = definition !== undefined && this.controlledDefinitions.has(definition);
     const target = owned ? roleFromToolName(name) : undefined, merged = owned && ["dsmm_role", "dsmm_category"].includes(name);
     if (tools && (this.readOnly(identity) || target || merged)) {
       const admitted = this.toolIdentities.get(agent);
@@ -243,7 +294,31 @@ export class DsmmRolePolicy {
     const lifetimeOwner = identity.owner ?? identity.parent;
     if (identity.toolFilter && lifetimeOwner && name !== "structured_output") {
       const parent = lifetimeOwner as Agent, parentTools = parent.ctx.get("agentPresets")?.serviceFor(parent, "tools") ?? parent.ctx.get("tools");
-      if (!parentTools?.get(name, parent)) return "Admission owner no longer exposes this capability";
+      const current = parentTools && this.visibleDefinition(parent, parentTools, name);
+      if (!parentTools || !current) return "Admission owner no longer exposes this capability";
+      const ptc = ptcCeilings.get(identity.toolFilter);
+      if (ptc) {
+        const captured = ptc.definitions.get(name);
+        const root = ptcRoot(ptc.entry);
+        if (!root || parentTools.get("run_code", parent) !== ptc.entry || captured?.definition !== current) return "Parent PTC binding changed";
+        if (captured.execute !== current.execute) {
+          const controller = native.get("dsmmPermissionController");
+          if (!controller || !stockWrappers.get(current.execute)?.(controller, current, captured.execute)) return "Parent PTC binding changed";
+        }
+        // Host projections may differ by Agent; dispatchers have exact Agent-local registrations.
+        const sameRoot = name === "run_code" && definition && ptcRoot(definition) === root;
+        const localRole = (target || merged) && this.controlledDefinitions.has(current) && this.toolIdentities.get(agent)?.definitions.get(name) === definition;
+        if (definition !== current && !sameRoot && !localRole) return "Execution does not match inherited PTC binding";
+        if (execution?.agent === agent && !ptcExecutionChecks.has(execution)) {
+          // A managed approval may outlive the last native dispatch guard.
+          ptcExecutionChecks.set(execution, () => {
+            const live = parent.ctx.get("agentPresets")?.serviceFor(parent, "tools") ?? parent.ctx.get("tools");
+            return live?.get("run_code", parent) === ptc.entry && ptcRoot(ptc.entry) === root
+              && this.visibleDefinition(parent, live, name) === current
+              && realm !== undefined && this.visibleDefinition(agent, realm, name) === definition;
+          });
+        }
+      }
       const denied = this.preToolDenial(lifetimeOwner, name, undefined, execution);
       if (denied) return denied;
     }
@@ -263,17 +338,8 @@ export class DsmmRolePolicy {
       && isNativeModelSelectableDelegationTool(definition)
       && !definition.description.includes("This backend does not accept follow-up messages.")
       && readSessionAllowedSubagentModels(native, agent.session) !== undefined) {
-      const subagents = native.get("subagents") as ({ list?: () => string[]; getProvider?: (name: string) => { prepareContinuable?: unknown } | undefined }) | undefined;
-      const hasLocalContinuableNativeProvider = subagents === undefined
-        ? true
-        : typeof subagents.list === "function"
-          ? subagents.list().some(providerName => {
-            if (providerName.startsWith("dsmm:")) return false;
-            const provider = subagents.getProvider?.(providerName);
-            return provider !== undefined && typeof provider.prepareContinuable === "function";
-          })
-          : typeof subagents.getProvider?.("spawn")?.prepareContinuable === "function";
-      allowOrchestratorNativeSubagent = hasLocalContinuableNativeProvider;
+      const subagents = native.get("subagents");
+      allowOrchestratorNativeSubagent = subagents?.getProvider("spawn")?.continuable === true;
     }
     if (identity.role && ["subagent", "spawn", "fork"].includes(name) && !allowOrchestratorNativeSubagent) return "Use admitted DSMM role tools";
     return undefined;

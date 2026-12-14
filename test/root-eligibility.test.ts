@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { parseGlobalConfig } from "../src/deployment-config.ts";
 import { DSMM_CONFIG_SCHEMA, deploymentEditorSchema, isRootRoleEnabled, resolveConfig } from "../src/settings.ts";
-import { nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixture.ts";
 
 test("the dispatcher is the only selectable standing root; the retired planner-root switch fails closed", () => {
   const config = resolveConfig(DSMM_CONFIG_SCHEMA({}));
@@ -30,7 +30,7 @@ test("the selection roster exposes only the dispatcher while other roles stay mo
     assert.equal(f.adapter.calls.length, 0);
     assert.deepEqual(f.agents.list(), []);
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
-    const result = await root.ctx.tools.execute({ agent: root, name: "dsmm_planner", callId: ToolCallId("delegated-planner"),
+    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_planner", callId: ToolCallId("delegated-planner"),
       arguments: { description: "Bounded native plan", prompt: "Return the useful local plan" }, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.match(JSON.stringify(result), /fixture complete/);
@@ -45,13 +45,13 @@ test("blank preset switches to non-dispatcher roles fail closed and keep the adm
     const root = await f.create();
     await presets.select(root, "dsmm-orchestrator");
     await f.ctx.get("dsmmNativeAdmission")!.ensure(root);
-    const useful = await root.ctx.tools.execute({ agent: root, name: "dsmm_code_search", callId: ToolCallId("admitted-utility"),
+    const useful = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_code_search", callId: ToolCallId("admitted-utility"),
       arguments: { description: "Admitted utility", prompt: "Return the useful local result" }, signal: new AbortController().signal });
     assert.equal(useful.isError, false, JSON.stringify(useful));
     // Delegation roles are not registered presets; a switch to one is refused
     // by the native registry and the admitted composition keeps executing.
     await assert.rejects(presets.select(root, "dsmm-planner"), /not-found|Unknown agent preset/u);
-    const still = await root.ctx.tools.execute({ agent: root, name: "dsmm_code_search", callId: ToolCallId("refused-utility"),
+    const still = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_code_search", callId: ToolCallId("refused-utility"),
       arguments: { description: "Kept composition", prompt: "Return the useful local result" }, signal: new AbortController().signal });
     assert.equal(still.isError, false, JSON.stringify(still));
     assert.equal(f.adapter.calls.length, 2);

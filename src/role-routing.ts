@@ -61,6 +61,11 @@ function nonManualSelections(agent: DshAgent, events: readonly DshSessionEvent[]
     if (route !== undefined) selected.set(Number(event.seq), route);
   }
   const result = new Set(selfModelSelectionSeqs.get(agent));
+  // RC1 appends the initial child route immediately after its descriptor, even before DSMM is installed.
+  if (agent.session.header?.origin === "subagent") {
+    const descriptor = events.find(event => event.type === "subagent/descriptor");
+    if (typeof descriptor?.seq === "number") result.add(descriptor.seq + 1);
+  }
   for (const event of events) {
     const association = readModelSelectionRecord(event);
     const route = association === undefined ? undefined : selected.get(association.selectionSeq);
@@ -193,7 +198,7 @@ export async function selectInitialModelRouteChoice(llm: DshLlmRuntime, candidat
       const call = modelRouteToCall(proposal);
       const prepared = resolver === undefined ? await llm.resolveCallConfig!(call, signal) : await resolver.resolveRoute(proposal, signal);
       assertCurrent?.();
-      if (resolver === undefined && call.customParameters !== undefined) throw new LlmError("Raw route parameters require their declared Host provider owner", "UNSUPPORTED_ROUTE_PARAMETERS");
+      if (resolver === undefined && call.customParameters !== undefined) throw LlmError.fromFailure({ message: "Raw route parameters require their declared Host provider owner", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
       signal?.throwIfAborted();
       const effective = canonicalRoute(prepared);
       if (!sameModelRoute(proposal, effective)) throw new LlmError("Provider resolved another model during route admission", "INVALID_ADAPTER");

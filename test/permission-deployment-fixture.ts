@@ -10,10 +10,14 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent, AgentHandle } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmRuntime } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
+import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import * as NativeToolRegistry from "@deepseek-ai/dsh-tool-registry-native";
 import { DsmmDeploymentConfig } from "../src/deployment-config.ts";
 import { DSMM_NATIVE_CONFIG_SCHEMA } from "../src/settings.ts";
 import type { DsmmPluginConfig } from "../src/settings.ts";
@@ -21,6 +25,8 @@ import type { DshContext } from "../src/dsh-types.ts";
 import * as ManagedSettings from "../src/managed-settings.ts";
 
 const require = createRequire(import.meta.url), preset = createRequire(require.resolve("@deepseek-ai/dsh-agent-preset-registry")), settings = createRequire(preset.resolve("@deepseek-ai/dsh-settings"));
+const { default: FileSystem } = require("@deepseek-ai/dsh-fs-local");
+const { default: WorkingDirectory } = require("@deepseek-ai/dsh-working-directory");
 const { Loader } = preset("@deepseek-ai/cordis-plugin-loader"), { ConfigEditor } = settings("@deepseek-ai/dsh-config-editor");
 const { mountRootInclude, loadProfileDirectory, readProfilePatches, composeEntries } = preset("@deepseek-ai/dsh-app-boot");
 
@@ -55,10 +61,11 @@ export function nativeConfigRun(_options: { managedPermissionSettings?: boolean 
     const dir = join(root, name), base = join(dir, "cordis.json"), patchPath = join(dir, "cordis.patch.yml");
     if (!reopen) { mkdirSync(dir); writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "owned-permission-deployment", private: true, dependencies: {}, dsh: { profile: { bundles: [] } } })); writeFileSync(base, "[]\n"); writeFileSync(patchPath, JSON.stringify([{ insert: [{ id: "dsmm", name: "cordis:owned-permission-deployment", config: override }] }])); }
     const loaded = loadProfileDirectory("dsh", dir, preset.resolve("@deepseek-ai/dsh-app-boot")), ctx = new Context(), handles: AgentHandle[] = [];
-    const profileContext = { ...loaded, home, installAnchor: preset.resolve("@deepseek-ai/dsh-app-boot"), overlays: [], startedBundles: [] };
+    const profileContext = { ...loaded, home, installAnchor: preset.resolve("@deepseek-ai/dsh-app-boot"), overlayPaths: [], startedBundles: [] };
     try {
       ctx.provide("profileContext", profileContext);
-      for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime, { mode: "native" }], [AgentLoop, {}], [Loader]] as const) await ctx.plugin(plugin as never, config as never).await();
+      for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime], [NativeToolRegistry],
+        [FileSystem, { cwd: root }], [WorkingDirectory, { defaultDirectory: root }], [SubagentRuntime, {}], [AgentLoop, {}], [Loader]] as const) await ctx.plugin(plugin as never, config as never).await();
       let deployment!: DsmmDeploymentConfig;
       ctx.loader.builtins["owned-permission-deployment"] = { Config: DSMM_NATIVE_CONFIG_SCHEMA, apply(scope: Context, config: DsmmPluginConfig) { deployment = new DsmmDeploymentConfig(scope as unknown as DshContext, config); } };
       await mountRootInclude(ctx, base, readProfilePatches("dsh", ctx.get("profileContext"))); await ctx.loader.await();
@@ -69,7 +76,7 @@ export function nativeConfigRun(_options: { managedPermissionSettings?: boolean 
       const profile = { ctx, entry, fiber, deployment, settings: forms,
         descriptor() { const value = forms.describe().find(row => row.ns === entry.options.id); assert.ok(value); return value; },
         persistedConfig(): DsmmPluginConfig { const patches = readProfilePatches("dsh", profileContext); return composeEntries([patches]).find((row: { id: string }) => row.id === "dsmm").config as DsmmPluginConfig; },
-        async create(parent?: Agent) { const handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()), ...parent === undefined ? {} : { parentAgent: parent }, meta: { cwd: root }, agentOptions: { provider: "unused-local", model: "unused-local" } }); handles.push(handle); return handle.agent; },
+        async create(parent?: Agent) { const handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()), meta: { cwd: root, ...parent === undefined ? {} : { parentSession: parent.id, origin: "subagent" } }, agentOptions: { provider: "unused-local", model: "unused-local" } }); handles.push(handle); return handle.agent; },
         assertLive() { assert.equal(fiber.uid, uid); assert.equal(fiber.state, 2); },
         async dispose() { if (disposed) return; disposed = true; for (const handle of [...handles].reverse()) await handle.dispose(); await ctx.fiber.dispose(); },
       };

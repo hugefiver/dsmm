@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { modelRouteFromCall, modelRouteFromHeader, modelRouteToCall, projectModelRouteParameters, withRouteEffort } from "../src/role-llm.ts";
 import { applyModelRoute, captureSetupModelSelections, latestNativeModelSelection, orderedModelRoutes, liveRolePolicyIdentity, pinRoleRoute, roleRouteLock, persistedRoleRoute, selectInitialModelRouteChoice, selectModelRouteForNextStep } from "../src/role-routing.ts";
-import type { DshAgent, DshModelSelection } from "../src/dsh-types.ts";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import type { DshAgent } from "../src/dsh-types.ts";
+import type { ModelSelection } from "@deepseek-ai/dsh-agent";
+import { pluginRecordOf } from "@deepseek-ai/dsh-session-store";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { resolveConfig, resolveDeployment, validateSparseConfig, validateDeploymentPath, DSMM_NATIVE_CONFIG_SCHEMA } from "../src/settings.ts";
 import { resolveProfileSettings, parseProfileDocument } from "../src/profiles.ts";
 import { configuredModelParameterPolicy } from "../src/model-parameter-policy.ts";
@@ -89,11 +92,12 @@ test("native call envelopes round-trip original route names and detached JSON pr
 test("fallback replacement retains only its own full parameters without mutating the primary", () => {
   const call = modelRouteToCall({ ...primary, maxTokens: 64 });
   const original = structuredClone(call);
-  for (const fallback of [
-    { provider: primary.provider, model: primary.model, reasoningEffort: primary.reasoningEffort,
+  const fallbacks: ModelRouteJson[] = [
+    { provider: primary.provider, model: primary.model, reasoningEffort: "medium",
       temperature: 0.8, stop: ["NEW"], fallback_only: true },
     { provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "high", fallback_only: null },
-  ]) {
+  ];
+  for (const fallback of fallbacks) {
     assert.deepEqual(modelRouteFromCall(applyModelRoute(call, fallback)), fallback);
     assert.deepEqual(call, original);
   }
@@ -153,63 +157,63 @@ test("historical policy markers cannot authorize a current persisted route and r
 });
 
 test("DSMM selection associations survive reload without claiming a same-value native event", () => {
-  const route: DshModelSelection = { provider: "fixture", model: "owned" };
-  const session = Session.create(SessionId("selection-association"));
-  let current: DshModelSelection | undefined;
+  const route: ModelSelection = { provider: "fixture", model: "owned" };
+  const session = createSession(SessionId("selection-association"));
+  let current: ModelSelection | undefined;
   const agent = { session, model: {
     current: () => current === undefined ? undefined : { ...current },
-    select(selection: DshModelSelection) {
+    select(selection: ModelSelection) {
       if (current?.provider === selection.provider && current.model === selection.model && current.reasoningEffort === selection.reasoningEffort) return;
       current = { ...selection }; session.append("model/selection", { ...selection });
     },
   } } as unknown as DshAgent;
   selectModelRouteForNextStep(agent, route);
   assert.equal(latestNativeModelSelection(agent), undefined);
-  assert.ok(session.snapshotEvents().some(event => event.type === "plugin:dsmm/model-selection"));
+  assert.ok(session.snapshotEvents().some(event => pluginRecordOf(event)?.type === "plugin:dsmm/model-selection"));
 
-  const reloaded = Session.create(session.id, JSON.parse(JSON.stringify(session.snapshotEvents())), session.header, session.inheritedEventCount);
+  const reloaded = createSession(session.id, JSON.parse(JSON.stringify(session.snapshotEvents())), session.header, session.inheritedEventCount);
   const resumed = { session: reloaded } as unknown as DshAgent;
   assert.equal(latestNativeModelSelection(resumed), undefined);
   reloaded.append("model/selection", { provider: "fixture", model: "manual" });
   assert.deepEqual(latestNativeModelSelection(resumed)?.route, { provider: "fixture", model: "manual" });
 
-  const same = Session.create(SessionId("same-value-native-selection"));
+  const same = createSession(SessionId("same-value-native-selection"));
   same.append("model/selection", route);
   const sameAgent = { session: same, model: { current: () => ({ ...route }), select() {} } } as unknown as DshAgent;
   selectModelRouteForNextStep(sameAgent, route);
   assert.deepEqual(latestNativeModelSelection(sameAgent)?.route, route);
-  assert.equal(same.snapshotEvents().some(event => event.type === "plugin:dsmm/model-selection"), false);
+  assert.equal(same.snapshotEvents().some(event => pluginRecordOf(event)?.type === "plugin:dsmm/model-selection"), false);
 });
 
 test("child setup associations survive consecutive cold objects while preserving historical and later native intent", () => {
-  const fresh = Session.create(SessionId("setup-selection-source"));
-  const session = Session.create(fresh.id, [], { ...fresh.header, origin: "subagent" });
+  const fresh = createSession(SessionId("setup-selection-source"));
+  const session = createSession(fresh.id, [], { ...fresh.header, origin: "subagent" });
   const historical = session.append("model/selection", { provider: "fixture", model: "historical-manual" });
   const firstSetup = session.append("model/selection", { provider: "fixture", model: "setup-reconstruction-1" });
   const fixedModel = { current: () => undefined, select() {} };
   captureSetupModelSelections({ session, model: fixedModel } as unknown as DshAgent, Number(historical.seq));
 
-  const coldOnce = Session.create(session.id, JSON.parse(JSON.stringify(session.snapshotEvents())), session.header, session.inheritedEventCount);
+  const coldOnce = createSession(session.id, JSON.parse(JSON.stringify(session.snapshotEvents())), session.header, session.inheritedEventCount);
   assert.deepEqual(latestNativeModelSelection({ session: coldOnce } as unknown as DshAgent)?.route,
     { provider: "fixture", model: "historical-manual" });
   coldOnce.append("model/selection", { provider: "fixture", model: "setup-reconstruction-2" });
   captureSetupModelSelections({ session: coldOnce, model: fixedModel } as unknown as DshAgent, Number(firstSetup.seq));
 
-  const coldTwice = Session.create(coldOnce.id, JSON.parse(JSON.stringify(coldOnce.snapshotEvents())), coldOnce.header, coldOnce.inheritedEventCount);
+  const coldTwice = createSession(coldOnce.id, JSON.parse(JSON.stringify(coldOnce.snapshotEvents())), coldOnce.header, coldOnce.inheritedEventCount);
   const twiceAgent = { session: coldTwice } as unknown as DshAgent;
   assert.deepEqual(latestNativeModelSelection(twiceAgent)?.route, { provider: "fixture", model: "historical-manual" });
   coldTwice.append("model/selection", { provider: "fixture", model: "resident-manual" });
   assert.deepEqual(latestNativeModelSelection(twiceAgent)?.route, { provider: "fixture", model: "resident-manual" });
 
-  const legacyFresh = Session.create(SessionId("setup-selection-legacy-child"));
-  const legacyChild = Session.create(legacyFresh.id, [], { ...legacyFresh.header, origin: "subagent" });
+  const legacyFresh = createSession(SessionId("setup-selection-legacy-child"));
+  const legacyChild = createSession(legacyFresh.id, [], { ...legacyFresh.header, origin: "subagent" });
   legacyChild.append("model/selection", { provider: "fixture", model: "explicit-setup-manual" });
   const legacyAgent = { session: legacyChild } as unknown as DshAgent;
   captureSetupModelSelections(legacyAgent, -1);
   assert.deepEqual(latestNativeModelSelection(legacyAgent)?.route, { provider: "fixture", model: "explicit-setup-manual" });
-  assert.equal(legacyChild.snapshotEvents().some(event => event.type === "plugin:dsmm/model-selection"), false);
+  assert.equal(legacyChild.snapshotEvents().some(event => pluginRecordOf(event)?.type === "plugin:dsmm/model-selection"), false);
 
-  const root = Session.create(SessionId("setup-selection-native-root"));
+  const root = createSession(SessionId("setup-selection-native-root"));
   const rootAgent = { session: root } as unknown as DshAgent;
   root.append("model/selection", { provider: "fixture", model: "native-root" });
   captureSetupModelSelections(rootAgent, -1);

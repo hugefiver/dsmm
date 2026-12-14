@@ -6,7 +6,7 @@ DSMM recovery runs inside the native DSH request loop. See [Host compatibility](
 
 Each role may use `startup-lock` (default) or explicit `rate-limit-fallback`. `runtimePolicy` supplies inherited defaults; role `strategy` / `rateLimit` overrides only explicit fields. Profiles contain no native accounts or credentials.
 
-Child preparation and eligible configured-root preparation admit the primary or first resolvable configured candidate in order without a sacrificial completion. A catalog isn't an authentication/network-health check. `startup-lock` retains the admitted route for bounded safe rate-limit retries. `rate-limit-fallback` may advance its ordered chain after the configured threshold. Success resets consecutive counts, duplicate failure delivery doesn't count twice, and exhausted chains don't wrap.
+Child preparation and eligible configured-root preparation admit the primary or first resolvable configured candidate in order without a sacrificial completion. A catalog isn't an authentication/network-health check. DSH 0.3.0-rc.1 fixes the route before each step. Both `startup-lock` and `rate-limit-fallback` can retry on that same route within the configured limits. Candidate selection happens before the step, not during a retry. Success resets consecutive counts, duplicate failure delivery doesn't count twice, and exhausted chains don't wrap.
 
 With the default deployment policy `rootModelPolicy: "native"`, root model and effort remain native-owned even without an explicit selection event. Role/global primaries and fallback chains do not implicitly replace that route. Under explicit `configured` policy, eligible admitted roots use role primary/fallback routing and the same bounded recovery rules. This does not depend on a TUI management service being present. **Use profile model** remains an explicit native selection action, not a retry or overlay Apply. A role child's own native selection is resolved before configured-primary preflight when it resumes; its historical descriptor default does not replace that selection.
 
@@ -19,7 +19,7 @@ With the default deployment policy `rootModelPolicy: "native"`, root model and e
 | `switchAfterRateLimits` | 3 | 1 to 10 |
 | `maxSwitches` | 2 | 0 to 10 |
 
-`maxRetries` limits same-route retries after the first request; `switchAfterRateLimits` counts the first distinct failure. Before the switch threshold, exhausted retry budget ends recovery. A permitted switch uses the separate switch budget; when the Host forbids same-step switching, recovery remains on the current route and obeys `maxRetries`. Invalid values refuse instead of becoming different defaults.
+`maxRetries` limits retries after the first request. The configuration still accepts `switchAfterRateLimits` and `maxSwitches`, but neither enables a same-step switch on RC1. Out-of-range values are rejected.
 
 `roleRouting.<role>.fallbackRoutes` owns its full route/parameter sets. Explicit `[]` suppresses inherited alternatives; omission inherits `runtimeRecovery.fallbackRoutes`. A fallback doesn't inherit primary-only parameters. Omitted effort clears stale explicit effort.
 

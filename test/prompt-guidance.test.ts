@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Context, getTraceable } from "@deepseek-ai/cordis";
 import { createScope } from "@deepseek-ai/dsh-scope";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { defineTool, ToolRuntime } from "@deepseek-ai/dsh-tools";
+import { NativeToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 import type { DsmmPromptObservation } from "../src/prompts.js";
 import type { DsmmRoleAvailabilityState } from "../src/profile-types.js";
 import "./prompt-source-loader.mjs";
@@ -14,6 +17,16 @@ const { registerAgentPromptScope } = await import("../src/agent-prompt-scope.ts"
 const { DeepworkModeController } = await import("../src/state.ts");
 const { DSMM_LOCALES, resolveConfig, freezeSettings } = await import("../src/settings.ts");
 const { callableRoleInventory } = await import("../src/role-subagents.ts");
+
+async function installPrompt(ctx: Context, withTools = false) {
+  await ctx.plugin(PersistedSessionDataService).await();
+  await ctx.plugin(SessionProjectionRegistry).await();
+  await ctx.plugin(SystemPrompt, {}).await();
+  if (withTools) {
+    await ctx.plugin(ToolRuntime).await();
+    ctx.tools.setRoot(new NativeToolRegistry());
+  }
+}
 
 function block(text: string, name: string): unknown {
   const open = `<${name}>\n`, close = `\n</${name}>`;
@@ -32,7 +45,7 @@ const available = (id: DsmmRoleAvailabilityState["id"], admitted: boolean): Dsmm
 for (const topology of ["per-role", "parameterized"] as const) test(`native prompt projects only observed ${topology} schemas, admitted enums and captured configured levels`, async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await(); await ctx.plugin(ToolRuntime, { mode: "native" }).await();
+    await installPrompt(ctx, true);
     const settings = freezeSettings(resolveConfig({ subagents: { toolTopology: topology, allowRouteOverride: true }, roleRouting: {
       "dsmm-reviewer": { levels: { low: { reasoningEffort: "low" }, max: { provider: "fixture", model: "review-max" } } },
       "dsmm-coding": { levels: { high: { provider: "fixture", model: "coding-high" } } }
@@ -47,7 +60,7 @@ for (const topology of ["per-role", "parameterized"] as const) test(`native prom
         level: { type: "string", enum: ["normal", "low", "high", "max"] }, route: { type: "json" }, run_in_background: { type: "boolean" }
       }, output: { schema: { type: "json" }, render() { return []; } }, async execute() { return null; } }));
     }
-    const observation: DsmmPromptObservation = { scope: "root", delegation: inventory, tools: ctx.tools.schemas(),
+    const observation: DsmmPromptObservation = { scope: "root", delegation: inventory, tools: ctx.tools.getAll(),
       roleAvailability: [available("dsmm-reviewer", true), available("dsmm-planner", true), available("dsmm-coding", false)] };
     ctx.systemPrompt.section({ name: "fixture:guidance", order: 49, interpolate: false, text: () => buildDsmmAgentGuidance(settings, observation) });
     const projected = block(renderPrompt(await ctx.systemPrompt.assemble()), "dsmm-admitted-delegation") as Inventory;
@@ -68,7 +81,7 @@ for (const topology of ["per-role", "parameterized"] as const) test(`native prom
 test("every role/category persona loads language priority; native exact-scope guidance retains captured root/child locale with common off", async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await();
+    await installPrompt(ctx);
     const root = {}, child = {}, foreign = {};
     const rootScope = createScope(ctx, root), childScope = createScope(ctx, child);
     let rootSettings = freezeSettings(resolveConfig({ locale: "de" }));
@@ -103,11 +116,11 @@ test("every role/category persona loads language priority; native exact-scope gu
 test("lifecycle guidance separates observed SDK controls from managed startup binding and unconnected user RPCs", async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await(); await ctx.plugin(ToolRuntime, { mode: "native" }).await();
+    await installPrompt(ctx, true);
     for (const name of ["send_message", "interrupt_agent", "job_list", "dsmm_children"]) ctx.tools.register(defineTool({ name, description: "Native control fixture",
       parameters: { child_id: { type: "string" } }, output: { schema: { type: "json" }, render() { return []; } }, async execute() { return null; } }));
     const settings = resolveConfig({ subagents: { enableRunInBackground: true, backgroundMode: "continuable" } });
-    let observed: DsmmPromptObservation = { scope: "root", delegation: [], tools: ctx.tools.schemas(),
+    let observed: DsmmPromptObservation = { scope: "root", delegation: [], tools: ctx.tools.getAll(),
       runtimeAdmission: { binding: "stock", deliveryFenceReady: false, restartRequired: true, reason: "authority-not-ready" },
       capabilities: { continuable: true, nativeChildDelivery: true } };
     ctx.systemPrompt.section({ name: "fixture:lifecycle", order: 49, interpolate: false, text: () => buildDsmmAgentGuidance(settings, observed) });
@@ -152,7 +165,7 @@ test("model-facing DTO projection removes extra secret fields at every nested ob
   const ctx = new Context();
   const secret = "DSMM_PROMPT_SECRET_SENTINEL_72b941";
   try {
-    await ctx.plugin(SystemPrompt, {}).await();
+    await installPrompt(ctx);
     const settings = resolveConfig();
     const runtime = { binding: "stock" as const, deliveryFenceReady: true, restartRequired: false };
     const invocation = { routeKind: "actual" as const, view: { role: "dsmm-reviewer" as const, label: "Useful review", level: "high" as const,
@@ -178,11 +191,11 @@ test("model-facing DTO projection removes extra secret fields at every nested ob
 test("existing child delivery needs its own observation even with native send_message, ready binding and a wired browser surface", async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await(); await ctx.plugin(ToolRuntime, { mode: "native" }).await();
+    await installPrompt(ctx, true);
     ctx.tools.register(defineTool({ name: "send_message", description: "Native message fixture", parameters: { child_id: { type: "string" } },
       output: { schema: { type: "json" }, render() { return []; } }, async execute() { return null; } }));
     const settings = resolveConfig({ subagents: { enableRunInBackground: true, backgroundMode: "continuable" } });
-    let observed: DsmmPromptObservation = { scope: "child", delegation: [], tools: ctx.tools.schemas(),
+    let observed: DsmmPromptObservation = { scope: "child", delegation: [], tools: ctx.tools.getAll(),
       runtimeAdmission: { binding: "stock", deliveryFenceReady: true, restartRequired: false },
       capabilities: { continuable: false, nativeBrowserPrompt: { surface: "subagents.prompt" } } };
     ctx.systemPrompt.section({ name: "fixture:existing-delivery", order: 49, interpolate: false, text: () => buildDsmmAgentGuidance(settings, observed) });
@@ -215,9 +228,8 @@ test("existing child delivery needs its own observation even with native send_me
 test("dsmm:child-reporting mounts after dsmm:deepwork for both role and non-role children with send_message, never for roots or children without send_message", async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await();
-    await ctx.plugin(ToolRuntime, { mode: "native" }).await();
-    const controller = new DeepworkModeController();
+    await installPrompt(ctx, true);
+    const controller = new DeepworkModeController({});
     const settings = freezeSettings(resolveConfig({ promptOrder: 50 }));
     const getSettings = () => settings;
     const rootAgent = { id: "root-1" } as unknown as import("../src/dsh-types.js").DshAgent;
@@ -240,19 +252,17 @@ test("dsmm:child-reporting mounts after dsmm:deepwork for both role and non-role
     registerAgentPromptScope(roleChildScope.ctx, controller, getSettings, policy, roleChild);
     registerAgentPromptScope(nativeChildScope.ctx, controller, getSettings, policy, nativeChild);
 
-    const assembleFor = async (agent: object, exposedTools: readonly string[]) => {
-      const toolSet = { view: () => new Map(exposedTools.map(name => [name, {}])) };
-      return ctx.systemPrompt.assemble({ scope: agent, toolSet } as Parameters<typeof ctx.systemPrompt.assemble>[0]);
-    };
-
-    const rootPrompt = await assembleFor(rootAgent, ["send_message"]);
-    assert.equal(rootPrompt.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
-
-    const noToolChild = await assembleFor(nativeChild, ["read"]);
+    const assembleFor = (scope: object) => ctx.systemPrompt.assemble({ scope });
+    const noToolChild = await assembleFor(nativeChild);
     assert.equal(noToolChild.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
 
+    ctx.tools.register(defineTool({ name: "send_message", description: "Native message fixture", parameters: { child_id: { type: "string" } },
+      output: { schema: { type: "json" }, render() { return []; } }, async execute() { return null; } }));
+    const rootPrompt = await assembleFor(rootAgent);
+    assert.equal(rootPrompt.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
+
     for (const child of [roleChild, nativeChild]) {
-      const assembled = await assembleFor(child, ["read", "send_message"]);
+      const assembled = await assembleFor(child);
       const deepworkIndex = assembled.sections.findIndex(s => s.name === "dsmm:deepwork");
       const reportingIndex = assembled.sections.findIndex(s => s.name === "dsmm:child-reporting");
       assert.ok(reportingIndex > deepworkIndex && deepworkIndex >= 0, "dsmm:child-reporting must follow dsmm:deepwork");
@@ -260,7 +270,7 @@ test("dsmm:child-reporting mounts after dsmm:deepwork for both role and non-role
     }
 
     await nativeChildScope.dispose();
-    const afterDispose = await assembleFor(nativeChild, ["send_message"]);
+    const afterDispose = await assembleFor(nativeChild);
     assert.equal(afterDispose.sections.some(s => s.name === "dsmm:child-reporting" && s.text.length > 0), false);
   } finally { await ctx.fiber.dispose(); }
 });

@@ -3,11 +3,9 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-const entry = process.env.DSMM_TEST_DSH_ENTRY;
+const entry = process.env.DSMM_TEST_DSH_ENTRY ?? fileURLToPath(import.meta.url);
 
-test("rc.1 Fake-IP adapter enforces local denies before native dispatch", {
-  skip: entry === undefined ? "requires an explicit installed DSH rc.1 anchor" : false,
-}, t => {
+test("rc.1 Fake-IP adapter enforces local denies before native dispatch", t => {
   const env: NodeJS.ProcessEnv = { ...process.env, DSMM_TEST_DSH_ENTRY: entry };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, [

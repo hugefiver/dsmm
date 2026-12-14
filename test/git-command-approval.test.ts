@@ -16,7 +16,7 @@ import type { DshContext } from "../src/dsh-types.ts";
 import { importPermissionRules } from "../src/permission-rules.ts";
 import { CommandApprovals } from "../src/command-approval.ts";
 import { installCorePermissions } from "../src/core-permissions.ts";
-import { deferred, permissionFixture } from "./permission-fixture.ts";
+import { deferred, executePermissionTool, permissionFixture } from "./permission-fixture.ts";
 import { nativeConfigRun } from "./permission-deployment-fixture.ts";
 import type { PermissionFixture } from "./permission-fixture.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
@@ -104,6 +104,24 @@ test("Git memory binds literal target context, cwd, action and definition while 
     assert.equal((await f.execute("git -C one commit -m fifth")).isError, false); assert.equal(f.nativeAnswers(), 6);
     const child = await f.create(f.root);
     assert.equal((await f.execute("git -C one commit -m child", {}, undefined, undefined, child)).isError, false); assert.equal(f.nativeAnswers(), 7);
+  } finally { await f.dispose(); }
+});
+
+test("session moves isolate Git rule memory and invalidate pending approvals", async () => {
+  const f = await permissionFixture(2000, { settings: { enabled: false } });
+  try {
+    await stock(f); safety(f);
+    const run = (workdir?: string) => f.execute("git add file", { workdir });
+    assert.equal((await run()).isError, false);
+    const cwd = await f.ctx.workingDirectory.set(f.root, "src");
+    assert.equal((await run()).isError, false); assert.equal(f.nativeAnswers(), 2);
+    assert.equal(f.requests.at(-1)!.reason?.includes(cwd), true);
+    assert.equal((await run(".")).isError, false); assert.equal(f.nativeAnswers(), 2);
+    f.setAnswer(async () => { await f.ctx.workingDirectory.set(f.root, process.cwd()); return "allowed-once"; });
+    const commit = () => f.execute("git commit -m counted", { workdir: undefined });
+    assert.equal((await commit()).isError, true); assert.equal(f.starts(), 3);
+    f.setAnswer(undefined); await f.ctx.workingDirectory.set(f.root, cwd);
+    assert.equal((await commit()).isError, false); assert.equal(f.nativeAnswers(), 4);
   } finally { await f.dispose(); }
 });
 
@@ -238,7 +256,6 @@ test("real Core source revocation invalidates Git memory across A-B-A native con
         return "allowed-once";
       }, { global: true });
       ctx.provide("shellEnv", { collect() { return {}; } });
-      ctx.provide("workingDirectory", { async ensure() { return run.root; } });
       ctx.provide("sandboxPolicy", { resolve() { return { mode: "workspace-write", workspaceRoot: run.root }; } });
       ctx.provide("shell", { sandboxMode: "workspace-write", resolve(request: Record<string, unknown>) { return { timeoutMs: 1000, ...request }; },
         async execute(spec: Record<string, unknown>) { (spec.signal as AbortSignal).throwIfAborted(); starts++; return {
@@ -255,7 +272,7 @@ test("real Core source revocation invalidates Git memory across A-B-A native con
       registerSafetyGuards(ctx as unknown as DshContext, new DeepworkModeController(ctx as unknown as DshContext), () => settings, undefined, memory);
       await ctx.plugin(NativePwsh, { enableRunInBackground: false, promoteOnTimeout: false }).await();
       let calls = 0;
-      const execute = (command = "git commit -m counted") => ctx.tools.execute({ name: "pwsh", callId: ToolCallId(`git-source-${++calls}`), agent: root,
+      const execute = (command = "git commit -m counted") => executePermissionTool(ctx.tools, { name: "pwsh", callId: ToolCallId(`git-source-${++calls}`), agent: root,
         signal: lifetime.signal, arguments: { command, description: "Count a command", workdir: run.root } });
       const change = async (path: string[], value: unknown) => {
         const descriptor = profile.descriptor(); await profile.settings.mutate(descriptor.ns, [{ op: "set", path, value }], descriptor.revision);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import { executePermissionTool } from "./permission-fixture.ts";
 import { mkdtemp, mkdir, writeFile, readFile, realpath, rm, watch } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -33,7 +34,9 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
   const requireSdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY);
   const sdk = name => import(pathToFileURL(requireSdk.resolve(`@deepseek-ai/${name}`)).href);
   const { Context } = await sdk("cordis"), { AgentRegistry } = await sdk("dsh-agent"), { AgentLoop } = await sdk("dsh-agent-loop");
-  const { SessionStore, SessionId } = await sdk("dsh-session"), { SessionProjectionRegistry } = await sdk("dsh-session-projection");
+  const { PersistedSessionDataService } = await sdk("dsh-session-data-persisted"), { SessionStore } = await sdk("dsh-session-store");
+  const NativeRegistry = await sdk("dsh-tool-registry-native");
+  const { SessionId } = await sdk("dsh-session"), { SessionProjectionRegistry } = await sdk("dsh-session-projection");
   const { LlmRuntime, ToolCallId } = await sdk("dsh-llm"), { SystemPrompt } = await sdk("dsh-system-prompt"), { ToolRuntime } = await sdk("dsh-tools");
   const { ApprovalService, setApprovalPolicy } = await sdk("dsh-user-approval"), { SandboxPolicyService, setSandboxMode } = await sdk("dsh-sandbox-policy");
   const { LocalSandboxProvider } = await sdk("dsh-sandbox-local"), { LocalSubprocessRuntime } = await sdk("dsh-subprocess-local");
@@ -57,7 +60,7 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
   let handle, controller, interactions = 0, outcome = "allowed-once", askGate, downstreamAsk = false, entries = [], enabled = false;
   const goCommand = "go test -count=1 .", marker = join(outside, "go-marker.txt");
   const configPath = join(home, "plugins", "dsmm", "config.json");
-  const commandEntry = (mode, args = ["-count=1", "."]) => ({ id: "owned-go", mode, match: { tool: "pwsh", executable: "go", subcommand: "test", args, workingDirectory: workspace }, sandboxMode: "danger-full-access" });
+  const commandEntry = (mode, commandPattern = "go test") => ({ id: "owned-go", mode, match: { tool: "pwsh", commandPattern, workingDirectory: workspace }, sandboxMode: "danger-full-access" });
   const saveFile = async (nativeCommands = { enabled, entries }, extra = {}) => writeFile(configPath, JSON.stringify({ permissionControl: { nativeCommands, ...extra } }));
   try {
     for (const dir of new Set([workspace, outside, home, ...Object.values(values).filter(value => value.startsWith(owned))])) await mkdir(dir, { recursive: true });
@@ -67,7 +70,9 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
     await writeFile(join(workspace, "go.mod"), `module owned.invalid/permission\n\ngo ${goVersion}\n`);
     await writeFile(join(workspace, "owned_test.go"), `package owned\nimport("testing";"os";"fmt")\nfunc TestOwned(t *testing.T){if e:=os.WriteFile("../outside/go-marker.txt",[]byte("owned"),0600);e!=nil{t.Fatal(e)};fmt.Println("OWNED_NATIVE_GO") }\n`);
     await saveFile();
-    for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime, { mode: "native" }], [ApprovalService, { policy: "ask" }], [SandboxPolicyService, { mode: "workspace-write", workspaceRoot: workspace }], [LocalSubprocessRuntime], [LocalSandboxProvider, {}], [SandboxPwshExecutor, { cwd: workspace, timeoutMs: 30000, maxTimeoutMs: 90000, maxOutputBytes: 4096, graceMs: 200 }], [LocalJobRegistry, { pumpPollMs: 20 }], [ShellEnv, { dshHome: home }], [ToolJobs, {}], [AgentLoop, {}]]) await ctx.plugin(plugin, config).await();
+    for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime], [ApprovalService, { policy: "ask" }], [SandboxPolicyService, { mode: "workspace-write", workspaceRoot: workspace }], [LocalSubprocessRuntime], [LocalSandboxProvider, {}], [SandboxPwshExecutor, { cwd: workspace, timeoutMs: 30000, maxTimeoutMs: 90000, maxOutputBytes: 4096, graceMs: 200 }], [LocalJobRegistry, { pumpPollMs: 20 }], [ShellEnv, { dshHome: home }], [ToolJobs, {}], [AgentLoop, {}]]) await ctx.plugin(plugin, config).await();
+    const nativeRegistry = ctx.plugin(NativeRegistry);
+    await nativeRegistry.await();
     await ctx.plugin(LocalFileSystem, { cwd: workspace }).await();
     await ctx.plugin(WorkingDirectory.default, { defaultDirectory: workspace }).await();
     const profile = permissionHostProfile(owned, home, {});
@@ -103,7 +108,7 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
     assert.equal(nativeFiber.state, 2); assert.ok(ctx.tools.get("pwsh"));
     handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()), meta: { cwd: workspace }, agentOptions: { provider: "unused-local", model: "unused-local" } });
     const agent = handle.agent; facts.set(agent, { agent, root: agent, realm: agent.ctx, owner: ctx, ownerGeneration: 1, admissionRevision: "owned", permissionRevision: "owned", signal: lifetime.signal }); agent.session.append("turn/start", { turn: 1 });
-    const call = (command = goCommand, extra = {}, signal = new AbortController().signal, callId = ToolCallId(randomUUID())) => ctx.tools.execute({ name: "pwsh", arguments: { command, description: "Execute one owned native fixture", workdir: workspace, timeoutMs: 90000, ...extra }, agent, signal, callId });
+    const call = (command = goCommand, extra = {}, signal = new AbortController().signal, callId = ToolCallId(randomUUID())) => executePermissionTool(ctx.tools, { name: "pwsh", arguments: { command, description: "Execute one owned native fixture", workdir: workspace, timeoutMs: 90000, ...extra }, agent, signal, callId });
     const asks = () => agent.session.snapshotEvents().filter(event => event.type === "approval/asked").length;
     const beforeOff = bodies, off = await call(); assert.equal(bodies, beforeOff + 1); assert.equal(existsSync(marker), false); assert.equal(interactions, 0); assert.notEqual(off.value?.exitCode, 0);
     enabled = true; entries = [commandEntry("allow")]; await saveFile();
@@ -118,15 +123,17 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
     const runtimeSdk = createRequire(requireSdk.resolve("@deepseek-ai/dsh-sdk-minimal/package.json"));
     const { NodePtcRuntime } = await import(pathToFileURL(runtimeSdk.resolve("@deepseek-ai/dsh-ptc-runtime-node")).href);
     const leafArgs = { command: goCommand, description: "Execute one owned native fixture", workdir: workspace, timeoutMs: 90000 };
-    const program = `return await tools.pwsh(${JSON.stringify(leafArgs)});`;
+    const program = `await tools.pwsh(${JSON.stringify(leafArgs)});`;
     await ctx.plugin(NodePtcRuntime, { timeoutMs: 90000, maxTimeoutMs: 90000 }).await();
-    const ptcCall = () => ctx.tools.execute({ name: "run_code", arguments: { code: program, description: "Execute an owned native Go leaf" }, agent, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
+    const ptcCall = () => executePermissionTool(ctx.tools, { name: "run_code", arguments: { code: program, description: "Execute an owned native Go leaf" }, agent, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
     const ptcAsks = asks(), ptcInteractions = interactions, ptcBodies = bodies;
-    const restoreNativePresentation = agent.ctx.tools.presentAs("ptc");
+    await nativeRegistry.dispose();
+    const ptcRegistry = ctx.plugin(await sdk("dsh-tool-registry-ptc"), {});
+    await ptcRegistry.await();
     try {
       const ptc = await ptcCall(); assert.equal(ptc.isError, false, JSON.stringify(ptc)); assert.equal(await readFile(marker, "utf8"), "owned"); assert.equal(bodies, ptcBodies + 1); assert.equal(asks(), ptcAsks + 1); assert.equal(interactions, ptcInteractions + 1); await rm(marker);
       outcome = "rejected"; assert.equal((await ptcCall()).isError, true); assert.equal(bodies, ptcBodies + 1); assert.equal(existsSync(marker), false); outcome = "allowed-once";
-    } finally { restoreNativePresentation(); }
+    } finally { await ptcRegistry.dispose(); await ctx.plugin(NativeRegistry).await(); }
     const officialAsks = asks(), officialInteractions = interactions;
     const official = await call(goCommand, { sandbox_permissions: "danger-full-access", justification: "Owned Go test needs actual external cache and marker writes" });
     assert.equal(official.value.exitCode, 0, JSON.stringify(official)); assert.equal(asks(), officialAsks + 1); assert.equal(interactions, officialInteractions + 1); await rm(marker); downstreamAsk = false;
@@ -137,42 +144,46 @@ test("product native consumer applies exact once modes, single SDK/A gates and d
     const pending = Promise.withResolvers(), release = Promise.withResolvers(), abort = new AbortController(); askGate = async () => { pending.resolve(); await release.promise; };
     const waiting = call(goCommand, {}, abort.signal); await pending.promise; const waitingBodies = bodies; abort.abort(); assert.equal((await waiting).isError, true); assert.equal(bodies, waitingBodies); release.resolve(); askGate = undefined;
     // Next actual call sees narrowing, removal, disabled enhancement and malformed sources.
-    entries = [commandEntry("allow", ["-count=2", "."])]; await saveFile(); const narrowed = await call(); assert.notEqual(narrowed.value?.exitCode, 0); assert.equal(existsSync(marker), false);
+    entries = [commandEntry("allow", "go build")]; await saveFile(); const narrowed = await call(); assert.notEqual(narrowed.value?.exitCode, 0); assert.equal(existsSync(marker), false);
     await saveFile({ enabled: true, entries: [] }); assert.notEqual((await call()).value?.exitCode, 0);
     await saveFile({ enabled: false, entries: [commandEntry("allow")] }); assert.notEqual((await call()).value?.exitCode, 0);
     await writeFile(configPath, "not-json"); const invalidBodies = bodies; assert.equal((await call()).isError, true); assert.equal(bodies, invalidBodies);
     entries = [commandEntry("allow")]; await saveFile(); assert.equal((await call()).value.exitCode, 0); await rm(marker);
     await saveFile({ enabled: true, entries }, { rules: [{ id: "deny", action: "deny", match: { kind: "shell", executable: "unresolved-native-pwsh", command: goCommand, workingDirectory: workspace }, source: { kind: "user-import", label: "owned" }, revision: 1, revoked: false }] });
     const deniedBodies = bodies; assert.equal((await call()).isError, true); assert.equal(bodies, deniedBodies); assert.equal(existsSync(marker), false);
-    await saveFile({ enabled: true, entries: [{ id: "background", mode: "allow", sandboxMode: "danger-full-access", match: { tool: "pwsh", executable: "Write-Output", args: ["owned-background"], workingDirectory: workspace } }] });
+    await saveFile({ enabled: true, entries: [{ id: "background", mode: "allow", sandboxMode: "danger-full-access", match: { tool: "pwsh", commandPattern: "Write-Output owned-background", workingDirectory: workspace } }] });
     const background = await call("Write-Output owned-background", { run_in_background: true }); assert.equal(background.isError, false, JSON.stringify(background)); assert.equal(background.value.kind, "background");
     assert.equal((await ctx.jobs.wait(background.value.jobId, 10000, agent.id)).status, "completed"); const output = ctx.jobs.readAt(background.value.jobId, 0, agent.id); assert.ok(output.chunks.some(chunk => chunk.text.includes("owned-background"))); ctx.jobs.remove(background.value.jobId, agent.id);
     assert.equal(ctx.jobs.list(agent.id).length, 0); assert.ok(jobEvents.length > 0);
     const baseSdk = createRequire(requireSdk.resolve("@deepseek-ai/dsh-base/package.json"));
     const { WebRuntime } = await import(pathToFileURL(baseSdk.resolve("@deepseek-ai/dsh-web")).href);
-    const { HttpFetchProvider, Config: fetchConfig } = await import(pathToFileURL(baseSdk.resolve("@deepseek-ai/dsh-web-fetch-http")).href);
+    const { FakeIpHttpFetchProvider, FETCH_PROVIDER_ID } = await import("../src/web-fetch-fakeip.ts");
     const ManagedWeb = await import("../src/permission-web.ts");
     let providerCalls = 0, requests = 0, providerError;
-    class ObservedHttpFetch extends HttpFetchProvider {
+    class ObservedHttpFetch extends FakeIpHttpFetchProvider {
       async fetch(request, signal) {
         providerCalls++;
         try { return await super.fetch(request, signal); }
         catch (error) { providerError = error.code; throw error; }
       }
     }
-    const server = createServer((_request, response) => { requests++; response.end("owned-private-response"); });
+    const server = createServer((_request, response) => { requests++; response.setHeader("content-type", "text/plain"); response.end("owned-private-response"); });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     try {
-      await ctx.plugin(WebRuntime, { fetchProvider: "http" }).await();
-      ctx.web.registerFetchProvider(new ObservedHttpFetch(fetchConfig({})));
+      await ctx.plugin(WebRuntime, { fetchProvider: FETCH_PROVIDER_ID }).await();
+      ctx.web.registerFetchProvider(new ObservedHttpFetch());
       await ctx.plugin(ManagedWeb, { search: false, fetch: true }).await();
       assert.ok(controller.toolCoverage(agent).some(tool => tool.kind === "webFetch"));
-      const fetch = () => ctx.tools.execute({ name: "web_fetch", arguments: { url: `http://127.0.0.1:${server.address().port}/owned` }, agent, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
+      const url = `http://127.0.0.1:${server.address().port}/owned`;
+      const fetch = () => executePermissionTool(ctx.tools, { name: "web_fetch", arguments: { url }, agent, callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
       await saveFile({ enabled: false, entries: [] }, { webFetch: { enabled: false, rule: "inherit" } });
       assert.equal((await fetch()).isError, true); assert.equal(providerCalls, 0);
       await saveFile({ enabled: false, entries: [] }, { webFetch: { enabled: true, rule: "inherit" } });
       assert.equal((await fetch()).isError, true); assert.equal(providerCalls, 1);
       assert.equal(providerError, "WEB_BLOCKED_URL"); assert.equal(requests, 0);
+      const { HttpFetchProvider, Config } = await sdk("dsh-web-fetch-http");
+      const native = await new HttpFetchProvider(Config({})).fetch({ url });
+      assert.equal(native.body.content, "owned-private-response"); assert.equal(requests, 1);
     } finally { await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
   } finally {
     lifetime.abort(); await handle?.dispose(); await ctx.fiber.dispose();
@@ -186,7 +197,9 @@ test("native same-level purpose, cancellation, timeout and spill reach the origi
   const { createRequire } = await import("node:module"), { pathToFileURL } = await import("node:url");
   const requireSdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY), sdk = name => import(pathToFileURL(requireSdk.resolve(`@deepseek-ai/${name}`)).href);
   const { Context } = await sdk("cordis"), { AgentRegistry } = await sdk("dsh-agent"), { AgentLoop } = await sdk("dsh-agent-loop");
-  const { SessionStore, SessionId } = await sdk("dsh-session"), { SessionProjectionRegistry } = await sdk("dsh-session-projection");
+  const { PersistedSessionDataService } = await sdk("dsh-session-data-persisted"), { SessionStore } = await sdk("dsh-session-store");
+  const NativeRegistry = await sdk("dsh-tool-registry-native");
+  const { SessionId } = await sdk("dsh-session"), { SessionProjectionRegistry } = await sdk("dsh-session-projection");
   const { LlmRuntime, ToolCallId } = await sdk("dsh-llm"), { SystemPrompt } = await sdk("dsh-system-prompt"), { ToolRuntime } = await sdk("dsh-tools");
   const { ApprovalService, setApprovalPolicy } = await sdk("dsh-user-approval"), { SandboxPolicyService } = await sdk("dsh-sandbox-policy");
   const { LocalSandboxProvider } = await sdk("dsh-sandbox-local"), { LocalSubprocessRuntime } = await sdk("dsh-subprocess-local");
@@ -205,7 +218,9 @@ test("native same-level purpose, cancellation, timeout and spill reach the origi
   const policy = value => resolvePermissionControl(value);
   try {
     await mkdir(workspace); await mkdir(home); await mkdir(temporary); Object.assign(process.env, { DSH_HOME: home, TEMP: temporary, TMP: temporary });
-    for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime, { mode: "native" }], [ApprovalService, { policy: "ask" }], [SandboxPolicyService, { mode: "workspace-write", workspaceRoot: workspace }], [LocalSubprocessRuntime], [LocalSandboxProvider, {}], [SandboxPwshExecutor, { cwd: workspace, timeoutMs: 10000, maxTimeoutMs: 10000, maxOutputBytes: 1024, graceMs: 200 }], [LocalJobRegistry, { pumpPollMs: 20 }], [ShellEnv, { dshHome: home }], [AgentLoop, {}]]) await ctx.plugin(plugin, config).await();
+    for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime], [ApprovalService, { policy: "ask" }], [SandboxPolicyService, { mode: "workspace-write", workspaceRoot: workspace }], [LocalSubprocessRuntime], [LocalSandboxProvider, {}], [SandboxPwshExecutor, { cwd: workspace, timeoutMs: 10000, maxTimeoutMs: 10000, maxOutputBytes: 1024, graceMs: 200 }], [LocalJobRegistry, { pumpPollMs: 20 }], [ShellEnv, { dshHome: home }], [AgentLoop, {}]]) await ctx.plugin(plugin, config).await();
+    const nativeRegistry = ctx.plugin(NativeRegistry);
+    await nativeRegistry.await();
     await ctx.plugin(LocalFileSystem, { cwd: workspace }).await();
     await ctx.plugin(WorkingDirectory.default, { defaultDirectory: workspace }).await();
     const rules = importPermissionRules([{ id: "owned-purpose", action: "ask", match: { kind: "shell", executable: identity, command: raw, workingDirectory: workspace } }], "owned configuration", 1);
@@ -226,13 +241,13 @@ test("native same-level purpose, cancellation, timeout and spill reach the origi
     await nativeFiber.await(); assert.equal(nativeFiber.state, 2); assert.ok(ctx.tools.get("pwsh"));
     handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()), meta: { cwd: workspace }, agentOptions: { provider: "unused-local", model: "unused-local" } });
     const agent = handle.agent; facts.set(agent, { agent, root: agent, realm: agent.ctx, owner: ctx, ownerGeneration: 1, admissionRevision: "owned", permissionRevision: "owned", signal: lifetime.signal }); agent.session.append("turn/start", { turn: 1 });
-    const call = (command = raw, extra = {}) => ctx.tools.execute({ name: "pwsh", arguments: { command, description: "Owned native boundary", workdir: workspace, ...extra }, callId: ToolCallId(randomUUID()), signal: new AbortController().signal, agent });
+    const call = (command = raw, extra = {}) => executePermissionTool(ctx.tools, { name: "pwsh", arguments: { command, description: "Owned native boundary", workdir: workspace, ...extra }, callId: ToolCallId(randomUUID()), signal: new AbortController().signal, agent });
     const update = async value => { const ticket = runtime.begin(runtime.status().savedRevision); await runtime.commit(ticket, { revision: randomUUID(), policy: policy(value) }, async () => {}); };
     const explicit = { sandbox_permissions: "workspace-write", justification: "Use the current native workspace policy" };
     outcome = "rejected"; assert.equal((await call(raw, explicit)).isError, true); assert.equal(interactions, 1); assert.equal(bodies, 0); assert.equal(launches, 0);
     setApprovalPolicy(agent.session, "never"); assert.equal((await call(raw, explicit)).isError, true); assert.equal(interactions, 1); assert.equal(bodies, 0); setApprovalPolicy(agent.session, "ask");
     outcome = "allowed-once"; assert.equal((await call(raw, explicit)).isError, false); assert.equal(interactions, 2); assert.equal(launches, 1); assert.equal(ctx.sandboxPolicy.resolve({ session: agent.session }).mode, "workspace-write");
-    await update({ nativeCommands: { enabled: true, entries: [{ id: "owned", mode: "ask", sandboxMode: "danger-full-access", match: { tool: "pwsh", executable: "Write-Output", args: ["owned"], workingDirectory: workspace } }] } });
+    await update({ nativeCommands: { enabled: true, entries: [{ id: "owned", mode: "ask", sandboxMode: "danger-full-access", match: { tool: "pwsh", commandPattern: raw, workingDirectory: workspace } }] } });
     const requestReady = deferred(), release = deferred(); around = new AbortController();
     answer = async request => { requestReady.resolve(request); await release.promise; return "allowed-once"; };
     const waiting = call();

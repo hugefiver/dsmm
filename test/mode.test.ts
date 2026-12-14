@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
-import type { Agent, ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import { ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
@@ -10,7 +11,7 @@ import { sessionEvents } from "../lib/session-scope.js";
 import { isDeepworkActive } from "../lib/state.js";
 import { DSMM_ROLES } from "../lib/roles.js";
 import { buildDeepworkPrompt } from "../lib/prompts.js";
-import { headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 const adapterAgent = (agent: Agent): Omit<DshAgent, "ctx"> => agent;
 const guidanceCount = (prompt: string) => prompt.split("<avoid-ai-slop-guidance>").length - 1;
@@ -91,7 +92,7 @@ test("native mode changes affect only the exact Agent common section and lazy sk
     assert.equal((await render(dispatcher)).includes(section), false);
     assert.equal(await dispatcher.ctx.get("skills")!.get("brainstorming", { scope: dispatcher }), undefined);
     const writePath = join(f.profileDir, "mode-off-write-proof.txt");
-    const written = await dispatcher.ctx.tools.execute({ agent: dispatcher, name: "write", arguments: { file_path: writePath, content: "kept\n" }, callId: ToolCallId("off-write"), signal: new AbortController().signal });
+    const written = await executeFixtureTool(dispatcher.ctx.tools, { agent: dispatcher, name: "write", arguments: { file_path: writePath, content: "kept\n" }, callId: ToolCallId("off-write"), signal: new AbortController().signal });
     assert.equal(written.isError, false, JSON.stringify(written));
     assert.equal((await render(ordinary)).includes(section), true);
     await mode(ordinary, false);
@@ -112,19 +113,20 @@ test("ordinary and DW prompts follow a model switch on its first request", async
       const selection: ModelSelectionRef = { current: { provider: "fixture", model: "gpt-5" }, assembled: undefined };
       const agent = await f.create({ agentPreset: preset }, selection);
       const settings = (f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).getSettings(adapterAgent(agent));
-      let previous: string | undefined;
+      const previous: string[] = [];
       for (const model of ["gpt-5", "gemini-4-pro", "unknown-local"]) {
         selection.current = { provider: "fixture", model };
         agent.session.append("model/selection", selection.current);
         await runFixtureTurn(agent);
         const call = f.adapter.calls.at(-1)!;
         assert.equal(call.model, model);
-        const system = JSON.stringify(call.messages.filter(message => message.role === "system"));
+        const turn = call.messages.slice(call.messages.findLastIndex(message => message.role === "assistant") + 1);
+        const system = JSON.stringify(turn.filter(message => message.role === "system"));
         const expected = buildDeepworkPrompt(settings, { route: selection.current, roleId: preset === "standard" ? null : preset });
         const rendered = JSON.stringify(expected).slice(1, -1);
         assert.ok(system.includes(rendered), `${preset}: current ${model} calibration`);
-        if (previous) assert.ok(!system.includes(previous), `${preset}: old calibration removed`);
-        previous = rendered;
+        for (const prior of previous) assert.ok(!system.includes(prior), `${preset}: old calibration removed`);
+        previous.push(rendered);
       }
     }
   } finally { await f.dispose(); }

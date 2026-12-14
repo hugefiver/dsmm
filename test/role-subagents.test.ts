@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import { nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixture.ts";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import type { DshAgent } from "../lib/dsh-types.js";
 
@@ -11,7 +11,7 @@ test("headless dispatcher catalog is ready before assembly and retains role tool
     const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const admittedAgent = agent as unknown as DshAgent;
     const tools = agent.ctx.tools;
-    const background = await tools.execute({ name: "dsmm_reviewer", callId: ToolCallId("default-background-rejected"), arguments: { description: "Explicit unsupported background", prompt: "No background permission", run_in_background: true }, agent, signal: new AbortController().signal });
+    const background = await executeFixtureTool(tools, { name: "dsmm_reviewer", callId: ToolCallId("default-background-rejected"), arguments: { description: "Explicit unsupported background", prompt: "No background permission", run_in_background: true }, agent, signal: new AbortController().signal });
     assert.equal(background.isError, true);
     assert.equal(f.agents.list().length, 1);
     const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
@@ -32,9 +32,9 @@ test("native and headless dispatcher roots consume the same enabled role policy"
     const f = await nativeRoutingFixture({ defaultActive: true, roles: { "dsmm-builder": false } }, { headless });
     try {
       const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
-      const catalog = agent.ctx.tools.schemas(agent).map((tool) => tool.name).filter((name) => name.startsWith("dsmm_")).sort();
+      const catalog = agent.ctx.tools.getAll(agent).map((tool) => tool.name).filter((name) => name.startsWith("dsmm_")).sort();
       assert.equal(catalog.includes("dsmm_builder"), false);
-      const category = agent.ctx.tools.schemas(agent).find(row => row.name === "dsmm_category")!;
+      const category = agent.ctx.tools.getAll(agent).find(row => row.name === "dsmm_category")!;
       assert.equal((category.parameters as { properties: { category: { enum: string[] } } }).properties.category.enum.includes("dsmm-cross-cutting"), false);
       catalogs.push(catalog);
     } finally { await f.dispose(); }

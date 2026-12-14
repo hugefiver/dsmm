@@ -77,22 +77,20 @@ export async function fixture(t, controls = {}) {
   await writeFile(join(packageDir, "cordis.patch.yml"), await readFile(new URL("../cordis.patch.yml", import.meta.url)));
   await writeFile(join(profileDir, "package.json"), JSON.stringify({ private: true, type: "module", dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless", "@dsmm/dsmm"] } } }));
   await writeFile(join(profileDir, "cordis.patch.yml"), JSON.stringify([
-    { id: "headless-startup", disabled: true }, { id: "headless-runner", disabled: true }, { id: "session-persistence-jsonl", disabled: true },
+    { id: "headless-startup", disabled: true }, { id: "headless-runner", disabled: true },
+    { id: "sandbox-policy", inject: [], config: { mode: "workspace-write", workspaceRoot: workspace } },
+    { id: "session-persistence-jsonl", config: { root: join(root, "sessions"), compression: "none" } },
     ...(controls.disableNativeBash ? [{ id: "tool-bash", disabled: true }] : []),
-    { id: "llm-pi-ai", config: { providers: {} } }, { id: "agent", disabled: true }, { id: "subagent", disabled: true },
-    { insert: [
-      { id: "dsmm-agent-registry", name: "@dsmm/dsmm/agent-registry", config: {} },
-      { id: "dsmm-subagent-runtime", name: "@dsmm/dsmm/subagent-runtime", inject: ["agents"], config: {} },
-    ] },
-    { id: "dsmm", inject: ["profileContext", "agents"], config: { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true, sessionPersistence: { root: join(root, "sessions"), compression: "none" }, ...controls.dsmm } },
+    { id: "llm-pi-ai", config: { providers: {} } },
+    { id: "dsmm", config: { presets: { root: join(root, "presets") }, lsp: { enabled: false }, defaultActive: true, ...controls.dsmm } },
   ]));
   const profile = prepareProfile("review");
-  const resolution = await bootApi.createRuntimeResolution({ installAnchor: process.env.DSMM_TEST_DSH_ENTRY, profile });
+  const resolution = await bootApi.createRuntimeResolution({ installAnchor: native.resolve("@deepseek-ai/dsh/package.json"), profile });
   const admissionLife = new AbortController();
   let ready, agent;
   async function bootHost() {
   const startup = createDsmmLlmColdStartup({
-    agentLoop: AgentLoop.Config({ agents: [{ id: "review", sessionId: SessionId("dsmm-w1-review"), cwd: workspace, provider: "apai", model: "gpt-6.1-sol" }] }),
+    agentLoop: AgentLoop.Config({}),
     provider: { settingsNamespace: "dsmm-llm-owner", config: { providers: { apai: {
       api: "openai-completions", baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKeyEnv: "DSMM_W1_REVIEW_FICTIONAL",
       models: ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna"].map(id => ({ id, contextWindow: controls.contextWindow ?? 262144 })), compat: { maxTokensField: controls.tokenField ?? "max_tokens" },
@@ -104,7 +102,7 @@ export async function fixture(t, controls = {}) {
     ...(controls.production ? {} : { async establish(scope, providers) {
       return { async preflight(frame, proposal) {
         const runtime = scope.get("dsmmProfileRuntime"), admission = runtime.admission(frame.agent);
-        if (!(await runtime.getSession(frame.agent)).deepwork.active) return { kind: "native" };
+        if (frame.agent.session.header.origin !== "subagent" && !(await runtime.getSession(frame.agent)).deepwork.active) return { kind: "native" };
         const generation = providers.generation("apai");
         const bound = { agent: frame.agent, admission, capture: admission, epoch: admission.epoch, signal: admissionLife.signal,
           assertCurrent() { assert.equal(runtime.admission(frame.agent), admission); } };
@@ -114,15 +112,13 @@ export async function fixture(t, controls = {}) {
       } };
     } }),
   });
-  const profileContext = { name: "review", dir: profile.dir, patchPath: profile.patchPath, installAnchor: process.env.DSMM_TEST_DSH_ENTRY,
-    startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, overlays: [...startup.patches], telemetryDisabledEnv: "1" };
-  const created = Promise.withResolvers();
-  created.promise.catch(() => {});
+  const overlay = join(root, "llm.patch.yml");
+  await writeFile(overlay, JSON.stringify(startup.patches));
+  const profileContext = { overlayPaths: [overlay], name: "review", dir: profile.dir, patchPath: profile.patchPath, installAnchor: native.resolve("@deepseek-ai/dsh/package.json"),
+    startedBundles: profile.layers.map(layer => layer.packageName), cwd: workspace, home, telemetryDisabledEnv: "1" };
   ctx = await bootApi.boot("dsmm-w1-review", join(profile.dir, PROFILE_ROOT_FILENAME), bootApi.readProfilePatches("dsmm-w1-review", profileContext, profile), async host => {
     host.provide("profileContext", profileContext);
     host.provide("launchEnvironment", createLaunchEnvironmentSnapshot([{ source: "process", values: { DSH_HOME: home, DSH_AGENTS_HOME: agentsHome } }]));
-    host.on("agent/created", ({ agent }) => { if (agent.id === "dsmm-w1-review") created.resolve(agent); }, { global: true });
-    host.on("agent-loop/config-start-failed", ({ error }) => created.reject(error));
     host.on("agent/error", ({ error }) => errors.push(error));
     host.on("agent/request", async (_frame, next) => { const proposal = await next(); return controls.nativeConfig ?? proposal; }, { global: true });
     host.on("agent/request-error", (frame, next) => { failures.push(frame); return next(); }, { prepend: true, global: true });
@@ -130,13 +126,18 @@ export async function fixture(t, controls = {}) {
     await host.plugin(bootApi.PluginPackages, { resolution });
     await startup.prepare(host);
   });
-  ready = startup.assertReady(); agent = await created.promise;
-  inspectSourceCandidateRuntime(ctx, { mode: "manual" });
+  ready = startup.assertReady();
+  inspectSourceCandidateRuntime(ctx);
+  const sessionId = SessionId("dsmm-w1-review"), agentOptions = { provider: "apai", model: "gpt-6.1-sol" };
+  const agentPreset = "dsmm-orchestrator", setup = async scope => { await ctx.agentPresets.mount(scope, agentPreset); };
+  const handle = agent ? await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions, setup })
+    : await ctx.agents.create({ sessionId, agentOptions, meta: { cwd: workspace, agentPreset }, setup });
+  agent = handle.agent;
   }
   await bootHost();
-  return { get ctx() { return ctx; }, get ready() { return ready; }, get agent() { return agent; }, bodies, errors, failures, requests, admissionLife, LlmError, activations,
+  return { home, profileDir, get ctx() { return ctx; }, get ready() { return ready; }, get agent() { return agent; }, bodies, errors, failures, requests, admissionLife, LlmError, activations,
     async restart(beforeBoot) { await closeHost(); await beforeBoot?.(); await bootHost(); },
-    createRoot(id) { return ready.loop.create(SessionId(id), { provider: "apai", model: "gpt-6.1-sol" }, { cwd: workspace }); },
+    async createRoot(id) { return (await ctx.agents.create({ sessionId: SessionId(id), agentOptions: { provider: "apai", model: "gpt-6.1-sol" }, meta: { cwd: workspace, agentPreset: "dsmm-orchestrator" }, async setup(scope) { await ctx.agentPresets.mount(scope, "dsmm-orchestrator"); } })).agent; },
     start(text) { agent.followup(createUserMessage({ content: [{ type: "text", text }], source: { kind: "user" } })); },
     async run(text) { this.start(text); await agent.whenIdle(); },
     async mode(active) {
@@ -155,25 +156,40 @@ export async function applyRoleProfile(f, id, policy, settings = {}) {
     expectedSelectionRevision: session.selection.selectionRevision, expectedAdmissionEpoch: session.admissionEpoch }, f.agent);
 }
 
-export async function startDoc(f, request = {}, delivery = "caller") {
-  const { SessionId } = await load("@deepseek-ai/dsh-session");
-  const childId = SessionId(randomUUID());
-  let agent;
-  const remove = f.ctx.on("agent/created", event => { if (event.agent.id === childId) agent = event.agent; }, { global: true });
+export async function executeTool(agent, name, args, signal = new AbortController().signal) {
+  const { ToolCallId } = await load("@deepseek-ai/dsh-llm");
+  const { results } = await agent.ctx.tools.execute({ agent, signal,
+    calls: [{ type: "tool-call", id: ToolCallId(randomUUID()), name, arguments: JSON.stringify(args) }] });
+  assert.equal(results.length, 1);
+  return results[0].result;
+}
+
+export async function startDoc(f, { parent = f.agent, prompt, background = false } = {}) {
+  const created = Promise.withResolvers(), controller = new AbortController();
+  const remove = f.ctx.on("agent/created", ({ agent }) => {
+    if (agent.session.header.parentSession === parent.id) created.resolve(agent);
+  }, { global: true });
   try {
-    const run = await f.ctx.subagents.startActivation({ provider: "dsmm-role-doc-search", childId, label: "Isolated documentation", delivery,
-      request: { parent: f.agent, prompt: [{ type: "text", text: "Read isolated documentation" }], ...request }, signal: new AbortController().signal });
+    const merged = parent.ctx.tools.get("dsmm_role", parent) !== undefined;
+    const result = executeTool(parent, merged ? "dsmm_role" : "dsmm_doc_search", {
+      description: "Isolated documentation", prompt: prompt?.[0].text ?? "Read isolated documentation",
+      ...(merged ? { role: "dsmm-doc-search" } : {}), ...(background ? { run_in_background: true } : {}),
+    }, controller.signal);
+    const agent = await Promise.race([created.promise, result.then(value => {
+      throw Object.assign(new Error(JSON.stringify(value)), { code: value.error?.info?.code });
+    })]);
+    await f.ctx.dsmmNativeAdmission.ensure(agent);
+    const invocation = f.ctx.dsmmNativeAdmission.invocation(agent), admission = f.ctx.dsmmProfileRuntime.admission(agent);
+    const run = { result, async dispose() { controller.abort(); await result; } };
     f.activations.add(run);
-    assert.ok(agent);
-    return { run, agent };
+    return { run, agent, invocation, admission };
   } finally { remove(); }
 }
 
 export async function runDoc(f) {
-  const { run, agent } = await startDoc(f);
-  const capture = f.ctx.get("dsmmProfileRuntime").admission(agent).childCapture;
+  const { run, agent, invocation, admission } = await startDoc(f);
   try {
     const result = await run.result;
-    return { result, header: agent.session.requestHeader(), capture };
+    return { result, header: agent.session.requestHeader(), invocation, admission, childId: agent.id };
   } finally { await run.dispose(); }
 }

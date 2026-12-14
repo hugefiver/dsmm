@@ -1,7 +1,7 @@
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
-import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
+import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots/client";
 import type { ConnectionGenerationState } from "@deepseek-ai/dsh-client-connection/client";
-import type { ModelCatalog } from "@deepseek-ai/dsh-api-session-controller";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import type { ModelCatalogRemote } from "./controller.js";
 import type { JsonPath } from "./structured.js";
 import type { ProfileDiagnostic, ProfileDiagnosticCode, ProfileDiagnosticLocation, ProfileErrorInfo } from "../profile-types.js";
@@ -332,7 +332,7 @@ export class SubagentRoutingController {
     if (remote === null || this.disposed) return;
     this.emit({ catalogBusy: true, catalogUnavailable: false });
     try {
-      const res = await remote.modelCatalog();
+      const res = await remote.catalog();
       if (this.disposed || this.catalogRemote !== remote) return;
       if (res.ok) this.emit({ catalog: res.value, catalogBusy: false, catalogUnavailable: false });
       else this.emit({ catalogBusy: false, catalogUnavailable: true });

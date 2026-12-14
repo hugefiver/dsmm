@@ -8,7 +8,7 @@ import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { roleRouteRuntimeState, selectInitialModelRoute } from "../lib/role-routing.js";
 import type { DshLlmRuntime } from "../lib/dsh-types.js";
-import { headerRoutes, nativeRoutingFixture as createNativeRoutingFixture, RoutingFixtureAdapter, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture as createNativeRoutingFixture, RoutingFixtureAdapter, runFixtureTurn } from "./native-routing-fixture.ts";
 
 async function nativeRoutingFixture(config: Parameters<typeof createNativeRoutingFixture>[0] = {}, options: Parameters<typeof createNativeRoutingFixture>[1] = {}) {
   const fixture = await createNativeRoutingFixture({ ...config, subagents: { enableRunInBackground: true, backgroundMode: "continuable", allowRouteOverride: true, ...config.subagents } }, { persistence: true, ...options });
@@ -21,6 +21,10 @@ const primary = { provider: "fixture", model: "strategy-primary", reasoningEffor
 const backup = { provider: "fixture", model: "strategy-backup", reasoningEffort: "high" };
 const last = { provider: "fixture", model: "strategy-last" };
 const immediate = { initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0 };
+function inputSources(agent: Parameters<typeof runFixtureTurn>[0]) {
+  return agent.session.snapshotEvents().slice(agent.session.inheritedEventCount).flatMap(event =>
+    event.type === "user/message" && (event.data.source.kind === "agent-message" || event.data.source.kind === "user") ? [event.data.source.kind] : []);
+}
 const rateFailure = () => new LlmError("deterministic no-output rate limit", "RATE_LIMIT", { status: 429 });
 
 test("native preflight chooses first native-resolvable candidate without a primary header, and locks it across turns", async () => {
@@ -32,7 +36,7 @@ test("native preflight chooses first native-resolvable candidate without a prima
     await runFixtureTurn(agent); await runFixtureTurn(agent);
     assert.deepEqual(headerRoutes(agent), [backup]);
     assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [backup.model, backup.model]);
-    assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "user/message" && event.data.source.kind === "user").length, 2);
+    assert.deepEqual(inputSources(agent), ["agent-message", "user"]);
   } finally { await fixture.dispose(); }
 });
 
@@ -48,8 +52,8 @@ test("native alias preflight selects initial fallback while preserving native re
       await runFixtureTurn(child);
       assert.ok(child.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "completed"));
       assert.deepEqual(headerRoutes(child), [backup]);
-      assert.equal(fixture.agents.isOwnedBy(child.id, parent), true);
-      const denied = await child.ctx.get("tools")!.execute({ callId: ToolCallId("fallback-read-only"), name: "write", arguments: {}, agent: child, signal: new AbortController().signal });
+      assert.equal(fixture.subagents.rootOf(child), parent);
+      const denied = await executeFixtureTool(child.ctx.get("tools")!, { callId: ToolCallId("fallback-read-only"), name: "write", arguments: {}, agent: child, signal: new AbortController().signal });
       assert.equal(denied.isError, true);
     } finally { await fixture.releaseAuxiliary(child); }
   } finally { await fixture.dispose(); }
@@ -68,11 +72,11 @@ test("startup-lock owns finite RATE_LIMIT retries even when legacy recovery is d
     assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, primary.model, primary.model]);
     assert.deepEqual(headerRoutes(agent), [primary]); assert.equal(hostCalls, 0);
     assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 3);
-    assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "user/message" && event.data.source.kind === "user").length, 1);
+    assert.deepEqual(inputSources(agent), ["agent-message"]);
   } finally { await fixture.dispose(); }
 });
 
-test("rate-limit-fallback counts distinct failures and retains parameter-distinct routes with fresh bounded retries", async () => {
+test("rate-limit-fallback retries only the fixed route and cannot renew its budget by switching effort or model", async () => {
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": {
     primary, fallbackRoutes: [backup, { ...backup, reasoningEffort: "max" }, last], strategy: "rate-limit-fallback",
     rateLimit: { ...immediate, maxRetries: 3, switchAfterRateLimits: 2, maxSwitches: 3 }
@@ -80,11 +84,17 @@ test("rate-limit-fallback counts distinct failures and retains parameter-distinc
   try {
     fixture.adapter.beforeStream = async (call) => { if (call.model !== last.model) throw rateFailure(); };
     const agent = await fixture.createAuxiliary("dsmm-reviewer");
-    await runFixtureTurn(agent); await runFixtureTurn(agent);
-    assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, primary.model, backup.model, backup.model, backup.model, backup.model, last.model, last.model]);
-    assert.deepEqual(fixture.adapter.calls.filter(call => call.model === backup.model).map(call => call.reasoningEffort), ["high", "high", "max", "max"]);
-    assert.deepEqual(headerRoutes(agent), [primary, backup, { ...backup, reasoningEffort: "max" }, { ...last, reasoningEffort: "high" }]);
-    assert.deepEqual(fixture.adapter.calls.filter(call => call.model === last.model).map(call => call.reasoningEffort), ["high", "high"]);
+    await runFixtureTurn(agent);
+    const admission = (fixture.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).admission(agent as unknown as DshAgent);
+    const state = roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-reviewer", admission);
+    assert.equal(state.rateLimitFailures, 4);
+    assert.equal(state.retries, 3);
+    assert.equal(state.switches, 0);
+    assert.equal(agent.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "error");
+    fixture.adapter.beforeStream = undefined;
+    await runFixtureTurn(agent);
+    assert.deepEqual(fixture.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), Array(5).fill(primary));
+    assert.deepEqual(headerRoutes(agent), [primary]);
   } finally { await fixture.dispose(); }
 });
 
@@ -115,16 +125,16 @@ for (const strategy of ["startup-lock", "rate-limit-fallback"] as const) {
   }
 }
 
-test("adapter-proven unknown model may advance, but generic NO_ADAPTER and other failures never authorize DSMM hopping", async () => {
+test("UNKNOWN_MODEL, NO_ADAPTER and other stream failures cannot change a fixed step route", async () => {
   for (const code of ["NO_ADAPTER", "UNKNOWN_MODEL", "SERVER", "AUTH", "QUOTA", "CONTEXT_WINDOW_EXCEEDED"]) {
     const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary, fallbackRoutes: [backup], rateLimit: immediate } } });
     try {
-      fixture.adapter.beforeStream = async (call) => { if (call.model === primary.model) throw new LlmError("deterministic classified failure", code); };
+      fixture.adapter.beforeStream = async (call) => { if (call.model === primary.model) throw LlmError.fromFailure({ message: "deterministic classified failure", code }); };
       const agent = await fixture.createAuxiliary("dsmm-reviewer"); await runFixtureTurn(agent);
       const requests = fixture.adapter.calls.filter(({ purpose }) => purpose !== "compaction");
-      assert.deepEqual(requests.map(({ model }) => model), code === "UNKNOWN_MODEL" ? [primary.model, backup.model] : [primary.model]);
+      assert.deepEqual(requests.map(({ model }) => model), [primary.model], code);
       assert.ok(fixture.adapter.calls.filter(({ purpose }) => purpose === "compaction").every(({ model }) => model === primary.model));
-      assert.deepEqual(headerRoutes(agent), code === "UNKNOWN_MODEL" ? [primary, backup] : [primary]);
+      assert.deepEqual(headerRoutes(agent), [primary], code);
     } finally { await fixture.dispose(); }
   }
 });
@@ -141,7 +151,7 @@ test("native UNKNOWN_MODEL preflight advances but unsupported exact effort is a 
         assert.deepEqual(headerRoutes(agent), [backup]);
       } else {
         const parent = await fixture.create({ agentPreset: "dsmm-orchestrator" });
-        const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_reviewer", arguments: { description: "Exact effort", prompt: "Must not dispatch" }, callId: ToolCallId("strategy-unsupported-effort"), signal: new AbortController().signal });
+        const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_reviewer", arguments: { description: "Exact effort", prompt: "Must not dispatch" }, callId: ToolCallId("strategy-unsupported-effort"), signal: new AbortController().signal });
         assert.equal(result.isError, true);
         if (result.isError) assert.equal(result.error.info?.code, "UNSUPPORTED_REASONING_EFFORT");
         assert.equal(fixture.adapter.calls.length, 0);
@@ -184,7 +194,7 @@ test("no native-resolvable configured route refuses before any header or provide
   } } });
   try {
     const parent = await fixture.create({ agentPreset: "dsmm-orchestrator" });
-    const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_reviewer", arguments: { description: "No route", prompt: "Must not dispatch" }, callId: ToolCallId("strategy-no-adapter"), signal: new AbortController().signal });
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_reviewer", arguments: { description: "No route", prompt: "Must not dispatch" }, callId: ToolCallId("strategy-no-adapter"), signal: new AbortController().signal });
     assert.equal(result.isError, true);
     if (result.isError) assert.equal(result.error.info?.code, "NO_ADAPTER");
     assert.equal(fixture.adapter.calls.length, 0);
@@ -229,7 +239,7 @@ test("an owned child's locked explicit max fails its next real turn when max sup
     try {
       await runFixtureTurn(child);
       assert.ok(child.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "completed"));
-      assert.ok(child); assert.equal(fixture.agents.isOwnedBy(child.id, parent), true);
+      assert.ok(child); assert.equal(fixture.subagents.rootOf(child), parent);
       assert.deepEqual(headerRoutes(child), [route]);
       assert.deepEqual(fixture.adapter.calls.map(call => call.reasoningEffort), ["max"]);
       const before = child.session.snapshotEvents().length;
@@ -244,13 +254,13 @@ test("an owned child's locked explicit max fails its next real turn when max sup
   } finally { await fixture.dispose(); }
 });
 
-test("retry budget below rollover threshold and exhausted switch budget both stop without wrapping the chain", async () => {
+test("fixed-step retries stop at the same budget before or after the switch threshold", async () => {
   for (const bounds of [{ maxRetries: 1, switchAfterRateLimits: 3, maxSwitches: 2 }, { maxRetries: 1, switchAfterRateLimits: 1, maxSwitches: 1 }]) {
     const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary, fallbackRoutes: [backup, last], strategy: "rate-limit-fallback", rateLimit: { ...immediate, ...bounds } } } });
     try {
       fixture.adapter.beforeStream = async () => { throw rateFailure(); };
       const agent = await fixture.createAuxiliary("dsmm-reviewer"); await runFixtureTurn(agent);
-      assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), bounds.switchAfterRateLimits === 3 ? [primary.model, primary.model] : [primary.model, backup.model]);
+      assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, primary.model]);
       assert.equal(fixture.adapter.calls.some(({ model }) => model === last.model), false);
     } finally { await fixture.dispose(); }
   }
@@ -298,7 +308,9 @@ test("native roles own independent strategies and counters, and success resets c
     await runFixtureTurn(reviewer);
     assert.deepEqual(fixture.adapter.calls.filter(({ model }) => model === primary.model).map(({ model }) => model), Array(4).fill(primary.model));
     assert.deepEqual(headerRoutes(reviewer), [primary]);
-    assert.deepEqual(headerRoutes(planner), [{ ...primary, model: "planner-primary" }, backup]);
+    assert.deepEqual(headerRoutes(planner), [{ ...primary, model: "planner-primary" }]);
+    assert.deepEqual(fixture.adapter.calls.filter(call => call.model !== primary.model).map(call => call.model), ["planner-primary", "planner-primary"]);
+    assert.equal(planner.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "error");
   } finally { await fixture.dispose(); }
 });
 
@@ -323,10 +335,17 @@ test("duplicate request-error delivery and mismatched native failure identity ca
   try {
     let duplicateRefusals = 0;
     const agent = await fixture.createAuxiliary("dsmm-reviewer");
+    let replaying = false;
     agent.ctx.on("agent/request-error", async (frame, next) => {
+      if (replaying) return next();
+      replaying = true;
+      const events = agentEvents(fixture.ctx, agent);
+      const mismatch = await events.waterfall("agent/request-error", { ...frame, provider: "wrong-provider" }, async () => assert.fail());
+      assert.equal(mismatch, undefined);
       const first = await next();
-      const duplicate = await next();
+      const duplicate = await events.waterfall("agent/request-error", frame, async () => assert.fail());
       assert.equal(duplicate, undefined); duplicateRefusals++;
+      replaying = false;
       return first;
     }, { prepend: true });
     fixture.adapter.beforeStream = async () => { throw rateFailure(); };
@@ -353,8 +372,10 @@ test("two admitted profiles independently select different strategies for the sa
     await Promise.all([runFixtureTurn(first), runFixtureTurn(second)]);
     assert.deepEqual(headerRoutes(first), [primary]);
     assert.equal(first.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 2);
-    assert.deepEqual(headerRoutes(second), [primary, backup]);
-    assert.equal(second.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 1);
+    assert.deepEqual(headerRoutes(second), [primary]);
+    assert.equal(second.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 2);
+    assert.equal(runtime.getSettings(first as unknown as DshAgent).roleRouting["dsmm-reviewer"]?.strategy, "startup-lock");
+    assert.equal(runtime.getSettings(second as unknown as DshAgent).roleRouting["dsmm-reviewer"]?.strategy, "rate-limit-fallback");
     assert.equal(runtime.admission(first as unknown as DshAgent).profile?.id, "profile-a");
     assert.equal(runtime.admission(second as unknown as DshAgent).profile?.id, "profile-b");
   } finally { await fixture.dispose(); }
@@ -379,7 +400,7 @@ test("accepted previous-step tools are executed once and never replayed by a lat
     assert.equal(fixture.adapter.calls.length, 3); assert.equal(tools, 1);
     assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "tool/call").length, 1);
     assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "tool/result").length, 1);
-    assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "user/message" && event.data.source.kind === "user").length, 1);
+    assert.deepEqual(inputSources(agent), ["agent-message"]);
   } finally { await fixture.dispose(); }
 });
 
@@ -410,7 +431,7 @@ test("bounded server Retry-After delay spends the total budget and cannot be byp
   } finally { await fixture.dispose(); }
 });
 
-test("native RATE_LIMIT rollover changes provider channel with exact effort, finite caps and no completed-tool replay", async () => {
+test("RATE_LIMIT cannot change provider mid-step; preflight can lock a secondary channel with its own bounded retries", async () => {
   const secondaryRoute = { provider: "fixture-secondary-channel", model: "secondary-route", reasoningEffort: "low" };
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary,
     fallbackRoutes: [secondaryRoute, primary, { ...secondaryRoute, model: "must-not-reach", reasoningEffort: "high" }],
@@ -431,15 +452,26 @@ test("native RATE_LIMIT rollover changes provider channel with exact effort, fin
     const agent = await fixture.createAuxiliary("dsmm-reviewer"); await runFixtureTurn(agent);
     const routes = (adapter: RoutingFixtureAdapter) => adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort }));
     assert.deepEqual(routes(fixture.adapter), [primary, primary, primary]);
-    assert.deepEqual(routes(secondaryAdapter), [secondaryRoute, secondaryRoute]);
-    assert.deepEqual(headerRoutes(agent), [primary, secondaryRoute]);
-    assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 4);
+    assert.deepEqual(routes(secondaryAdapter), []);
+    assert.deepEqual(headerRoutes(agent), [primary]);
+    assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "assistant/attempt").length, 2);
     assert.equal(agent.session.snapshotEvents().some((event) => event.type === "turn/end" && event.data.reason.kind === "error"), true);
-    secondaryAdapter.rateLimitModels.clear();
+    fixture.adapter.streamChunks = undefined;
     await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [primary, primary, primary], "the admitted secondary channel never wraps back to primary");
+    assert.deepEqual(routes(fixture.adapter), Array(4).fill(primary));
+    assert.deepEqual(headerRoutes(agent), [primary]);
+    fixture.adapter.unavailableModels.add(primary.model);
+    const secondary = await fixture.createAuxiliary("dsmm-reviewer");
+    await runFixtureTurn(secondary);
+    assert.deepEqual(routes(secondaryAdapter), [secondaryRoute, secondaryRoute]);
+    assert.equal(secondary.session.snapshotEvents().filter(event => event.type === "assistant/attempt").length, 2);
+    secondaryAdapter.rateLimitModels.clear();
+    fixture.adapter.unavailableModels.clear();
+    await runFixtureTurn(secondary);
+    assert.deepEqual(routes(fixture.adapter), Array(4).fill(primary), "the admitted secondary channel never wraps back to primary");
     assert.deepEqual(routes(secondaryAdapter), [secondaryRoute, secondaryRoute, secondaryRoute]);
-    assert.deepEqual(headerRoutes(agent), [primary, secondaryRoute]);
+    assert.deepEqual(headerRoutes(secondary), [secondaryRoute]);
+    assert.equal(secondary.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
     assert.equal([...agent.session.snapshotEvents()].reverse().find((event) => event.type === "turn/end")?.data.reason.kind, "completed");
     assert.equal(tools, 1);
     assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "tool/call").length, 1);

@@ -221,7 +221,7 @@ test("resolveConfig overlays plugin config on defaults", () => {
 
 test("root model policy resolves native by default while deployment transports stay sparse", () => {
   assert.equal(resolveConfig().rootModelPolicy, "native");
-  assert.equal(DSMM_SETTINGS_SCHEMA({}).rootModelPolicy, "native");
+  assert.equal(DSMM_SETTINGS_SCHEMA({} as DsmmSettings).rootModelPolicy, "native");
   assert.deepEqual(DSMM_CONFIG_SCHEMA({}), {});
   const omitted = DSMM_NATIVE_CONFIG_SCHEMA({}).rootModelPolicy as unknown as { get(): unknown };
   assert.equal(omitted.get(), undefined);
@@ -229,17 +229,17 @@ test("root model policy resolves native by default while deployment transports s
     const config = { rootModelPolicy };
     assert.deepEqual(DSMM_CONFIG_SCHEMA(config), config);
     assert.equal(resolveConfig(config).rootModelPolicy, rootModelPolicy);
-    assert.equal(DSMM_SETTINGS_SCHEMA(config).rootModelPolicy, rootModelPolicy);
+    assert.equal(DSMM_SETTINGS_SCHEMA(config as DsmmSettings).rootModelPolicy, rootModelPolicy);
     const native = DSMM_NATIVE_CONFIG_SCHEMA(config).rootModelPolicy as unknown as { get(): unknown };
     assert.equal(native.get(), rootModelPolicy);
     assert.equal(resolveConfig({ ...config, modelParameters: { passthrough: false } }).modelParameters.passthrough, false);
   }
   for (const rootModelPolicy of ["auto", "Native", "", false, 0, null, undefined, {}, []]) {
-    const config = { rootModelPolicy };
-    assert.throws(() => resolveConfig(config as unknown as DsmmPluginConfig));
-    assert.throws(() => DSMM_CONFIG_SCHEMA(config));
-    assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA(config));
-    assert.throws(() => DSMM_SETTINGS_SCHEMA(config));
+    const config: unknown = { rootModelPolicy };
+    assert.throws(() => resolveConfig(config as DsmmPluginConfig));
+    assert.throws(() => DSMM_CONFIG_SCHEMA(config as DsmmPluginConfig));
+    assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA(config as DsmmPluginConfig));
+    assert.throws(() => DSMM_SETTINGS_SCHEMA(config as DsmmSettings));
   }
 });
 

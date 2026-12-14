@@ -13,10 +13,14 @@ import { AgentPresetRegistry } from "@deepseek-ai/dsh-agent-preset-registry";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import * as Connection from "@deepseek-ai/dsh-client-connection";
 import { LlmRuntime } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
+import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import * as NativeToolRegistry from "@deepseek-ai/dsh-tool-registry-native";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import DsmmPlugin from "../src/index.ts";
 import { createCorePermissionAuthority } from "../src/core-permission-authority.ts";
@@ -49,8 +53,8 @@ async function fixture() {
     ctx.provide("profileContext", { ...permissionHostProfile(directory, home,
       { defaultActive: false, lsp: { enabled: false }, presets: { root: join(directory, "presets") } }),
       baseUrl: new URL("../", import.meta.url).href });
-    for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime],
-      [SystemPrompt, {}], [ToolRuntime, { mode: "native" }], [AgentLoop, {}], [Loader, { baseUrl: new URL("../", import.meta.url).href }], [AgentPresetRegistry, { default: "standard" }],
+    for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime],
+      [SystemPrompt, {}], [ToolRuntime], [NativeToolRegistry], [AgentLoop, {}], [Loader, { baseUrl: new URL("../", import.meta.url).href }], [AgentPresetRegistry, { default: "standard" }],
       [RemoteAccessService], [MemoryCredentials], [Connection], [TypertRegistry], [TypertGatewayService, {}],
       [ApprovalService, { policy: "ask" }], [SandboxPolicyService, { mode: "workspace-write" }], [SkillRegistry, {}]] as const) {
       await ctx.plugin(plugin as never, config as never).await();
@@ -73,6 +77,7 @@ async function fixture() {
       const plugin = sdk(`@deepseek-ai/${name}`);
       const fiber = ctx.plugin(plugin.default, config); await fiber.await(); assert.equal(fiber.state, 2);
     }
+    await ctx.plugin(SubagentRuntime, {}).await();
     ctx.provide("webServer", { host: "127.0.0.1" });
     for (const id of ["standard", "dsmm-unknown"]) {
       await ctx.agentPresets.register({ id, name: id, description: "Permission root composition", plugins: [] });
@@ -90,8 +95,7 @@ async function fixture() {
     }
     const create = async (preset = "standard", historical = preset, parentAgent?: Agent) => {
       const handle = await ctx.agents.create({ sessionId: SessionId(randomUUID()),
-        ...parentAgent === undefined ? {} : { parentAgent },
-        meta: { cwd: directory, agentPreset: historical, ...parentAgent === undefined ? {} : { origin: "subagent" as const } },
+        meta: { cwd: directory, agentPreset: historical, ...parentAgent === undefined ? {} : { origin: "subagent" as const, parentSession: parentAgent.id } },
         agentOptions: { provider: "unused-local", model: "unused-local" },
         async setup(scope) { await ctx.agentPresets.mount(scope, preset); } });
       handles.push(handle); return handle.agent;
@@ -103,6 +107,7 @@ async function fixture() {
     for (const root of [orchestrator, historicalStandard]) {
       assert.equal(ctx.agentPresets.composedPreset(root.ctx), "dsmm-orchestrator");
     }
+    const child = await create("standard", "standard", pre);
     const core = await mountPermissionHostCore(ctx, DsmmPlugin);
     const host = ctx.dsmmNativeAdmission, profiles = ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
     const lifetime = new AbortController(); core.ctx.effect(() => () => lifetime.abort());
@@ -113,7 +118,7 @@ async function fixture() {
     const describe = (root = pre) => invoke(root, "describeRules");
     const save = (root: Agent, expectedRevision: string, outsideReads: "allow" | "deny" = "deny") => invoke(root, "saveRules", { expectedRevision, changes: { outsideReads } });
     const deployment = ctx.dsmmDeploymentConfig;
-    return { ctx, core, host, profiles, pre, readonly, unknown, orchestrator, historicalStandard, builder, authority, create, describe, save, deployment,
+    return { ctx, core, host, profiles, pre, child, readonly, unknown, orchestrator, historicalStandard, builder, authority, create, describe, save, deployment,
       async dispose() { await core.dispose(); for (const handle of handles.reverse()) await handle.dispose(); await ctx.fiber.dispose();
         const exact = await realpath(directory); assert.equal(dirname(exact), parent); await rm(exact, { recursive: true }); } };
   } catch (error) {
@@ -214,8 +219,9 @@ test("root identity, realm and current Core owner remain mandatory for native RP
   const f = await fixture();
   try {
     const source = f.deployment.store.read(), revision = f.deployment.permissionSource().revision;
-    const child = await f.create("standard", "standard", f.pre);
-    await assert.rejects(f.save(child, revision));
+    await assert.rejects(f.create("standard", "standard", f.pre), { code: "UNAUTHORIZED" });
+    assert.throws(() => f.authority.assertWritable(f.child), { code: "not-owned" });
+    await assert.rejects(f.save(f.child, revision));
     assert.throws(() => f.authority.assertWritable({ ...f.pre } as Agent), { code: "not-owned" });
     const rootContext = f.pre.ctx;
     const foreign = rootContext.isolate("agents");

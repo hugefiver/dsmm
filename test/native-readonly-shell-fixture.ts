@@ -15,7 +15,7 @@ import * as ManagedPwsh from "../lib/permission-pwsh.js";
 import { PermissionRefusal } from "../lib/permission-control.js";
 import { DsmmRolePolicy } from "../lib/role-policy.js";
 import { DeepworkModeController } from "../lib/state.js";
-import { nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import { waitForPermissionHost } from "./permission-host-fixture.ts";
 
 const sandbox = await nativeFixturePlugin("@deepseek-ai/dsh-sandbox-policy");
@@ -104,7 +104,17 @@ async function shellFixture(managed: boolean, config: DsmmPluginConfig = {}, nat
       const raw = f.ctx.get("agentPresets")?.serviceFor(agent, "tools");
       return raw === undefined ? agent.ctx.get("tools")! : getTraceable(agent.ctx, raw);
     };
-    const execute = (agent: Agent, name: string, args: unknown) => toolsFor(agent).execute({ agent, name, arguments: args,
+    // RC1 masks inherited shells on readonly agents. Exercise the runtime guard with the exact Host definitions in the agent's own layer.
+    const exposeShells = (agent: Agent, kinds = ["bash", "pwsh"]) => {
+      const tools = toolsFor(agent);
+      for (const name of kinds.flatMap(kind => [kind, `fixture_${kind}_alias`])) {
+        const definition = f.tools.get(name);
+        assert.ok(definition);
+        const unregister = tools.register(definition);
+        if (name.includes("pwsh")) pwshFiber.ctx.effect(() => unregister);
+      }
+    };
+    const execute = (agent: Agent, name: string, args: unknown) => executeFixtureTool(toolsFor(agent), { agent, name, arguments: args,
       callId: ToolCallId(randomUUID()), signal: new AbortController().signal });
     const full = (agent: Agent) => {
       sandbox.setSandboxMode(agent.session, "danger-full-access"); approval.setApprovalPolicy(agent.session, "never");
@@ -158,9 +168,11 @@ async function shellFixture(managed: boolean, config: DsmmPluginConfig = {}, nat
       else await read(agent);
       const before = starts;
       assert.equal((await execute(agent, "read", { file_path: paths[0] })).isError, true);
-      if (managed) for (const name of options.missingPwsh ? ["bash"] : ["bash", "pwsh"]) {
+      for (const name of options.missingPwsh ? ["bash"] : ["bash", "pwsh"]) {
+        assert.ok(toolsFor(agent).get(name, agent), name);
+        if (!managed) continue;
         assert.ok(f.ctx.get("dsmmPermissionController")!.coverage(ownShells ? agent : undefined).some(row => row.name === name));
-        if (!ownShells) assert.equal(toolsFor(agent).get(name, agent), f.tools.get(name, agent), "the tested selected tool must be the managed registration");
+        if (!ownShells) assert.equal(toolsFor(agent).get(name, agent), f.tools.get(name), "the tested selected tool must be the managed registration");
       }
       const results = [];
       for (const request of requests) results.push({ tool: request.name, result: await execute(agent, request.name, request.args) });
@@ -168,7 +180,7 @@ async function shellFixture(managed: boolean, config: DsmmPluginConfig = {}, nat
       assert.deepEqual(results.map(row => [row.tool, row.result.isError]), requests.map(row => [row.name, true]), JSON.stringify({ results, starts: starts - before, effects: paths.map(path => existsSync(path) ? readFileSync(path, "utf8") : null) }));
       assert.equal(starts, before, "readonly tools must not start a shell"); noEffects(); noApprovals(agent);
     };
-    return { ...f, requests, execute, control, denied, full, read, noEffects, noApprovals, toolsFor, mountShells, starts: () => starts,
+    return { ...f, requests, execute, control, denied, full, read, noEffects, noApprovals, toolsFor, mountShells, exposeShells, starts: () => starts,
       shellSpecs, interactiveAnswers: () => interactiveAnswers,
       async unmountPwsh() { await pwshFiber.dispose(); },
       async mountPwsh() { pwshFiber = pwshScope.plugin(pwshPlugin, {}); await pwshFiber.await(); registerAlias(pwshFiber.ctx, "pwsh");
@@ -220,8 +232,10 @@ for (const managed of [false, true]) {
         approval.setApprovalPolicy(root.session, "ask");
       }
       root.session.append("turn/end", { turn: 1, reason: { kind: "completed" } });
-      const child = await f.createAuxiliary("dsmm-reviewer", undefined, "one-shot", root);
+      const child = await f.createAuxiliary("dsmm-reviewer");
+      f.exposeShells(child);
       try {
+        for (const name of ["bash", "pwsh"]) assert.ok(f.toolsFor(child).get(name, child));
         const before = f.starts();
         for (const kind of ["bash", "pwsh"] as const) assert.equal((await f.execute(child, kind, {
           command: "echo before; echo after", description: "Linear grant cannot lift readonly role", workdir: f.profileDir,
@@ -254,13 +268,15 @@ for (const managed of [false, true]) {
   test(`native Full Access readonly child blocks real ${managed ? "managed" : "raw"} bash/pwsh before execution, direct and AgentLoop`, async t => {
     const f = await shellFixture(managed);
     try {
-      const parent = await f.create({ agentPreset: "standard" }); await f.control(parent);
+      await f.control(await f.create({ agentPreset: "standard" }));
+      const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
       const child = await f.createAuxiliary("dsmm-reviewer", undefined, "one-shot", parent);
+      f.exposeShells(child);
       const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
       const policy = new DsmmRolePolicy(f.ctx as unknown as DshContext, runtime.getSettings, new DeepworkModeController(f.ctx as unknown as DshContext));
       assert.equal(policy.identity(child as unknown as DshAgent).readOnly, true);
       assert.equal(f.ctx.get("dsmmNativeAdmission")!.invocation(child)?.target, "dsmm-reviewer");
-      assert.equal(f.agents.isOwnedBy(child.id, parent), true);
+      assert.equal(f.subagents.rootOf(child), parent);
       await f.denied(child);
       const results: Array<{ name: string; result: ToolExecutionResult }> = [];
       f.ctx.on("tools/result", (exec, result) => { if (exec.agent === child) results.push({ name: exec.name, result }); }, { global: true });
@@ -284,15 +300,15 @@ for (const managed of [false, true]) {
       assert.deepEqual(results.map(row => [row.name, row.result.isError]), [["read", false], ...f.requests.map(row => [row.name, true])]);
       assert.ok(results[0].result.content.some(block => block.type === "text" && block.text.includes("unchanged readonly sentinel")));
       assert.equal(f.starts(), before); f.noEffects(); f.noApprovals(child);
-      t.diagnostic("parent ordinary shells execute and alias permission decisions are preserved; child direct and AgentLoop starts=0; read succeeds and all mutations are denied; approvals=0");
+      t.diagnostic("standard shells execute and alias permission decisions are preserved; child direct and AgentLoop starts=0; read succeeds and all mutations are denied; approvals=0");
     } finally { await f.dispose(); }
   });
 
   test(`native Full Access readonly child/scope-off rejects ${managed ? "managed" : "raw"} shell; ordinary controls execute`, async t => {
     const f = await shellFixture(managed, { defaultActive: true, guards: { scope: "off" } });
     try {
-      const root = await f.create({ agentPreset: "standard" });
-      const child = await f.createAuxiliary("dsmm-reviewer", undefined, "one-shot", root);
+      const child = await f.createAuxiliary("dsmm-reviewer");
+      f.exposeShells(child);
       try { await f.denied(child); } finally { await f.releaseAuxiliary(child); }
       const ordinary = await f.create({ agentPreset: "standard" }); await f.control(ordinary);
       const rules = f.ctx.get("dsmmPermissionController")!.rules, refresh = rules.refresh;
@@ -313,9 +329,12 @@ for (const managed of [false, true]) {
       const late = await f.create({ agentPreset: "dsmm-orchestrator" });
       const lateChild = await f.createAuxiliary("dsmm-reviewer", undefined, "one-shot", late);
       try {
+        f.exposeShells(lateChild);
         await f.unmountPwsh();
+        assert.equal(f.toolsFor(lateChild).get("pwsh", lateChild), undefined);
         await f.denied(lateChild, { missingPwsh: true });
         await f.mountPwsh();
+        f.exposeShells(lateChild, ["pwsh"]);
         await f.denied(lateChild);
       } finally { await f.releaseAuxiliary(lateChild); }
       t.diagnostic("read-only child denies mutations across scope-off; optional pwsh absent/late retains readonly; ordinary controls execute");
@@ -327,8 +346,10 @@ for (const managed of [false, true]) {
       subagents: { enableRunInBackground: true, backgroundMode: "continuable" } };
     const f = await shellFixture(managed, config);
     try {
-      const parent = await f.create({ agentPreset: "standard" }); await f.control(parent);
+      await f.control(await f.create({ agentPreset: "standard" }));
+      const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
       const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", parent);
+      f.exposeShells(child);
       // The native pre-step hold keeps this exact Agent resident until drain/resume.
       f.full(child);
       const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;

@@ -10,7 +10,9 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent, AgentHandle } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmRuntime, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import * as nativeSpawn from "@deepseek-ai/dsh-subagent-spawn-in-process";
@@ -106,20 +108,23 @@ export function nativeConfigRun(options: { managedPermissionSettings?: boolean; 
     const loaded = loadProfileDirectory("dsh", dir, presetSdk.resolve("@deepseek-ai/dsh-app-boot"));
     assert.deepEqual(loaded.layers, []);
     assert.deepEqual(loaded.skippedBundles, []);
-    const profileContext = { ...loaded, home, installAnchor: presetSdk.resolve("@deepseek-ai/dsh-app-boot"), overlays: [], startedBundles: [] };
+    const profileContext = { ...loaded, home, installAnchor: presetSdk.resolve("@deepseek-ai/dsh-app-boot"), overlayPaths: [], startedBundles: [] };
     const ctx = new Context();
     const handles: AgentHandle[] = [];
     try {
       ctx.provide("profileContext", profileContext);
+      await ctx.plugin(PersistedSessionDataService).await();
       await Promise.all([
         ctx.plugin(AgentRegistry), ctx.plugin(SessionStore), ctx.plugin(SessionProjectionRegistry),
-        ctx.plugin(LlmRuntime), ctx.plugin(SystemPrompt, {}), ctx.plugin(ToolRuntime, { mode: "native" }), ctx.plugin(SkillRegistry, {})
+        ctx.plugin(LlmRuntime), ctx.plugin(SystemPrompt, {}), ctx.plugin(ToolRuntime), ctx.plugin(SkillRegistry, {})
       ].map((fiber) => fiber.await()));
-      if (options.managedRuntime || options.stockRuntime) {
+      await ctx.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-tool-registry-native")).await();
+      {
         const filesystem = await nativeFixturePlugin("@deepseek-ai/dsh-fs-local");
         await ctx.plugin(filesystem.default, { cwd: dir }).await();
         const workingDirectory = await nativeFixturePlugin("@deepseek-ai/dsh-working-directory");
         await ctx.plugin(workingDirectory.default, { defaultDirectory: dir }).await();
+        await ctx.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-working-directory-context")).await();
         const startup = ctx.plugin(SubagentRuntime, {}); await startup.await();
         assert.equal(startup.state, 2, "native runtime must activate before Core startup");
         const { SessionQueryEngine } = await nativeFixturePlugin("@deepseek-ai/dsh-session-query", "@deepseek-ai/dsh-subagent-spawn-in-process");
@@ -128,7 +133,7 @@ export function nativeConfigRun(options: { managedPermissionSettings?: boolean; 
           async searchEvents(): Promise<never> { throw new Error("config fixture does not offer full-text search"); }
         }
         await ctx.plugin(ExactQuery).await();
-      } else await ctx.plugin(SubagentRuntime, {}).await();
+      }
       const adapter = new RoutingFixtureAdapter();
       ctx.llm.registerAdapter(["fixture"], adapter);
       await ctx.plugin(AgentLoop, {}).await();
@@ -159,7 +164,7 @@ export function nativeConfigRun(options: { managedPermissionSettings?: boolean; 
       assert.equal(deployment.entryId, "include:dsmm");
       const lifecycle = { partialDisposes: 0, updates: 0, scopeDisposals: 0, agentDisposals: 0 };
       ctx.on("loader/partial-dispose", (row) => { if (row === entry) lifecycle.partialDisposes++; });
-      ctx.on("internal/update", function (_config, _noSave, next) {
+      ctx.on("internal/update", function (_config, next) {
         if (this === fiber) lifecycle.updates++;
         return next();
       }, { global: true });
@@ -183,8 +188,7 @@ export function nativeConfigRun(options: { managedPermissionSettings?: boolean; 
           appendFileSync(journal, `${JSON.stringify({ probe: "create-agent", name, parent: parentAgent?.id })}\n`);
           const handle = await ctx.agents.create({
             sessionId: SessionId(`native-config-${randomUUID()}`),
-            meta: { cwd: dir, ...(parentAgent ? { origin: "subagent" as const } : {}) },
-            ...(parentAgent ? { parentAgent } : {}),
+            meta: { cwd: dir, ...(parentAgent ? { origin: "subagent" as const, parentSession: parentAgent.id } : {}) },
             agentOptions: { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("low") }
           });
           handles.push(handle);

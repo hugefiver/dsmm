@@ -6,7 +6,9 @@ import { COMPOSITION_ID, bootstrapFacade, carrierBootstrap, compositionBundle, c
 
 const SESSION_PROVIDER_IDS = ["@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-api-remotes", "@deepseek-ai/dsh-client-file-upload", "@deepseek-ai/dsh-api-session-controller", "@deepseek-ai/dsh-client-ui-session"];
 export const THEME_CLIENT_IDS = ["@deepseek-ai/dsh-api-remote-access", "@deepseek-ai/dsh-api-remotes", "@deepseek-ai/dsh-client-ui-settings", "@deepseek-ai/dsh-client-shortcuts", "@deepseek-ai/dsh-client-ui-theme"];
-export const NATIVE_IDS = [...new Set(["@deepseek-ai/dsh-client-modules", "@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-ui-tool", ...SESSION_PROVIDER_IDS, ...THEME_CLIENT_IDS])];
+const REACT_ID = "@deepseek-ai/dsh-client-ui-react";
+export const UI_LIBRARY_IDS = [REACT_ID, "@deepseek-ai/dsh-client-ui-slots", "@deepseek-ai/dsh-client-ui-primitives"];
+export const NATIVE_IDS = [...new Set(["@deepseek-ai/dsh-client-modules", ...UI_LIBRARY_IDS, "@deepseek-ai/dsh-client-connection", "@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-typert-registry", "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-ui-tool", ...SESSION_PROVIDER_IDS, ...THEME_CLIENT_IDS])];
 const mime = { ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf" };
 
 export async function resolveNativeClientBundle(nativeRequire, id) {
@@ -20,6 +22,20 @@ export async function resolveNativeClientBundle(nativeRequire, id) {
   const subpath = relative(packageRoot, filename);
   assert.ok(subpath !== "" && !subpath.startsWith("..") && !isAbsolute(subpath), `${id} browser client export escaped its package`);
   return { filename, manifest };
+}
+
+/** Register the React provider's split factories before synchronous JSX imports. */
+export async function preloadReactChunks(nativeRequire, bundles) {
+  const { filename } = await resolveNativeClientBundle(nativeRequire, REACT_ID);
+  const directory = dirname(filename);
+  const scripts = [];
+  for (const file of await readdir(directory)) {
+    if (!/^client\.[\w-]+\.js$/u.test(file)) continue;
+    const url = `/bundles/react/${file}`;
+    bundles.set(url, await readFile(join(directory, file)));
+    scripts.push(`<script src="${url}"></script>`);
+  }
+  return scripts.join("");
 }
 
 /** Serve only run-owned test HTML and exact installed, unmodified artifacts. */
@@ -51,7 +67,7 @@ export async function startProfileUiServer({ nativeRequire, packageRoot, sha256,
   rows.push({ id: "@dsmm/dsmm", url: "/bundles/dsmm.js", inject: [COMPOSITION_ID, "@deepseek-ai/dsh-api-gateway", "@deepseek-ai/dsh-client-ui-renderer"] });
   const graph = createBootGraph(rows, sha256);
   const escapeJson = (value) => JSON.stringify(value).replaceAll("<", "\\u003c");
-  const html = renderIndex(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DSMM native profile component acceptance</title><link rel="icon" href="/native/favicon.svg">${styles.map((name) => `<link rel="stylesheet" href="/native/assets/${name}">`).join("")}<script>${bootstrapFacade(libraries)}${carrierBootstrap()}window.__DSH_BOOT__=${escapeJson(graph)};</script>${rows.map(({ url }) => `<script src="${url}"></script>`).join("")}</head><body><div id="root"></div><script type="module" src="/native/assets/${indexFiles[0]}"></script></body></html>`);
+  const html = renderIndex(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DSMM native profile component acceptance</title><link rel="icon" href="/native/favicon.svg">${styles.map((name) => `<link rel="stylesheet" href="/native/assets/${name}">`).join("")}<script>${bootstrapFacade(libraries)}${carrierBootstrap()}window.__DSH_BOOT__=${escapeJson(graph)};</script>${await preloadReactChunks(nativeRequire, bundles)}${rows.map(({ url }) => `<script src="${url}"></script>`).join("")}</head><body><div id="root"></div><script type="module" src="/native/assets/${indexFiles[0]}"></script></body></html>`);
   const errors = [];
   const server = createServer((request, response) => {
     void (async () => {

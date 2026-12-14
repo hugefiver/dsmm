@@ -97,7 +97,7 @@ test("force background is a strict deployment-only boolean with independent enab
       assert.equal((error as { field: string }).field, "subagents.forceBackground");
       return true;
     });
-    assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA({ subagents: { forceBackground } }));
+    assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA(JSON.parse(JSON.stringify({ subagents: { forceBackground } }))));
   }
 });
 
@@ -151,7 +151,7 @@ test("two actual Loader entries inherit one global base; volatile pins/unset pre
     assert.equal(manager(b).getStartupSettings().defaultActive, false);
     assert.equal(manager(a).getSettings().defaultActive, false, "no-argument getter is not raw latest desired");
     const liveRoots = a.agents.list();
-    await assert.rejects(a.create({ origin: "subagent" }, undefined, { parentAgent: old }), { code: "UNAUTHORIZED" }, "parent lineage cannot grant admission without valid managed child admission");
+    await assert.rejects(a.create({ origin: "subagent", parentSession: old.id }), { code: "UNAUTHORIZED" }, "parent lineage cannot grant admission without valid managed child admission");
     assert.deepEqual(a.agents.list(), liveRoots, "failed unpublished child admission preserves the live roots");
     assert.equal(manager(a).admission(old as DshAgent), oldAdmission, "failed child admission preserves the complete old deployment/epoch");
     const draft = await manager(a).save({ id: "runtime-overlay", expectedRevision: null, content: '{"version":1,"id":"runtime-overlay","settings":{"workflow":{"reviewCap":2},"roleRouting":{"dsmm-reviewer":{"primary":{"provider":"fixture","model":"overlay-review"}}}}}' });

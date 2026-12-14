@@ -1,4 +1,4 @@
-import { appendPluginRecord, pluginRecordOf } from "@deepseek-ai/dsh-session";
+import { appendPluginRecord, pluginRecordOf } from "@deepseek-ai/dsh-session-store";
 import type { Session, SessionEvent } from "@deepseek-ai/dsh-session";
 import type { DshSession, DshSessionEvent } from "./dsh-types.js";
 import type { DsmmRolePolicyEventData } from "./dsh-events.js";

@@ -12,7 +12,6 @@ import * as Cordis from "@deepseek-ai/cordis";
 import { Context } from "@deepseek-ai/cordis";
 import type { Service } from "@deepseek-ai/cordis";
 import * as ConnectionHost from "@deepseek-ai/dsh-client-connection";
-import * as SlotCore from "@deepseek-ai/dsh-client-ui-slots";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import { RemoteError, remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
@@ -32,12 +31,13 @@ import type { DshAgent, DshContext } from "../src/dsh-types.js";
 import { createSnapshotStore } from "@deepseek-ai/dsh-client-store";
 import type { SessionSnapshot, SessionEventWindow } from "@deepseek-ai/dsh-api-session-controller/client";
 import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { LlmAttemptId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
 import type { RoleCallObservationState } from "../src/client/role-call-observations.ts";
 import type { SessionProfileSnapshot, SessionProfileSelectRequest } from "../src/profile-types.js";
-import { nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixture.ts";
 
 const require = createRequire(import.meta.url);
 const sdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? new URL("../package.json", import.meta.url));
@@ -99,10 +99,9 @@ async function nativeClient<T>(packageName: string, document: ReturnType<typeof 
   const notRendering = () => { throw new Error("Startup regression must not pretend to render a browser UI"); };
   return factory((id) => {
     if (id === "@deepseek-ai/cordis") return Cordis;
-    if (id === "@deepseek-ai/dsh-client-ui-slots") return SlotCore;
     if (id === "react-dom") return { flushSync: notRendering };
     if (id === "react-dom/client") return { createRoot: notRendering, hydrateRoot: notRendering };
-    if (id === "@deepseek-ai/dsh-client-ui-primitives") return { Button: notRendering, Input: notRendering };
+    if (id === "@deepseek-ai/dsh-client-ui-primitives" || id === "@deepseek-ai/dsh-client-ui-primitives/client") return { Button: notRendering, Input: notRendering };
     if (id === "@deepseek-ai/dsh-client-store") return require(id);
     if (externals !== undefined && Object.hasOwn(externals, id)) return externals[id];
     assert.ok(["react", "react/jsx-runtime"].includes(id), `unexpected native runtime dependency ${id}`);
@@ -201,17 +200,19 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
     const generation = (client.connection as unknown as ConnectionClient.ConnectionHandle).generation;
     for (let round = 0; round < 1000 && generation.getSnapshot() === undefined; round++) await setImmediate();
     assert.notEqual(generation.getSnapshot(), undefined, "startup fixture establishes the native Remote event generation");
-    const renderer = await nativeClient<typeof RendererClient>("@deepseek-ai/dsh-client-ui-renderer", dom.document);
+    const slots = await nativeClient<typeof import("@deepseek-ai/dsh-client-ui-slots/client")>("@deepseek-ai/dsh-client-ui-slots", dom.document);
+    const renderer = await nativeClient<typeof RendererClient>("@deepseek-ai/dsh-client-ui-renderer", dom.document, undefined, undefined, { "@deepseek-ai/dsh-client-ui-slots/client": slots });
     const locale = await nativeClient<typeof LocaleClient>("@deepseek-ai/dsh-client-locale", dom.document);
     const productionSource = await currentClientSource();
     const production = await nativeClient<ClientPlugin>("@dsmm/dsmm", dom.document, productionSource, undefined, { "@deepseek-ai/dsh-api-gateway/client": remoteModule });
     async function installUi() {
+      client.provide("modules", {});
       await client.plugin(renderer).await();
       await client.plugin({ name: "native-standalone-locale", apply(ctx: Context) { ctx.provide("locale", new locale.LocaleRuntime(ctx)); } }).await();
     }
     if (!deferUi) await installUi();
     const entry = client.plugin(production);
-    return { host, client, production, entry, remoteFiber, calls, requests, styles: dom.styles, installUi,
+    return { host, client, slots, production, entry, remoteFiber, calls, requests, styles: dom.styles, installUi,
       declareRoleTools: () => client.slots.register({ name: "root", children: { "tool.call.toolview": { kind: "keyed", scope: "session" } } }, RoleToolsShell),
       declareSettings: () => client.slots.register({ name: "root", children: { "settings.section": { kind: "list", scope: "root" }, "conversation.header.leading": { kind: "single", scope: "root" } } }, SettingsShell),
       declarePlugins: () => client.slots.register({ name: "root", priority: 1, children: { "plugins.bundle.config": { kind: "keyed", scope: "root" } } }, PluginsShell),
@@ -271,12 +272,12 @@ test("native Settings resolves profile labels from the active locale without rep
     assert.equal(section.options.id, "dsmm-profiles");
     assert.equal(section.options.order, 30);
     assert.equal(section.locale, "settings.dsmm-profiles");
-    assert.equal(SlotCore.resolveSlotLabel(section.options.label), en.title);
+    assert.equal(f.slots.resolveSlotLabel(section.options.label), en.title);
     f.client.locale.setLocale("zh");
-    assert.equal(SlotCore.resolveSlotLabel(section.options.label), zh.title);
+    assert.equal(f.slots.resolveSlotLabel(section.options.label), zh.title);
     assert.deepEqual(f.client.slots.entries("settings.section"), rows, "changing display locale must preserve the native section registrations");
     f.client.locale.setLocale("en");
-    assert.equal(SlotCore.resolveSlotLabel(section.options.label), en.title);
+    assert.equal(f.slots.resolveSlotLabel(section.options.label), en.title);
     assert.equal(section.options.id, "dsmm-profiles");
     await settled(profilesFace(f));
   } finally { await f.dispose(); }
@@ -497,7 +498,7 @@ test("current native Session running transition rereads stale busy capability be
     if (endpoint === "dsmmProfiles/selectSession") { writes.push(args.request as SessionProfileSelectRequest); return Promise.resolve({ ok: true, value: actual }); }
   });
   const session = createSnapshotStore<SessionSnapshot>({ sessionId: id, running: true, pendingSubmissions: [], subagent: null, removed: false,
-    openState: "open", openError: null, hasMore: false, loadingOlder: false, promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false });
+    openState: "open", openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false });
   const current = createSnapshotStore<StandardSourceBinding>({ key: id, hooks: {}, keyedHooks: {}, props: {} });
   const eventSource = createSnapshotStore<SessionEventWindow>({ entries: [], revision: 0, hasMore: false, change: { kind: "replace", entries: [] } });
   const binding = { sessionId: id, session, eventSource };
@@ -510,7 +511,7 @@ test("current native Session running transition rereads stale busy capability be
     for (let round = 0; round < 1000 && (reads === 0 || face.hooks.profiles.getSnapshot().sessionBusy !== null); round++) await setImmediate();
     assert.equal(reads, 1); assert.equal(face.hooks.profiles.getSnapshot().session?.canApplyOverlay, false);
     eventSource.set({ ...eventSource.getSnapshot(), revision: 1, change: { kind: "settle-assistant", attemptId: LlmAttemptId("settled-attempt") } });
-    const row = { type: "event" as const, event: Session.create(id).append("turn/end", { turn: 1, reason: { kind: "completed" } }) };
+    const row = { type: "event" as const, event: createSession(id).append("turn/end", { turn: 1, reason: { kind: "completed" } }) };
     eventSource.set({ ...eventSource.getSnapshot(), entries: [row], revision: 2, change: { kind: "append", entries: [row] } });
     current.set({ ...current.getSnapshot() });
     await setImmediate();
@@ -571,21 +572,21 @@ test("production role-call source recovers through real added events independent
       });
       creating = native.create({ agentPreset: "dsmm-orchestrator" }, undefined, { sessionId: id });
       if (timing === "after-error") {
-        for (let i = 0; i < 1000 && source.getSnapshot().issue?.code !== "not-owned"; i++) await setImmediate();
-        assert.equal(source.getSnapshot().issue?.code, "not-owned");
-        assert.equal(opens(), 2, "the first true reauthenticates before admission");
+        for (let i = 0; i < 1000 && summaries.length === 0; i++) await setImmediate();
+        assert.equal(summaries[0]?.available, false);
+        assert.equal(opens(), 1, "a session without a published Agent must not reopen observation");
       }
       admit(); const root = await creating;
       for (let i = 0; i < 1000 && summaries.length < 2; i++) await setImmediate();
-      assert.deepEqual(summaries.map(summary => summary.available), [true, true]);
+      assert.deepEqual(summaries.map(summary => summary.available), [false, true]);
       assert.equal(summaries[1].admitted, true);
       if (timing === "after-error") assert.equal(summaries[0].admitted, false);
       releaseError();
       for (let i = 0; i < 1000 && source.getSnapshot().status !== "live"; i++) await setImmediate();
       assert.equal(source.getSnapshot().status, "live"); assert.equal(source.getSnapshot().issue, undefined);
-      assert.equal(opens(), timing === "after-error" ? 3 : 2);
+      assert.equal(opens(), 2);
       native.adapter.beforeStream = () => childHeld;
-      const result = await root.ctx.tools.execute({ agent: root, name: "dsmm_category", callId: ToolCallId("startup-recovered-call"),
+      const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category", callId: ToolCallId("startup-recovered-call"),
         arguments: { category: "dsmm-coding", description: "startup observation", prompt: "Return fixture answer", run_in_background: true }, signal: new AbortController().signal });
       assert.equal(result.isError, false, JSON.stringify(result));
       await new Promise<void>(resolve => {
@@ -654,7 +655,7 @@ test("historical open idle binding recovers after native Agent admission through
    }, native.ctx);
   const id = SessionId("history-before-native-agent");
   const session = createSnapshotStore<SessionSnapshot>({ sessionId: id, running: false, pendingSubmissions: [], subagent: null, removed: false,
-    openState: "open", openError: null, hasMore: false, loadingOlder: false, promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
+    openState: "open", openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
   const current = createSnapshotStore<StandardSourceBinding>({ key: id, hooks: {}, keyedHooks: {}, props: {} });
    const binding = { sessionId: id, session };
    let creating: ReturnType<typeof native.create> | undefined;
@@ -680,15 +681,15 @@ test("historical open idle binding recovers after native Agent admission through
      });
      creating = native.create({}, undefined, { sessionId: id });
      if (timing === "after-error") {
-       for (let i = 0; i < 1000 && face.hooks.profiles.getSnapshot().sessionIssue?.code !== "activation"; i++) await setImmediate();
-       assert.equal(face.hooks.profiles.getSnapshot().sessionIssue?.code, "activation", "the first native true must query immediately, before admission completes");
-       assert.equal(face.hooks.profiles.getSnapshot().sessionReadinessPending, false, "activation is immediately visible");
-       assert.equal(f.calls.filter(call => call.endsWith("/describeSession")).length, 2);
+       for (let i = 0; i < 1000 && summaries.length === 0; i++) await setImmediate();
+       assert.equal(summaries[0]?.available, false);
+       assert.equal(face.hooks.profiles.getSnapshot().sessionReadinessPending, true);
+       assert.equal(f.calls.filter(call => call.endsWith("/describeSession")).length, 1);
      }
      admit();
      const agent = await creating;
      for (let i = 0; i < 1000 && summaries.length < 2; i++) await setImmediate();
-     assert.deepEqual(summaries.map(summary => summary.available), [true, true]);
+     assert.deepEqual(summaries.map(summary => summary.available), [false, true]);
      assert.equal(summaries[1].admitted, true);
      if (timing === "after-error") assert.equal(summaries[0].admitted, false);
      releaseError();
@@ -698,7 +699,7 @@ test("historical open idle binding recovers after native Agent admission through
     assert.equal(face.hooks.profiles.getSnapshot().sessionIssue, null);
     assert.equal(face.hooks.profiles.getSnapshot().sessionReadinessPending, false);
     assert.equal(session.getSnapshot().running, false);
-     assert.equal(f.calls.filter(call => call.endsWith("/describeSession")).length, timing === "after-error" ? 3 : 2);
+     assert.equal(f.calls.filter(call => call.endsWith("/describeSession")).length, 2);
      assert.equal(statuses, 0);
     assert.ok(f.calls.every(call => ["dsmmProfiles/describe", "dsmmProfiles/describeSession"].includes(call)));
     assert.equal(native.adapter.calls.length, 0);

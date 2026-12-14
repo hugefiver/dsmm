@@ -97,7 +97,9 @@ if (mode === "--list") {
 }
 
 if (process.exitCode === undefined && selected.length > 0) {
-  const hostFiles = new Set([...integrationSuites["native-teams"], ...integrationSuites["profile-switching"], "native-subagent-routing.test.ts"]);
+  const hostFiles = new Set([...integrationSuites["native-teams"], ...integrationSuites["profile-switching"],
+    "native-subagent-routing.test.ts", "native-session-resume-refresh.test.ts", "native-modules.test.ts",
+    "native-auto-resume.test.ts", "native-policy-capture.test.ts"]);
   const groups = [
     { files: selected.filter(file => !hostFiles.has(file)), loader: "./test/prompt-source-loader.mjs" },
     { files: selected.filter(file => hostFiles.has(file)), loader: "./test/host-llm-source-loader.mjs" },

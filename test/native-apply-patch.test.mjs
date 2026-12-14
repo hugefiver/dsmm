@@ -23,24 +23,23 @@ await test("isolated native apply_patch opt-in, observation and permission bound
   const f = await hostFixture(entry);
   try {
     const native = await import(pathToFileURL(createRequire(f.nativeEntry).resolve("@deepseek-ai/dsh-tool-fs")).href);
-    const supported = Object.hasOwn(native.Config({}), "applyPatch");
-    await t.test("default and supported explicit false omit the native mutation tool", async () => {
-      for (const enabled of supported ? [undefined, false] : [undefined]) {
+    assert.equal(native.Config({}).edit, true);
+    await t.test("when edit is off, implicit and explicit false omit the native mutation tool", async () => {
+      for (const enabled of [undefined, false]) {
         await configurePatch(f, { enabled });
         const result = await sequence(f, `patch-default-${enabled}`, []);
         assert.equal(result.requests[0].tools.some(row => row.function.name === "apply_patch"), false);
       }
     });
-    await configurePatch(f, supported ? { enabled: true } : {});
+    await configurePatch(f, { enabled: true });
     const capability = await sequence(f, "patch-native-capability", []);
-    assert.equal(capability.requests[0].tools.some(row => row.function.name === "apply_patch"), supported);
-    if (!supported) {
-      await t.test("Host without native apply_patch preserves its existing filesystem tools", () => {
-        assert.ok(capability.requests[0].tools.some(row => row.function.name === "write"));
-        assert.ok(capability.requests[0].tools.some(row => row.function.name === "edit"));
-      });
-      return;
-    }
+    assert.ok(capability.requests[0].tools.some(row => row.function.name === "apply_patch"));
+    await t.test("a protected plan prevents the entire patch batch", async () => {
+      const result = await sequence(f, "patch-plan", [apply(patch(add("before-plan.txt"), add("docs/superpowers/plans/example.md")))]);
+      assert.equal(patchResults(result).at(-1)?.isError, true);
+      assert.equal(existsSync(join(f.workspace, "before-plan.txt")), false);
+      assert.equal(existsSync(join(f.workspace, "docs/superpowers/plans/example.md")), false);
+    });
     assert.ok(capability.evidence.some(row => row.type === "patch-provider" && row.provider === "SandboxedFileSystem"));
     await t.test("real HTTP schema and native FS apply add/update/delete/move and canonical aliases", async () => {
       for (const path of ["update.txt", "delete.txt", "move.txt", "alias.txt"]) await seed(f, path);
@@ -187,6 +186,7 @@ await test("isolated native apply_patch opt-in, observation and permission bound
       }
     });
     await t.test("readonly role and inherited parent ceiling reject forged child mutation calls", async () => {
+      f.rootPreset = "dsmm-orchestrator";
       for (const [role, ceiling] of [["dsmm-code-search", false], ["dsmm-quick", true]]) {
         await configurePatch(f, { enabled: true, ceiling, settings: { roleRouting: {
           "dsmm-orchestrator": { primary: { provider: "local", model: "configured-model" } },

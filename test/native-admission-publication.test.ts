@@ -4,35 +4,33 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { symbols } from "@deepseek-ai/cordis";
 import { createUserMessage, ToolCallId } from "@deepseek-ai/dsh-llm";
-import { SubagentRunId } from "@deepseek-ai/dsh-subagent";
+import { snapshotSubagentDescriptor, SubagentRunId } from "@deepseek-ai/dsh-subagent";
 import type { SubagentRunInfo } from "@deepseek-ai/dsh-subagent";
-import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 async function publicationFixture() {
-  const published = new WeakSet<Agent>();
+  const published = new WeakMap<Agent, Agent>();
   const f = await nativeRoutingFixture({}, { nativeFs: true, async beforeDsmm(ctx) {
-    const registry = ctx.agents, runtime = ctx.subagents;
-    const original = (value: object): object => Reflect.get(value, symbols.original) ?? value;
-    const nativeRegistry = original(registry) as AgentRegistry;
-    const roots = AgentRegistry.prototype.roots.bind(nativeRegistry), owned = AgentRegistry.prototype.isOwnedBy.bind(nativeRegistry);
-    Object.defineProperties(original(registry), {
-      roots: { value: undefined, configurable: true },
-      isOwnedBy: { value: undefined, configurable: true },
-    });
-    Object.defineProperty(original(runtime), "rootOf", { configurable: true, value(agent: Agent): Agent {
-      assert.equal(registry.get(agent.id), agent);
-      if (roots().includes(agent)) return agent;
-      if (!published.has(agent)) throw new Error("Native activation is not published");
-      const parent = registry.list().find(candidate => owned(agent.id, candidate));
-      assert.ok(parent);
-      assert.ok(roots().includes(parent));
+    const runtime = ctx.subagents, rootOf = runtime.rootOf.bind(runtime);
+    Object.defineProperty(Reflect.get(runtime, symbols.original) ?? runtime, "rootOf", { configurable: true, value(agent: Agent): Agent {
+      assert.equal(ctx.agents.get(agent.id), agent);
+      if (agent.session.header.origin !== "subagent") return rootOf(agent);
+      const parent = published.get(agent);
+      if (!parent) throw new Error("Native activation is not published");
+      assert.equal(ctx.agents.get(parent.id), parent);
+      assert.equal(rootOf(parent), parent);
       return parent;
     } });
   } });
-  return { ...f, publish(child: Agent, parent: Agent) {
-    published.add(child);
+  return { ...f, createChild(parent: Agent) {
+    return f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id, delegationDepth: 1 }, undefined, {
+      setup(_scope, child) {
+        child.session.append("subagent/descriptor", snapshotSubagentDescriptor({ mode: "continuable", provider: "spawn", label: "Publication" }));
+      },
+    });
+  }, publish(child: Agent, parent: Agent) {
+    published.set(child, parent);
     f.ctx.emit("subagent/start", { id: child.id, provider: "spawn", local: true,
       runId: SubagentRunId(`publication-${child.id}`), parentSessionId: parent.id } as SubagentRunInfo);
   } };
@@ -42,7 +40,7 @@ test("a created child cannot dispatch until native publication and admission com
   const f = await publicationFixture();
   try {
     const parent = await f.create({ agentPreset: "standard" });
-    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
+    const child = await f.createChild(parent);
     let entered!: () => void;
     const waiting = new Promise<void>(resolve => { entered = resolve; });
     child.ctx.on("agent/pre-step", async (_frame, next) => { entered(); return next(); }, { prepend: true });
@@ -64,7 +62,7 @@ test("a turn and tool started during child installation use the same publication
     const installing = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
     try {
       const parent = await f.create({ agentPreset: "standard" });
-      const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
+      const child = await f.createChild(parent);
       const admission = f.ctx.dsmmNativeAdmission, routing = f.ctx.dsmmSubagentRoutingRuntime;
       const hydrate = routing.hydrateAgent.bind(routing);
       const failure = new Error("Child installation failed");
@@ -126,7 +124,7 @@ test("a native child inherits parent admission even after global profile configu
       expectedRevision: saved.revision,
       expectedSelectionRevision: (await profiles.describe()).selectionRevision,
     });
-    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
+    const child = await f.createChild(parent);
     f.publish(child, parent);
     await f.ctx.dsmmNativeAdmission.ensure(child);
     await runFixtureTurn(child);
@@ -140,7 +138,7 @@ test("a child whose creator is no longer live remains refused after native publi
   const f = await publicationFixture();
   try {
     const parent = await f.create({ agentPreset: "standard" });
-    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: parent.id }, undefined, { parentAgent: parent });
+    const child = await f.createChild(parent);
     await f.disposeAgent(parent);
     f.publish(child, parent);
     await assert.rejects(f.ctx.dsmmNativeAdmission.ensure(child), { code: "UNAUTHORIZED" });

@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { symbols } from "@deepseek-ai/cordis";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
-import { snapshotSubagentDescriptor } from "@deepseek-ai/dsh-subagent";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
+import { snapshotSubagentDescriptor, SubagentRunId, type SubagentRunInfo } from "@deepseek-ai/dsh-subagent";
+import type { Agent } from "@deepseek-ai/dsh-agent";
 import { DsmmDeploymentConfig } from "../lib/deployment-config.js";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import { classifyDsmmAgent } from "../lib/runtime-integration.js";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 test("Core-only admission preserves a foreign native role-named tool and executes its exact definition", async () => {
   let bodies = 0;
@@ -27,7 +29,7 @@ test("Core-only admission preserves a foreign native role-named tool and execute
     const root = await f.create();
     assert.doesNotThrow(() => f.ctx.dsmmNativeAdmission.assert(root));
     assert.equal(root.ctx.tools.get(foreign.name, root), foreign);
-    const result = await root.ctx.tools.execute({ agent: root, name: foreign.name, arguments: {},
+    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: foreign.name, arguments: {},
       callId: ToolCallId("foreign-role-name"), signal: new AbortController().signal });
     assert.notEqual(result.isError, true); assert.equal(result.value, "foreign-native-result");
     assert.equal(bodies, 1); assert.equal(f.adapter.calls.length, 0);
@@ -40,7 +42,7 @@ test("an admitted DSMM delegation remains fenced when its native spawn provider 
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
     assert.ok(root.ctx.tools.get("dsmm_category", root));
     await f.spawnFiber!.dispose();
-    const result = await root.ctx.tools.execute({ agent: root, name: "dsmm_category",
+    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category",
       arguments: { category: "dsmm-coding", description: "Retired delivery", prompt: "Must not dispatch" },
       callId: ToolCallId("retired-owned-delegation"), signal: new AbortController().signal });
     assert.equal(result.isError, true); assert.equal(f.adapter.calls.length, 0);
@@ -53,7 +55,19 @@ for (const dsmmLlm of [false, true]) test(`compiled Core replacement keeps physi
   try {
     const ordinary = await f.create({ agentPreset: "standard" });
     const dw = await f.create({ agentPreset: "dsmm-orchestrator" });
-    const child = await f.create({ origin: "subagent", parentSession: ordinary.id, delegationDepth: 1 }, undefined, { parentAgent: ordinary });
+    // Keep the child registered across replacement instead of settling a native activation that disposes its Agent.
+    const child = await f.create({ origin: "subagent", parentSession: ordinary.id, delegationDepth: 1 }, undefined, {
+      setup(_scope, agent) {
+        agent.session.append("subagent/descriptor", snapshotSubagentDescriptor({ mode: "continuable", provider: "spawn", label: "Resident child" }));
+      },
+    });
+    const rootOf = f.subagents.rootOf.bind(f.subagents);
+    Object.defineProperty(Reflect.get(f.subagents, symbols.original) ?? f.subagents, "rootOf", {
+      configurable: true, value: (agent: Agent) => agent === child ? ordinary : rootOf(agent),
+    });
+    f.ctx.emit("subagent/start", { id: child.id, provider: "spawn", local: true,
+      runId: SubagentRunId(`resident-${child.id}`), parentSessionId: ordinary.id } as SubagentRunInfo);
+    await f.ctx.dsmmNativeAdmission.ensure(child);
     const old = f.ctx.dsmmNativeAdmission, provider = f.subagents.getProvider("dsmm-role-reviewer")!;
     const oldDefinition = dw.ctx.tools.get("dsmm_reviewer", dw);
     assert.ok(oldDefinition); assert.ok(old.assert(child));
@@ -104,7 +118,7 @@ for (const dsmmLlm of [false, true]) test(`compiled Core replacement keeps physi
     assert.ok(proposed.tools?.some(tool => tool.name === "dsmm_role"));
     assert.ok(!proposed.tools?.some(tool => tool.name === oldDefinition.name));
     assert.equal(reviewed?.model, "successor-review");
-    assert.equal((await f.subagents.listChildren(dw.id)).some(row => row.id === reviewed.sessionId), true);
+    assert.equal((await f.subagents.listDescendants(dw.id)).some(row => row.id === reviewed.sessionId), true);
     assert.equal(completed?.sessionId, dw.id);
     assert.ok(completed.messages.some(message => message.role === "tool" && message.toolCallId === "successor-review-call"
       && !message.isError && message.content.some(block => block.type === "text" && block.text.includes("Review complete"))));
@@ -115,8 +129,7 @@ for (const dsmmLlm of [false, true]) test(`compiled Core replacement keeps physi
       await assert.rejects(old.guardExecution(root));
     }
     assert.equal(f.ctx.dsmmNativeAdmission.owns(child), false);
-    await assert.rejects(provider.prepareContinuable!({ parent: dw, cwd: f.profileDir,
-      sessionId: SessionId("old-reviewer-probe"), signal: new AbortController().signal }));
+    assert.notEqual(f.subagents.getProvider("dsmm-role-reviewer"), provider);
   } finally { await f.dispose(); }
 });
 
@@ -178,32 +191,32 @@ test("foreign native provider names and serialized descriptors cannot grant DSMM
       await deployment.saveGlobal({ expectedRevision: "absent", edits: [{ op: "set", path: ["modules", "deepwork", "enabled"], value: false }] }, () => {});
       const spawn = ctx.subagents.getProvider("spawn")!;
       unregister = ctx.subagents.registerProvider({ name: "dsmm-role-coding", capabilities: spawn.capabilities, inheritsParentContext: false,
-        prepareContinuable: request => spawn.prepareContinuable!(request) });
+        continuable: true });
     },
   });
   try {
     const root = await f.create();
     const started = await f.subagents.startActivation({ provider: "dsmm-role-coding", label: "Foreign native child", delivery: "parent",
-      request: { parent: root, prompt: [] }, signal: new AbortController().signal });
+      parent: root, prompt: [], signal: new AbortController().signal });
     try {
       const child = f.agents.get(started.childId)!;
       await child.whenIdle();
       assert.equal(classifyDsmmAgent(child), "native");
       assert.equal(f.ctx.get("dsmmProfileRuntime")!.hasAdmission(child as unknown as DshAgent), true);
-      const persisted = Session.create(SessionId("descriptor-only-dsmm"));
+      const persisted = createSession(SessionId("descriptor-only-dsmm"));
       persisted.append("subagent/descriptor", snapshotSubagentDescriptor({ mode: "continuable", provider: "dsmm-role-coding", label: "Persisted DSMM child" }));
       let observed = 0;
-      const seeded = await f.create({ origin: "subagent", parentSession: root.id, delegationDepth: 1 }, undefined, { parentAgent: root,
+      await assert.rejects(f.create({ origin: "subagent", parentSession: root.id, delegationDepth: 1 }, undefined, {
         seed: JSON.parse(JSON.stringify(persisted.snapshotEvents())), setup(_scope, agent) {
           observed++; assert.equal(classifyDsmmAgent(agent), "native");
           assert.ok(agent.session.snapshotEvents().some(event => event.type === "subagent/descriptor"));
-        } });
+          const seededView: Omit<DshAgent, "ctx"> = agent;
+          assert.equal(f.ctx.dsmmNativeAdmission.policy.identity(seededView).role, undefined);
+        } }), { code: "UNAUTHORIZED" });
       assert.equal(observed, 1);
-      const seededView: Omit<DshAgent, "ctx"> = seeded;
-      assert.equal(f.ctx.dsmmNativeAdmission.policy.identity(seededView).role, undefined);
       unregister();
       assert.equal(f.subagents.getProvider("dsmm-role-coding"), undefined);
       assert.equal(classifyDsmmAgent(child), "native");
-    } finally { await f.subagents.drainChildren(root, [started.childId]); }
+    } finally { await f.subagents.drainDescendants([root]); }
   } finally { await f.dispose(); }
 });

@@ -30,7 +30,7 @@ export function permissionHostProfile(dir: string, home: string, config: DsmmNat
   ]), { flag: "wx" });
   }
   const installAnchor = sdk.resolve("@deepseek-ai/dsh-app-boot");
-  return { ...loadProfileDirectory("dsh", dir, installAnchor), home, installAnchor, overlays: [], startedBundles: [] };
+  return { ...loadProfileDirectory("dsh", dir, installAnchor), home, installAnchor, overlayPaths: [], startedBundles: [] };
 }
 
 export async function mountPermissionHostCore(ctx: Context,

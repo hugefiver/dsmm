@@ -1,9 +1,13 @@
 /** Browser-safe child control vocabulary; no Host or filesystem authority. */
 import type { DsmmInvocationLevel } from "./settings.js";
 import type { DsmmInvocationView, DsmmRoleRouteComparison, DsmmRouteSource, SubagentRuntimeAdmissionView } from "./profile-types.js";
-import type { SubagentPromptReceipt, SubagentPromptRequest, SubagentInterruptReceipt } from "@deepseek-ai/dsh-subagent";
+import type { SubagentPromptReceipt, SubagentPromptRequest as NativeSubagentPromptRequest, SubagentInterruptReceipt } from "@deepseek-ai/dsh-subagent";
 
-export type { DsmmInvocationView, DsmmRoleRouteComparison, SubagentPromptRequest, SubagentPromptReceipt, SubagentInterruptReceipt };
+export type { DsmmInvocationView, DsmmRoleRouteComparison, SubagentPromptReceipt, SubagentInterruptReceipt };
+export type SubagentPromptRequest = NativeSubagentPromptRequest & {
+  readonly parentSessionId: string;
+  readonly mode: "continuable";
+};
 
 export const ROLE_CALL_PHASES = ["reserved", "active", "settled"] as const;
 export const ROLE_CALL_DELIVERIES = ["caller", "parent"] as const;

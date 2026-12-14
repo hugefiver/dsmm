@@ -1,5 +1,5 @@
 import { nativeRoots, nativeIsOwnedBy } from "./native-ownership.js";
-import type { Context } from "@deepseek-ai/cordis";
+import { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-settings";
 import { PermissionRefusal, permissionOriginal } from "./permission-control.js";
@@ -81,7 +81,7 @@ export class DeploymentPermissionRules implements PermissionRulesBackend {
     this.runtime = new SourceBoundRulesRuntime(this.initial, options.revoke, () => this.snapshot(), () => this.refresh());
     const deployment = options.deployment, entry = deployment.nativeEntry;
     if (entry !== undefined) {
-      if (entry.fiber?.ctx.root !== ctx.root) throw new PermissionRefusal("not-owned");
+      if (entry.fiber?.ctx[Context.root] !== ctx[Context.root]) throw new PermissionRefusal("not-owned");
       if (entries.has(entry)) throw new PermissionRefusal("unavailable");
     }
     const homeKey = process.platform === "win32" ? deployment.home.toLowerCase() : deployment.home;

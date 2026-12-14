@@ -6,14 +6,60 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { ToolCallId, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { PreToolDecision, ToolDefinition } from "@deepseek-ai/dsh-tools";
-import { TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from "@deepseek-ai/dsh-tools";
-import { deferred, exactShellRule, permissionFixture } from "./permission-fixture.ts";
+import { ToolRuntime, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH } from "@deepseek-ai/dsh-tools";
+import { deferred, exactShellRule, executePermissionTool, permissionFixture } from "./permission-fixture.ts";
 import { importPermissionRules } from "../src/permission-rules.ts";
 import type { NativeCommandEntry } from "../src/permission-settings.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 useIsolatedDshEnvironment();
 const command = "go test -count=1 .";
 export const commandEntry = (mode: "allow" | "ask", tool: "bash" | "pwsh" = "pwsh", sandboxMode: "danger-full-access" | "workspace-write" = "danger-full-access"): NativeCommandEntry => ({ id: "go", mode, sandboxMode, match: { tool, commandPattern: "go test", workingDirectory: process.cwd() } });
+
+test("session moves bind command grants and linear constraints to the native shell directory", async t => {
+  for (const kind of ["pwsh", "bash"] as const) await t.test(kind, async () => {
+    const entry = commandEntry("allow", kind), f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [entry] } } });
+    try {
+      await f.mountManagedShell(kind);
+      const run = (workdir?: string, script = command) => f.execute(script, { workdir }, undefined, undefined, f.root, kind);
+      const mode = () => (f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode;
+      const cwd = await f.ctx.workingDirectory.set(f.root, "src");
+      assert.equal((await run(process.cwd())).isError, false); assert.equal(mode(), "danger-full-access");
+      assert.equal((await run()).isError, false); assert.equal(f.specs.at(-1)!.workdir, cwd); assert.equal(mode(), "workspace-write");
+      const match = { ...entry.match, workingDirectory: cwd };
+      await f.update({ nativeCommands: { enabled: true, entries: [{ ...entry, match, mode: "ask" }] } });
+      assert.equal((await run(undefined, "echo before; go test")).isError, false); assert.equal(mode(), "workspace-write");
+      const rules = importPermissionRules([{ id: "here", action: "deny", match: { kind: "shell", executable: kind === "bash" ? "bash" : "pwsh.exe", command, workingDirectory: cwd } }], "owned", 1);
+      await f.update({ rules, nativeCommands: { enabled: true, entries: ["echo"] } });
+      assert.equal((await run(undefined, `echo before; ${command}`)).isError, false); assert.equal(mode(), "workspace-write");
+      assert.equal((await run()).isError, true);
+      assert.equal((await run(".")).isError, true);
+      assert.equal((await run(process.cwd())).isError, false); assert.equal(f.starts(), 5);
+    } finally { await f.dispose(); }
+  });
+});
+
+test("session moves during command approval prevent dispatch and rule memory", async () => {
+  const f = await permissionFixture(2000, { settings: { rules: exactShellRule("ask", command) } });
+  try {
+    await f.mountManagedShell();
+    f.setAnswer(async () => { await f.ctx.workingDirectory.set(f.root, "src"); return "allowed-once"; });
+    assert.equal((await f.execute(command, { workdir: undefined })).isError, true); assert.equal(f.starts(), 0);
+    await f.ctx.workingDirectory.set(f.root, process.cwd()); f.setAnswer(undefined);
+    assert.equal((await f.execute(command, { workdir: undefined })).isError, false); assert.equal(f.nativeAnswers(), 2);
+  } finally { await f.dispose(); }
+});
+
+test("managed dispatch verifies the native spec before remembering a shell approval", async () => {
+  const f = await permissionFixture(2000, { settings: { rules: exactShellRule("ask", command) } });
+  try {
+    await f.mountManagedShell();
+    const shell = f.ctx.get("shell")!, original = shell.resolve;
+    shell.resolve = (request: Record<string, unknown>) => ({ ...original.call(shell, request), workdir: resolve("src") });
+    try { assert.equal((await f.execute(command, { workdir: undefined })).isError, true); assert.equal(f.starts(), 0); }
+    finally { shell.resolve = original; }
+    assert.equal((await f.execute(command)).isError, false); assert.equal(f.nativeAnswers(), 2);
+  } finally { await f.dispose(); }
+});
 
 test("linear legacy constraints retain tool/cwd, ask priority and sandbox ambiguity without becoming string grants", async () => {
   const f = await permissionFixture();
@@ -52,7 +98,7 @@ test("default/off/unknown native once and configured allow use original body wit
     await f.update({ nativeCommands: { enabled: false, entries: [commandEntry("allow")] } });
     assert.equal((await f.execute(command)).isError, false);
     assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write");
-    assert.equal(f.ctx.tools.constructor.name, "ToolRuntime");
+    assert.ok(f.ctx.tools instanceof ToolRuntime);
   } finally { await f.dispose(); }
 });
 test("native bash registration retains its own dialect/tool match and original Config/body surface", async () => {
@@ -131,6 +177,9 @@ test("standing native full access needs no DSMM owner facts or extra ask, but a 
       assert.equal((await f.execute(command)).isError, false); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 0);
       await f.update({ rules: exactShellRule("deny", command) });
       assert.equal((await f.execute(command)).isError, true); assert.equal(f.starts(), 1);
+      const workingDirectory = await f.ctx.workingDirectory.set(f.root, "src");
+      await f.update({ rules: importPermissionRules([{ id: "moved", action: "deny", match: { kind: "shell", executable: "pwsh.exe", command, workingDirectory } }], "owned", 1) });
+      assert.equal((await f.execute(command, { workdir: undefined })).isError, true); assert.equal(f.starts(), 1);
     } finally { await f.dispose(); }
   });
   await t.test("unknown outside-read facts", async () => {
@@ -406,7 +455,7 @@ test("cooperative registration preserves body receiver, immutable arguments, met
       async execute(args, exec) { assert.equal(this, definition); assert.ok(Object.isFrozen(args)); exec.deferContext(context); exec.concludeTurn(); return "owned"; } };
     const unregister = f.controller.shellScope(f.ctx, "pwsh").tools.register(definition), registered = f.ctx.tools.get(definition.name)!;
     assert.equal(registered.parameters, definition.parameters); assert.equal(registered.output, definition.output);
-    const result = await f.runtime.execute({ name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: f.root, signal: new AbortController().signal });
+    const result = await executePermissionTool(f.runtime, { name: definition.name, callId: ToolCallId(randomUUID()), arguments: {}, agent: f.root, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result)); assert.equal(result.concludesTurn, true); assert.deepEqual(result.additionalContexts, [context]); unregister();
   } finally { await f.dispose(); }
 });
@@ -414,19 +463,28 @@ test("PTC public leaf dispatch uses the same single SDK gate and cannot borrow r
   const f = await permissionFixture(2000, { mode: "ptc", settings: { nativeCommands: { enabled: true, entries: [commandEntry("ask")] } } });
   const sdk = createRequire(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-tools"));
   const { PtcRuntime } = await import(pathToFileURL(sdk.resolve("@deepseek-ai/dsh-ptc-runtime")).href);
+  const PtcToolRegistry = await import(pathToFileURL(sdk.resolve("@deepseek-ai/dsh-tool-registry-ptc")).href);
   class OwnedPtc extends PtcRuntime {
     readonly language = "typescript"; readonly isolation = "owned-fixture";
     resolve(request: Record<string, unknown>) { return { ...request, cwd: process.cwd(), timeoutMs: 1000 }; }
     async run(spec: { bindings: { global: string; functions: Record<string, (args: unknown) => Promise<unknown>> }[] }) {
-      try { return { value: await spec.bindings.find(binding => binding.global === "tools")!.functions.pwsh({ command, description: "Run one owned fixture command", workdir: process.cwd() }), logs: [] }; }
-      catch { return { error: { kind: "exception", message: "Native leaf refused" }, logs: [] }; }
+      try { return { value: await spec.bindings.find(binding => binding.global === "tools")!.functions.pwsh({ command, description: "Run one owned fixture command", workdir: process.cwd() }), output: [] }; }
+      catch { return { error: { kind: "exception", message: "Native leaf refused" }, output: [] }; }
     }
   }
   try {
-    await f.mountManagedShell(); await f.ctx.plugin(OwnedPtc).await();
+    await f.mountManagedShell(); await f.ctx.plugin(OwnedPtc).await(); await f.ctx.plugin(PtcToolRegistry, {}).await();
     f.ctx.on("tools/pre-execute", async (exec, next) => { const value = await next(); return exec.name === "pwsh" ? { kind: "ask", reason: "PTC leaf native purpose" } : value; }, { global: true });
-    const call = () => f.runtime.execute({ name: "run_code", callId: ToolCallId(randomUUID()), arguments: { code: "return await tools.pwsh({});", description: "Call one owned leaf" }, agent: f.root, signal: new AbortController().signal });
-    assert.equal((await call()).isError, false); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 1); assert.equal(f.requests[0].toolName, "pwsh");
+    const call = () => executePermissionTool(f.runtime, { name: "run_code", callId: ToolCallId(randomUUID()), arguments: { code: "return await tools.pwsh({});", description: "Call one owned leaf" }, agent: f.root, signal: new AbortController().signal });
+    const approved = await call();
+    assert.equal(approved.isError, false, JSON.stringify(approved)); assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 1); assert.equal(f.requests[0].toolName, "pwsh");
     f.setOutcome("rejected"); assert.equal((await call()).isError, true); assert.equal(f.starts(), 1);
+    f.setOutcome("allowed-once");
+    f.ctx.on("tools/execute", (exec, next) => {
+      if (exec.name === "pwsh" && exec.parent) Reflect.set(exec.parent, "token", Symbol());
+      return next();
+    }, { global: true, prepend: true });
+    assert.equal((await call()).isError, true);
+    assert.equal(f.starts(), 1);
   } finally { await f.dispose(); }
 });

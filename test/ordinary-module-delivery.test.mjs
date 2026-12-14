@@ -8,10 +8,13 @@ for (const preset of [undefined, "dsmm-orchestrator"]) test(`ordinary ${preset ?
 }, async t => {
   const { nativeRootLlmFixture, loadNative } = await import("./native-root-llm-fixture.mjs");
   const { ToolCallId } = await loadNative("@deepseek-ai/dsh-llm");
+  const { credentialRef } = await loadNative("@deepseek-ai/dsh-credentials");
+  const { executeFixtureTool } = await import("./native-routing-fixture.ts");
   for (const enabled of [true, false]) await t.test(enabled ? "rules mounted" : "cold off", async t => {
     const f = await nativeRootLlmFixture(t, { defaultActive: false, permissionControl: { enabled } }, {
       globalConfig: { permissionControl: { enabled, outsideReads: "deny", webSearch: { enabled: false }, webFetch: { enabled: false }, nativeCommands: { enabled: false, entries: [] } } },
     });
+    await f.ctx.credentials.set(credentialRef("DEEPSEEK_API_KEY"), "fictional-web-readiness-key");
     const agent = await f.create(preset);
     const tools = f.ctx.get("agentPresets").serviceFor(agent, "tools") ?? f.ctx.tools;
     const names = ["read", "glob", "grep", "web_search", "web_fetch"];
@@ -30,7 +33,7 @@ for (const preset of [undefined, "dsmm-orchestrator"]) test(`ordinary ${preset ?
     await writeFile(inside, "owned ordinary native read");
     await writeFile(outside, "owned outside native read");
     let sequence = 0;
-    const execute = (name, args) => tools.execute({ agent, name, arguments: args, callId: ToolCallId(`ordinary-${++sequence}`), signal: new AbortController().signal });
+    const execute = (name, args) => executeFixtureTool(tools, { agent, name, arguments: args, callId: ToolCallId(`ordinary-${++sequence}`), signal: new AbortController().signal });
     const read = await execute("read", { file_path: inside });
     assert.equal(read.isError, false);
     assert.ok(read.content.some(block => block.type === "text" && block.text.includes("owned ordinary native read")));

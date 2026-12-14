@@ -301,7 +301,7 @@ export class DsmmProfileRuntime {
   private assertRoot(agent: DshAgent): void {
     this.assertCurrent(); validateSessionProfileId(agent.id);
     const agents = this.ctx.get?.<import("./native-ownership.js").NativeOwnershipRegistry<DshAgent>>("agents");
-    if (agents?.get(agent.id) !== agent || !nativeRoots(agents).includes(agent) || agent.session.header?.origin === "subagent") throw new DsmmProfileError("not-owned", "The exact live root Agent is required.");
+    if (agents?.get(agent.id) !== agent || (agents.roots || this.ctx.get?.("subagents")) && !nativeRoots(agents).includes(agent) || agent.session.header?.origin === "subagent") throw new DsmmProfileError("not-owned", "The exact live root Agent is required.");
   }
   async describe(): Promise<ProfileSnapshot> {
     this.assertCurrent(); const disk = await this.store.describe(); this.assertCurrent();

@@ -3,6 +3,7 @@ import { listNativeChildren, promptNativeChild, interruptNativeChild } from "./n
 import { symbols } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import { ownsOperatorPeer } from "./operator-peer.js";
 import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { SubagentError } from "@deepseek-ai/dsh-subagent";
@@ -39,7 +40,7 @@ export class DsmmChildrenHost extends TypertRemoteService {
   private openScope(id: string, extraSignal?: AbortSignal): Scope {
     const sessionId = parseRoleControlSessionId(id), invocation = this.ctx.invocation;
     const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
-    if (!invocation?.peer || connection?.browserPeer !== invocation.peer) throw new ControlRefusal("not-owned");
+    if (!invocation?.peer || !ownsOperatorPeer(this.ctx, connection, invocation.peer)) throw new ControlRefusal("not-owned");
     const owner: object = Reflect.get(connection, symbols.original) ?? connection;
     const agents = this.ctx.get("agents");
     if (!agents) throw new ControlRefusal("unavailable");
@@ -52,7 +53,7 @@ export class DsmmChildrenHost extends TypertRemoteService {
     const check = () => {
       signal.throwIfAborted();
       const current = this.ctx.get("connection") as HostConnectionHandle | undefined;
-      if (!current || (Reflect.get(current, symbols.original) ?? current) !== owner || current.browserPeer !== invocation.peer
+      if (!current || (Reflect.get(current, symbols.original) ?? current) !== owner || !ownsOperatorPeer(this.ctx, current, invocation.peer)
         || this.admission.assert(parent) !== captured || agents.get(parent.id) !== parent) throw new ControlRefusal("not-owned", "sessionId");
     };
     check(); return { parent, admission: captured, epoch: captured.epoch, signal, check };
@@ -73,7 +74,7 @@ export class DsmmChildrenHost extends TypertRemoteService {
   private openObservationScope(id: string, extraSignal: AbortSignal): Scope {
     const sessionId = parseRoleControlSessionId(id), invocation = this.ctx.invocation;
     const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
-    if (!invocation?.peer || connection?.browserPeer !== invocation.peer) throw new ControlRefusal("not-owned");
+    if (!invocation?.peer || !ownsOperatorPeer(this.ctx, connection, invocation.peer)) throw new ControlRefusal("not-owned");
     const owner: object = Reflect.get(connection, symbols.original) ?? connection;
     const agents = this.ctx.get("agents");
     if (!agents) throw new ControlRefusal("unavailable");
@@ -84,7 +85,7 @@ export class DsmmChildrenHost extends TypertRemoteService {
     const check = () => {
       signal.throwIfAborted();
       const current = this.ctx.get("connection") as HostConnectionHandle | undefined;
-      if (!current || (Reflect.get(current, symbols.original) ?? current) !== owner || current.browserPeer !== invocation.peer
+      if (!current || (Reflect.get(current, symbols.original) ?? current) !== owner || !ownsOperatorPeer(this.ctx, current, invocation.peer)
         || agents.get(parent.id) !== parent || this.observationRoot(parent, agents) !== root || this.admission.assert(parent) !== captured) {
         throw new ControlRefusal("not-owned", "sessionId");
       }
@@ -97,7 +98,7 @@ export class DsmmChildrenHost extends TypertRemoteService {
     else if (error instanceof ControlRefusal) info = { code: error.code, ...(error.field === undefined ? {} : { field: error.field }), ...(error.reason === undefined ? {} : { reason: error.reason }) };
     else if (error instanceof TypeError) info = { code: "validation", field: "request" };
     else {
-      const code = remoteErrorOf(error)?.code ?? (error instanceof SubagentError ? error.code : undefined);
+      const code: string | undefined = remoteErrorOf(error)?.code ?? (error instanceof SubagentError ? error.code : undefined);
       if (code === "ABORTED" || code === "gateway/cancelled" || error instanceof Error && error.name === "AbortError") info = { code: "cancelled" };
       else if (code === "UNAUTHORIZED" || code === "subagent/unauthorized") info = { code: "not-owned" };
       else if (code === "NOT_RESUMABLE" || code === "subagent/not-resumable") info = { code: "not-resumable", field: "childSessionId" };

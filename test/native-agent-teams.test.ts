@@ -3,21 +3,14 @@ import { test } from "node:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import type { ToolDefinition, ToolExecutionResult, ToolRuntime } from "@deepseek-ai/dsh-tools";
+import { ToolStep } from "@deepseek-ai/dsh-tools/pipeline";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import type { ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import type { ToolSchema } from "@deepseek-ai/dsh-llm";
 import type { DshContext } from "../src/dsh-types.js";
 import { readDelegationCeiling } from "../src/session-metadata.js";
 import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
-interface NativeStep {
-  view(scope: object): ReadonlyMap<string, ToolDefinition>;
-  dispose(): void;
-}
-type StepTools = ToolRuntime & {
-  resolve(context: { agent: Agent; modelSelection: Agent["options"]; signal: AbortSignal }): Promise<NativeStep>;
-  schemas(agent: Agent, step: NativeStep): ToolSchema[];
-};
 interface Task {
   id: string;
   revision: number;
@@ -38,16 +31,13 @@ interface NativeTeams {
 }
 const taskNames = ["team_task_create", "team_task_list", "team_task_get", "team_task_update"];
 let sequence = 0;
-const toolsOf = (agent: Agent) => agent.ctx.tools as StepTools;
-async function step(agent: Agent): Promise<NativeStep> {
-  return toolsOf(agent).resolve({ agent, modelSelection: agent.options, signal: new AbortController().signal });
+function step(agent: Agent): ToolStep {
+  return ToolStep.capture(agent.ctx.tools, agent);
 }
-async function invoke(agent: Agent, name: string, args: unknown = {}, admitted?: NativeStep, useStep = true) {
-  const toolSet = admitted ?? (useStep ? await step(agent) : undefined);
-  try {
-    return await executeFixtureTool(agent.ctx.tools, { agent, name, arguments: args,
-      callId: ToolCallId(`team-${++sequence}`), signal: new AbortController().signal, ...(toolSet === undefined ? {} : { toolSet }) });
-  } finally { if (admitted === undefined) toolSet?.dispose(); }
+async function invoke(agent: Agent, name: string, args: unknown = {}, admitted?: ToolStep, useStep = true) {
+  const toolStep = admitted ?? (useStep ? step(agent) : undefined);
+  return executeFixtureTool(agent.ctx.tools, { agent, name, arguments: args,
+    callId: ToolCallId(`team-${++sequence}`), signal: new AbortController().signal, ...(toolStep === undefined ? {} : { toolStep }) });
 }
 function task(result: ToolExecutionResult): Task {
   assert.ok(!result.isError, JSON.stringify(result));
@@ -58,10 +48,8 @@ function failure(result: ToolExecutionResult, code?: string): void {
   assert.ok(result.isError, JSON.stringify(result));
   if (code !== undefined) assert.equal(result.error.info?.code, code, JSON.stringify(result));
 }
-async function names(agent: Agent): Promise<string[]> {
-  const current = await step(agent);
-  try { return toolsOf(agent).schemas(agent, current).map(tool => tool.name).filter(name => taskNames.includes(name)); }
-  finally { current.dispose(); }
+function names(agent: Agent): string[] {
+  return step(agent).declarations.map(tool => tool.name).filter(name => taskNames.includes(name));
 }
 async function member(parent: Agent, role: "dsmm-coding" | "dsmm-code-search"): Promise<Agent> {
   const result = await invoke(parent, role === "dsmm-coding" ? "dsmm_category" : "dsmm_code_search", {
@@ -69,7 +57,7 @@ async function member(parent: Agent, role: "dsmm-coding" | "dsmm-code-search"): 
   });
   assert.ok(!result.isError, JSON.stringify(result));
   assert.ok(typeof result.value === "object" && result.value !== null && "subagentId" in result.value);
-  const child = parent.ctx.agents.get(String(result.value.subagentId)); assert.ok(child);
+  const child = parent.ctx.agents.get(SessionId(String(result.value.subagentId))); assert.ok(child);
   return child;
 }
 
@@ -132,7 +120,7 @@ test("Hosts without native Team service retain normal model execution and no Tea
     await runFixtureTurn(root);
     const request = f.adapter.calls.find(call => call.sessionId === root.id); assert.ok(request);
     assert.equal(request.tools?.some(tool => taskNames.includes(tool.name)) ?? false, false);
-    assert.equal(root.ctx.tools.schemas(root).some(tool => taskNames.includes(tool.name)), false);
+    assert.equal(root.ctx.tools.getAll(root).some(tool => taskNames.includes(tool.name)), false);
   } finally { await f.dispose(); }
 });
 
@@ -207,26 +195,31 @@ test("native Team tools retain conditional registration and inherited filters ac
     assert.equal(f.teams.isEnabled(root), false);
     await runFixtureTurn(root);
     assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.tools?.filter(tool => taskNames.includes(tool.name)) ?? [], []);
+    const beforeEnable = await member(root, "dsmm-code-search");
+    await f.entered(beforeEnable);
+    assert.equal(readDelegationCeiling(beforeEnable.session)?.allow?.includes("team_task_get"), false);
+    for (const agent of [root, beforeEnable]) assert.deepEqual(names(agent), []);
+    failure(await invoke(root, "team_task_list"), "UNKNOWN_TOOL");
+    failure(await invoke(beforeEnable, "team_task_list"));
+    await assert.rejects(f.teams.setEnabled(beforeEnable, true), { code: "TEAM_LEAD_REQUIRED" });
+    await f.teams.setEnabled(root, true);
+    await runFixtureTurn(root);
+    assert.deepEqual(names(beforeEnable), []);
+    failure(await invoke(beforeEnable, "team_task_list"));
     const reader = await member(root, "dsmm-code-search"), writer = await member(root, "dsmm-coding");
     const removeDeny = root.ctx.tools.restrict({ deny: ["team_task_get"] });
     const filtered = await member(root, "dsmm-code-search"); removeDeny();
     await Promise.all([f.entered(reader), f.entered(writer), f.entered(filtered)]);
     const definition = root.ctx.tools.get("team_task_list", root); assert.ok(definition);
-    assert.equal(reader.ctx.tools.get("team_task_list", reader) === definition, true);
     assert.ok(readDelegationCeiling(reader.session)?.allow?.includes("team_task_get"));
     assert.equal(readDelegationCeiling(filtered.session)?.allow?.includes("team_task_get"), false);
-    for (const agent of [root, reader, writer, filtered]) assert.deepEqual(await names(agent), []);
-    failure(await invoke(reader, "team_task_list"), "UNKNOWN_TOOL");
-    await assert.rejects(f.teams.setEnabled(reader, true), { code: "TEAM_LEAD_REQUIRED" });
-    await f.teams.setEnabled(root, true);
-    await runFixtureTurn(root);
     assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.tools?.map(tool => tool.name).filter(name => taskNames.includes(name)).sort(), [...taskNames].sort());
-    assert.deepEqual((await names(root)).sort(), [...taskNames].sort());
-    assert.deepEqual((await names(writer)).sort(), [...taskNames].sort());
-    assert.deepEqual((await names(reader)).sort(), ["team_task_get", "team_task_list"]);
-    assert.deepEqual(await names(filtered), ["team_task_list"]);
+    assert.deepEqual(names(root).sort(), [...taskNames].sort());
+    assert.deepEqual(names(writer).sort(), [...taskNames].sort());
+    assert.deepEqual(names(reader).sort(), ["team_task_get", "team_task_list"]);
+    assert.deepEqual(names(filtered), ["team_task_list"]);
     assert.equal(reader.ctx.tools.get("team_task_list", reader) === definition, true);
-    failure(await invoke(reader, "team_task_list", {}, undefined, false), "UNKNOWN_TOOL");
+    assert.ok(!(await invoke(reader, "team_task_list", {}, undefined, false)).isError);
     const created = task(await invoke(root, "team_task_create", { subject: "Inspect shared task", description: "Read the task without changing its board" }));
     assert.equal(task(await invoke(reader, "team_task_get", { task_id: created.id })).revision, 1);
     assert.ok(!(await invoke(reader, "team_task_list")).isError);
@@ -235,17 +228,15 @@ test("native Team tools retain conditional registration and inherited filters ac
     failure(await invoke(reader, "team_task_create", { subject: "Forbidden readonly mutation", description: "Must not append" }));
     failure(await invoke(reader, "team_task_update", { task_id: created.id, expected_revision: 1, action: "claim" }));
     assert.deepEqual(f.teams.listTasks(root), board);
-    const admittedWhileOn = await step(writer);
-    try {
-      await f.teams.setEnabled(root, false);
-      await runFixtureTurn(root);
-      assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.tools?.filter(tool => taskNames.includes(tool.name)) ?? [], []);
-      for (const agent of [root, reader, writer, filtered]) assert.deepEqual(await names(agent), []);
-      failure(await invoke(writer, "team_task_create", { subject: "Disabled", description: "Must not append" }), "UNKNOWN_TOOL");
-      failure(await invoke(writer, "team_task_create", { subject: "Previously admitted", description: "Native mode check still applies" }, admittedWhileOn), "TEAM_DISABLED");
-      failure(await invoke(writer, "team_task_update", { task_id: created.id, expected_revision: 1, action: "claim" }, undefined, false), "UNKNOWN_TOOL");
-      assert.equal(reader.ctx.tools.get("team_task_list", reader) === definition, true);
-      assert.deepEqual(f.teams.projection.stateOf(root.session).tasks.map(row => [row.id, row.revision]), [[created.id, 1]]);
-    } finally { admittedWhileOn.dispose(); }
+    const admittedWhileOn = step(writer);
+    await f.teams.setEnabled(root, false);
+    await runFixtureTurn(root);
+    assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === root.id).at(-1)?.tools?.filter(tool => taskNames.includes(tool.name)) ?? [], []);
+    for (const agent of [root, beforeEnable, reader, writer, filtered]) assert.deepEqual(names(agent), []);
+    failure(await invoke(writer, "team_task_create", { subject: "Disabled", description: "Must not append" }));
+    failure(await invoke(writer, "team_task_create", { subject: "Previously admitted", description: "Native mode check still applies" }, admittedWhileOn));
+    failure(await invoke(writer, "team_task_update", { task_id: created.id, expected_revision: 1, action: "claim" }, undefined, false));
+    assert.equal(reader.ctx.tools.get("team_task_list", reader), undefined);
+    assert.deepEqual(f.teams.projection.stateOf(root.session).tasks.map(row => [row.id, row.revision]), [[created.id, 1]]);
   } finally { await f.dispose(); }
 });

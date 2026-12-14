@@ -6,9 +6,9 @@ not read a parent or sibling repository.
 
 ## Toolchain
 
-Use Node.js 24 for CI/release and pnpm 11.9.0. The package still supports Node.js
-22 or later at runtime. Supported Host versions are listed in
-[compatibility](compatibility.md), with `0.2.1-rc.2` as the development dependency
+Use Node.js 24 for CI/release and pnpm 11.9.0. The package requires Node.js
+`^24.22.3 || >=26.13.1` at runtime. Supported Host versions are listed in
+[compatibility](compatibility.md), with `0.3.0-rc.1` as the development dependency
 baseline. Do not change the npm
 name `@dsmm/dsmm`, package version, or DSH dependency line as part of routine
 maintenance unless the release or compatibility scope explicitly requires it.
@@ -45,7 +45,7 @@ stale. Generated assets are package resources, not an alternate source of truth.
 
 The [dispatcher mirror](../src/roles.ts) lists `command-goal` and `tool-goal`. At dispatcher admission, [Goal composition](../src/preset-registry.ts) uses the current Host `goals` service. Host-wide command and tool registrations remain inherited. For Web, the native registry identifies the active Goal modules in `standard`, including modules in groups, and supplies their resolution bases. Each needs one unambiguous declaration with literal settings. Multiple retained `standard` revisions, duplicate declarations of the same Goal module, isolated or intercepted Goal realms, and expression-valued Goal settings cannot be matched to resolved configuration through the registry; DSMM leaves the affected capability unmounted. Existing roots keep their admission. The Host owns the Goal service and round driver. Use `test:integration -- native-goal` with the target Host to exercise session isolation, active child permissions and hosts with Goal disabled.
 
-On Host target updates, compare the [native `standard` preset](https://cdn.jsdelivr.net/npm/@deepseek-ai/dsh-web-app@0.2.2-rc.5/presets/standard.patch.yml) with Orchestrator for new rows and changed settings, including time context, scheduling, presentation and Office. Preserve Host enablement, DSMM's permission-wrapped tools and admitted delegation. Use `standard` as the comparison base even when the selected default is Orchestrator.
+On Host target updates, compare the [native `standard` preset](https://cdn.jsdelivr.net/npm/@deepseek-ai/dsh-web-app@0.3.0-rc.1/presets/standard.patch.yml) with Orchestrator for new rows and changed settings, including time context, scheduling, presentation and Office. Preserve Host enablement, DSMM's permission-wrapped tools and admitted delegation. Use `standard` as the comparison base even when the selected default is Orchestrator.
 
 ### Prompt and skill composition
 

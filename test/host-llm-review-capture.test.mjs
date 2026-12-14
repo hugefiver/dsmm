@@ -1,44 +1,35 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyRoleProfile, fixture } from "./host-llm-review-fixture.mjs";
+import { applyRoleProfile, fixture, startDoc } from "./host-llm-review-fixture.mjs";
+import { readDelegationCeiling } from "../src/session-metadata.ts";
 
 for (const passthrough of [true, false]) test(`fresh Host continuation retains captured parameter policy ${passthrough} after its parent changes profile`, async t => {
   const f = await fixture(t, { production: true, dsmm: { subagents: { enableRunInBackground: true, backgroundMode: "continuable", allowRouteOverride: true } } });
   const primary = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", temperature: 0, maxTokens: 128, route_marker: "original", customParameters: [false, 0, null, {}] };
   await applyRoleProfile(f, "capture-a", { primary, fallbackRoutes: [] }, { modelParameters: { passthrough } });
   const isChildBody = body => body.model === primary.model && body.temperature === 0 && body.max_tokens === 128;
-  const created = new Map(), disposed = new Map();
-  f.ctx.on("agent/created", ({ agent }) => {
-    if (agent === f.agent) return;
-    created.set(agent.id, agent); disposed.set(agent.id, Promise.withResolvers());
-  }, { global: true });
-  f.ctx.on("agent/disposed", ({ agent }) => disposed.get(agent.id)?.resolve(), { global: true });
-  const receipt = await f.ctx.subagents.startActivation({ provider: "dsmm-role-doc-search", label: "Original route capture", delivery: "parent",
-    request: { parent: f.agent, prompt: [{ type: "text", text: "First durable documentation request" }] }, signal: new AbortController().signal });
-  f.activations.add(receipt);
-  const child = created.get(receipt.childId);
-  assert.ok(child);
-  assert.equal((await receipt.result).stopReason, "completed");
-  await receipt.dispose();
-  await disposed.get(child.id).promise;
+  const { agent: child, run, invocation } = await startDoc(f, { background: true });
+  const receipt = await run.result;
+  assert.equal(receipt.isError, false);
+  assert.equal(receipt.value.subagentId, child.id);
+  await child.whenIdle();
+  assert.equal(child.session.snapshotEvents().findLast(event => event.type === "turn/end").data.reason.kind, "completed");
   assert.ok(f.bodies.some(isChildBody));
   const originalHeader = child.session.requestHeader();
-  const captureA = await f.ctx.dsmmProfileRuntime.childCaptureStore.readChildAdmission(child.id, f.agent.id);
-  assert.equal(captureA.version, 3);
-  assert.deepEqual(captureA.invocation.requestedRoute, primary);
-  assert.equal(captureA.modelParameterPolicy.mode, passthrough ? "passthrough" : "native-defaults");
+  const ceiling = readDelegationCeiling(child.session);
+  assert.equal(ceiling.profileId, "capture-a");
+  assert.deepEqual(invocation.requestedRoute, primary);
+  assert.equal(invocation.modelParameterPolicy.mode, passthrough ? "passthrough" : "native-defaults");
   const replacement = { provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "high", route_marker: "new-parent", new_only: true };
   await f.agent.whenIdle();
   await applyRoleProfile(f, "capture-b", { primary: replacement, fallbackRoutes: [] }, { modelParameters: { passthrough: !passthrough } });
   await f.restart();
-  const resumed = Promise.withResolvers(), retired = Promise.withResolvers();
-  f.ctx.on("agent/created", ({ agent }) => { if (agent.id === child.id) resumed.resolve(agent); }, { global: true });
-  f.ctx.on("agent/disposed", ({ agent }) => { if (agent.id === child.id) retired.resolve(); }, { global: true });
+  assert.equal(f.ctx.agents.get(child.id), undefined);
   const before = f.bodies.filter(isChildBody).length;
   await f.ctx.subagents.sendMessage(f.agent, child.id, [{ type: "text", text: "Resume the original captured documentation route" }], { signal: new AbortController().signal });
-  const cold = await resumed.promise;
+  const cold = f.ctx.agents.get(child.id);
   assert.notEqual(cold, child);
-  await cold.whenIdle(); await retired.promise;
+  await cold.whenIdle();
   await f.agent.whenIdle();
   const body = f.bodies.findLast(isChildBody);
   assert.equal(f.bodies.filter(isChildBody).length, before + 1, f.errors.map(error => error.stack).join("\n"));
@@ -46,6 +37,7 @@ for (const passthrough of [true, false]) test(`fresh Host continuation retains c
   assert.equal(body.reasoning_effort, passthrough ? primary.reasoningEffort : undefined);
   assert.deepEqual(body.customParameters, passthrough ? primary.customParameters : undefined);
   assert.equal(Object.hasOwn(body, "new_only"), false);
-  assert.deepEqual(await f.ctx.dsmmProfileRuntime.childCaptureStore.readChildAdmission(child.id, f.agent.id), captureA);
+  assert.deepEqual(readDelegationCeiling(cold.session), ceiling);
+  assert.deepEqual(f.ctx.dsmmNativeAdmission.invocation(cold).requestedRoute, primary);
   assert.deepEqual(child.session.requestHeader(), originalHeader);
 });

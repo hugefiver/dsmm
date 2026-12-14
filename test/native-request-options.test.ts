@@ -15,7 +15,7 @@ test("official activation enforces depth and consumes exact route and structured
     const request = { parent, agentPreset: "standard", prompt: [{ type: "text" as const, text: "Return an approved result" }],
       agentOptions: { provider: "fixture", model: "request-options", reasoningEffort: ReasoningEffortId("low"), maxTokens: 30 } };
     await assert.rejects(f.subagents.startActivation({ provider: "spawn", label: "Depth bound", delivery: "caller", signal,
-      request: { ...request, maxDepth: 0 } }), SubagentDepthError);
+      ...request, maxDepth: 0 }), SubagentDepthError);
     assert.equal(f.adapter.calls.length, 0);
     assert.equal(f.agents.list().length, 1);
     f.adapter.beforeStream = async options => { entered(); options.signal?.addEventListener("abort", release, { once: true }); await held; };
@@ -27,12 +27,12 @@ test("official activation enforces depth and consumes exact route and structured
       yield { type: "finish", reason: { kind: "tool-calls" } };
     };
     const activation = await f.subagents.startActivation({ provider: "spawn", label: "Native options", delivery: "caller", signal,
-      request: { ...request, maxDepth: 2, outputSchema: { type: "object", properties: { approved: { type: "boolean" } }, required: ["approved"], additionalProperties: false } } });
+      ...request, maxDepth: 2, outputSchema: { type: "object", properties: { approved: { type: "boolean" } }, required: ["approved"], additionalProperties: false } });
     try {
       await ready;
       const child = f.agents.get(activation.childId)!;
       assert.ok(child);
-      assert.equal(f.agents.isOwnedBy(child.id, parent), true);
+      assert.equal(f.subagents.rootOf(child), parent);
       assert.equal(child.session.header.delegationDepth, 1);
       assert.equal(f.ctx.agentPresets.composedPreset(child.ctx), "standard");
       const call = f.adapter.calls[0];
@@ -57,7 +57,7 @@ test("accepted native activation is owned by its receipt rather than the creatio
       if (options.signal?.aborted) resolve(); else options.signal?.addEventListener("abort", () => resolve(), { once: true });
     }); };
     const activation = await f.subagents.startActivation({ provider: "spawn", label: "Receipt lifetime", delivery: "caller", signal: creation.signal,
-      request: { parent, agentPreset: "standard", prompt: [{ type: "text", text: "Wait for explicit receipt cancellation" }] } });
+      parent, agentPreset: "standard", prompt: [{ type: "text", text: "Wait for explicit receipt cancellation" }] });
     try {
       await ready;
       creation.abort();

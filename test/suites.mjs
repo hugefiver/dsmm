@@ -50,6 +50,7 @@ export const integrationSuites = Object.freeze({
     "host-core-integration.test.ts",
     "host-llm-startup.test.ts",
     "native-approval-authority.test.ts",
+    "native-auto-resume.test.ts",
     "native-modules.test.ts",
     "native-readonly-shell.test.ts",
     "native-root-llm.test.ts",

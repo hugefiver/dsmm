@@ -189,7 +189,7 @@ test("native lazy argument reads update requested labels and preserve dispatched
   assert.doesNotMatch(text(observedTree), /Actual: fixture\/fallback · off/u);
   openRole(observedTree)?.props.onClick();
   assert.deepEqual(opened.at(-1), { parentSessionId: "root", childSessionId: "child", mode: "unknown" });
-  const withRoleObservation = (call: RoleCallObservation, record = confirmed) => module.exports.RoleToolView({ ...common,
+  const withRoleObservation = (call: RoleCallObservation, record: typeof confirmed | typeof result = confirmed) => module.exports.RoleToolView({ ...common,
     useRoleCalls: (select: (state: typeof emptyObservation) => unknown) => select({ ...emptyObservation, calls: new Map([[common.callId, call]]) }),
     phase: "result", block: record } as Parameters<typeof module.exports.RoleToolView>[0]);
   assert.equal(openRole(withRoleObservation(observedCall)), undefined, "conflicting ids do not navigate");
@@ -252,7 +252,7 @@ test("native lazy argument reads update requested labels and preserve dispatched
 
   const settledCallA = { ...observedCall, callId: "call-a", phase: "settled", stopReason: "completed" } as const;
   const activeCallB = { ...observedCall, callId: "call-b", phase: "active" } as const;
-  const concurrentState = { ...observedState, calls: new Map([["call-a", settledCallA], ["call-b", activeCallB]]) };
+  const concurrentState = { ...observedState, calls: new Map<string, RoleCallObservation>([["call-a", settledCallA], ["call-b", activeCallB]]) };
   const concurrentTreeA = module.exports.RoleToolView({ ...common, callId: "call-a",
     useRoleCalls: <T,>(selector: (value: typeof concurrentState) => T) => selector(concurrentState), phase: "start",
     block: { ...startWithDesc, callId: "call-a" } } as Parameters<typeof module.exports.RoleToolView>[0]);

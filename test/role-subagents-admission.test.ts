@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { SubagentError } from "@deepseek-ai/dsh-subagent";
-import { nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixture.ts";
 
 function gate() {
   let release!: () => void;
@@ -23,7 +23,7 @@ test("background role receipts wait for the exact native child's admission", asy
       if (agent !== parent) { child = agent; entered.release(); await proceed.promise; }
       return ensure(agent);
     });
-    const executing = parent.ctx.tools.execute({ name: "dsmm_reviewer", callId: ToolCallId("pending-background-admission"),
+    const executing = executeFixtureTool(parent.ctx.tools, { name: "dsmm_reviewer", callId: ToolCallId("pending-background-admission"),
       arguments: { description: "Await native admission", prompt: "Complete the local task", run_in_background: true },
       agent: parent, signal: new AbortController().signal });
     running = executing;
@@ -54,13 +54,14 @@ test("failed child admission disposes a native background activation instead of 
       if (agent !== parent) { child = agent; throw new SubagentError("Child admission refused", "UNAUTHORIZED"); }
       return ensure(agent);
     });
-    const result = await parent.ctx.tools.execute({ name: "dsmm_reviewer", callId: ToolCallId("failed-background-admission"),
+    const result = await executeFixtureTool(parent.ctx.tools, { name: "dsmm_reviewer", callId: ToolCallId("failed-background-admission"),
       arguments: { description: "Refuse native admission", prompt: "Do not run without admission", run_in_background: true },
       agent: parent, signal: new AbortController().signal });
     assert.equal(result.isError, true);
     assert.ok(child);
     assert.equal(f.agents.get(child.id), undefined);
     assert.equal(f.agents.get(parent.id), parent);
-    assert.equal(f.adapter.calls.some(call => call.sessionId === child.id), false);
+    const childId = child.id;
+    assert.equal(f.adapter.calls.some(call => call.sessionId === childId), false);
   } finally { await f.dispose(); }
 });

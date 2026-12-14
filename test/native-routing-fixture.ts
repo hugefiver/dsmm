@@ -9,11 +9,14 @@ import { after } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Context } from "@deepseek-ai/cordis";
 import { AgentRegistry, installModelSelection } from "@deepseek-ai/dsh-agent";
-import type { Agent, AgentHandle, CreateAgentOptions, ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { Agent, AgentHandle, CreateAgentOptions, ModelSelection } from "@deepseek-ai/dsh-agent";
+export interface FixtureSelection { current: ModelSelection | undefined; assembled: ModelSelection | undefined }
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmAdapter, LlmError, LlmRuntime, ReasoningEffortId, ToolCallId, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import type { SubagentStartRequest } from "@deepseek-ai/dsh-subagent";
@@ -55,17 +58,12 @@ if (process.env.DSMM_TEST_DSH_ENTRY !== undefined) {
   after(() => hook.deregister());
 }
 
-/** Execute one real Host call; conditional tools require the current step's toolSet. */
+/** Execute one real Host call; conditional tools require the current step's declarations. */
 export async function executeFixtureTool(tools: Pick<ToolRuntime, "execute">,
-  input: Pick<ToolExecutionInput, "agent" | "name" | "callId" | "arguments" | "signal"> & { toolSet?: unknown }): Promise<ToolExecutionResult> {
-  if (!("setExecutor" in tools)) return tools.execute(input);
-  const batch = tools as unknown as { execute(input: {
-    calls: Array<{ type: "tool-call"; id: ToolCallId; name: string; arguments: string }>;
-    agent?: Agent; signal: AbortSignal; toolSet?: unknown;
-  }): Promise<{ results: Array<{ result: ToolExecutionResult }> }> };
-  const output = await batch.execute({
+  input: Pick<ToolExecutionInput, "agent" | "name" | "callId" | "arguments" | "signal" | "toolStep">): Promise<ToolExecutionResult> {
+  const output = await tools.execute({
     calls: [{ type: "tool-call", id: input.callId, name: input.name, arguments: JSON.stringify(input.arguments) }],
-    agent: input.agent, signal: input.signal, ...(input.toolSet === undefined ? {} : { toolSet: input.toolSet })
+    agent: input.agent, signal: input.signal, ...(input.toolStep === undefined ? {} : { toolStep: input.toolStep })
   });
   assert.equal(output.results.length, 1, "one native result is required for one fixture call");
   return output.results[0].result;
@@ -85,7 +83,7 @@ export class RoutingFixtureAdapter extends LlmAdapter {
     if (this.unavailableModels.has(model)) throw new LlmError("deterministic native exact model absence", "UNKNOWN_MODEL");
     const efforts = this.unsupportedMaxModels.has(model) ? ["high"] : ["off", "low", "high", "max"];
     return {
-      provider, id: model, name: model,
+      provider, id: model, name: model, context: { contextWindow: 128_000 },
       inputModalities: ["text"],
       reasoning: { efforts: efforts.map((id) => ({ id: ReasoningEffortId(id), name: id })), defaultEffort: ReasoningEffortId("high") }
     };
@@ -97,7 +95,7 @@ export class RoutingFixtureAdapter extends LlmAdapter {
     options.signal?.throwIfAborted();
     if (this.streamChunks !== undefined) { yield* this.streamChunks(options); return; }
     if (this.rateLimitModels.has(options.model)) throw new LlmError("deterministic local rate limit", "RATE_LIMIT", { status: 429 });
-    if (this.failModels.has(options.model)) throw new LlmError("deterministic local transient fixture", "FIXTURE_TRANSIENT", { status: 503 });
+    if (this.failModels.has(options.model)) throw LlmError.fromFailure({ message: "deterministic local transient fixture", code: "FIXTURE_TRANSIENT", status: 503 });
     yield { type: "block-start", index: 0, blockType: "text" };
     yield { type: "text-delta", index: 0, text: "fixture complete" };
     yield { type: "block-end", index: 0, block: { type: "text", text: "fixture complete" } };
@@ -107,8 +105,8 @@ export class RoutingFixtureAdapter extends LlmAdapter {
 
 let fixtureSequence = 0;
 const initialAuxiliaryTurns = new WeakMap<Agent, { release(): void; entered: Promise<void> }>();
-function holdAuxiliaryTurn(agent: Agent, selection?: ModelSelectionRef): void {
-  if (selection !== undefined) installModelSelection(agent.ctx, selection);
+function holdAuxiliaryTurn(agent: Agent, selection?: FixtureSelection): void {
+  if (selection) installModelSelection(agent.ctx);
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   let enter!: () => void;
@@ -146,7 +144,7 @@ async function copyCompiledCore(dir: string): Promise<typeof import("../lib/inde
   return import(pathToFileURL(join(dir, "lib", "index.js")).href);
 }
 
-export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, options: { headless?: boolean; spawn?: boolean; profileDir?: string; home?: string; nativePresets?: boolean; isolatedPrompt?: boolean; persistence?: boolean;
+export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, options: { headless?: boolean; spawn?: boolean; profileDir?: string; home?: string; nativePresets?: boolean; isolatedPrompt?: boolean; persistence?: boolean | "sqlite";
   withoutSubagents?: boolean;
   harnessIdentity?: string;
   persistenceRoot?: string;
@@ -160,11 +158,12 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
   nativeControls?: boolean;
   deferPresets?: boolean;
   fixtureTools?: readonly ToolDefinition[];
+  mountToolRoot?: (ctx: Context) => Promise<void>;
   nativeFs?: boolean;
   fixtureShells?: boolean;
   nativeJobs?: boolean;
   nativeSubagents?: { maxDepth?: number; maxActiveSubagents?: number };
-  beforeDsmm?: (ctx: Context, create: (meta?: CreateAgentOptions["meta"], selection?: ModelSelectionRef, extra?: Partial<CreateAgentOptions>) => Promise<Agent>) => Promise<void>;
+  beforeDsmm?: (ctx: Context, create: (meta?: CreateAgentOptions["meta"], selection?: FixtureSelection, extra?: Partial<CreateAgentOptions>) => Promise<Agent>) => Promise<void>;
 } = {}) {
   options = { ...options, nativePresets: options.nativePresets ?? options.spawn !== false };
   const host = new Context();
@@ -203,16 +202,15 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
     const permissionHost = options.nativePermissionSettings ? await import("./permission-host-fixture.ts") : undefined;
     const adapter = options.adapter ?? new RoutingFixtureAdapter();
     const managedRuntime = options.managedRuntime ?? options.spawn !== false;
+    await ctx.plugin(PersistedSessionDataService).await();
     const fibers = [
       ctx.plugin(AgentRegistry), ctx.plugin(SessionStore), ctx.plugin(SessionProjectionRegistry),
-      ctx.plugin(options.dsmmLlm ? compiled?.DsmmNativeLlmRuntime ?? DsmmNativeLlmRuntime : LlmRuntime), ctx.plugin(SystemPrompt, { includeHarnessIdentity: options.harnessIdentity === undefined }), ctx.plugin(ToolRuntime, "setExecutor" in ToolRuntime.prototype ? {} : { mode: "native" }),
+      ctx.plugin(options.dsmmLlm ? compiled?.DsmmNativeLlmRuntime ?? DsmmNativeLlmRuntime : LlmRuntime), ctx.plugin(SystemPrompt, { includeHarnessIdentity: options.harnessIdentity === undefined }), ctx.plugin(ToolRuntime),
       ...options.withoutSubagents ? [] : [ctx.plugin(SubagentRuntime, options.nativeSubagents ?? {})], ctx.plugin(SkillRegistry, {})
     ];
     await Promise.all(fibers.map((fiber) => fiber.await()));
-    if ("setExecutor" in ToolRuntime.prototype) {
-      const executor = await nativeFixturePlugin("@deepseek-ai/dsh-tool-executor-native");
-      await ctx.plugin(executor).await();
-    }
+    if (options.mountToolRoot) await options.mountToolRoot(ctx);
+    else await ctx.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-tool-registry-native")).await();
     if (options.harnessIdentity !== undefined) ctx.systemPrompt.section({ name: "harness:identity",
       order: ctx.systemPrompt.getSectionOrder("HARNESS_IDENTITY"), text: options.harnessIdentity });
     if (options.nativeFs || process.env.DSMM_TEST_DSH_ENTRY) {
@@ -253,6 +251,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
     }
     const directory = await nativeFixturePlugin("@deepseek-ai/dsh-working-directory", "@deepseek-ai/dsh-subagent-spawn-in-process");
     await ctx.plugin(directory.default, { defaultDirectory: fixtureDir }).await();
+    await ctx.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-working-directory-context")).await();
     await Promise.all(fibers.map((fiber) => fiber.await()));
     if (managedRuntime) {
       const { SessionQueryEngine } = await nativeFixturePlugin("@deepseek-ai/dsh-session-query", "@deepseek-ai/dsh-subagent-spawn-in-process");
@@ -263,7 +262,8 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
       await ctx.plugin(ExactQuery).await();
     }
     if (options.persistence ?? options.spawn !== false) {
-      await ctx.plugin(NativeSessionPersistence, { root: options.persistenceRoot ?? join(fixtureDir, "sessions"), compression: "none" }).await();
+      const persistence = options.persistence === "sqlite" ? await import("@deepseek-ai/dsh-session-persistence-sqlite") : NativeSessionPersistence;
+      await ctx.plugin(persistence, { root: options.persistenceRoot ?? join(fixtureDir, "sessions"), compression: "none" }).await();
     }
     if (options.nativeJobs) {
       const jobs = await nativeFixturePlugin("@deepseek-ai/dsh-jobs-local");
@@ -324,27 +324,43 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
     assert.ok(agents);
     if (!options.withoutSubagents) assert.ok(subagents);
     const handles: AgentHandle[] = [];
-    const nativeTree = subagents !== undefined && "rootOf" in subagents ? subagents as unknown as { rootOf(agent: Agent): Agent } : undefined;
-    const finishAuxiliary = async (agent: Agent, parent: Agent): Promise<void> => {
-      const draining = nativeTree === undefined && agents.get(agent.id) === agent ? subagents.drainChildren(parent, [agent.id]) : undefined;
+    const finishAuxiliary = async (agent: Agent): Promise<void> => {
       initialAuxiliaryTurns.get(agent)?.release();
       initialAuxiliaryTurns.delete(agent);
-      await draining;
       await agent.whenIdle();
     };
     const auxiliaryRuns = new Map<Agent, { finish(): Promise<void>; parent: Agent }>();
-    const create = async (meta: CreateAgentOptions["meta"] = {}, selection?: ModelSelectionRef, extra: Partial<CreateAgentOptions> = {}): Promise<Agent> => {
+    const create = async (meta: CreateAgentOptions["meta"] = {}, selection?: FixtureSelection, extra: Partial<CreateAgentOptions> = {}): Promise<Agent> => {
       const handle = await agents.create({
         sessionId: SessionId(`dsmm-routing-fixture-${++fixtureSequence}`),
-        meta: { cwd: fixtureDir, ...meta }, agentOptions: { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("low") },
+        meta: { cwd: fixtureDir, ...meta }, agentOptions: selection?.current ?? { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("low") },
         ...extra,
         ...(options.nativePresets || selection ? { async setup(agentCtx: Context, agent: Agent) {
           if (options.nativePresets) await ctx.get("agentPresets")!.mount(agentCtx, meta?.agentPreset);
-          if (selection) installModelSelection(agentCtx, selection);
+          if (selection) {
+            installModelSelection(agentCtx);
+            agentCtx.on("agent/pre-step", (frame, next) => {
+              selection.assembled = frame.modelSelection;
+              return next();
+            });
+          }
           return extra.setup?.(agentCtx, agent);
         } } : {})
       });
       handles.push(handle);
+      return handle.agent;
+    };
+    const restartRoot = async (root: Agent): Promise<Agent> => {
+      const index = handles.findIndex(handle => handle.agent === root);
+      assert.ok(index >= 0 && subagents.rootOf(root) === root, "cold restart requires the fixture-owned root");
+      await root.whenIdle();
+      await handles[index].dispose();
+      await ctx.sessionPersistence.flush();
+      const handle = await agents.resume({ resumeSessionId: root.id, agentOptions: { ...root.options },
+        ...(options.nativePresets ? { setup: async (agentCtx: Context, resumed: Agent) => {
+          await ctx.agentPresets.mount(agentCtx, resumed.session.header.agentPreset);
+        } } : {}) });
+      handles[index] = handle;
       return handle.agent;
     };
     await options.beforeDsmm?.(ctx, create);
@@ -437,14 +453,14 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
         await loader.resolve(dsmmEntryId).update({ config: withPresetRoot(next) }); await loader.await();
       },
       deploymentConfig(): unknown { return loader?.resolve(dsmmEntryId!).fiber?.config; },
-      create,
+      create, restartRoot,
       async disposeAgent(agent: Agent): Promise<void> {
         const handle = handles.find((candidate) => candidate.agent === agent);
         assert.ok(handle, "only the exact fixture-owned Agent may be disposed");
         await handle.dispose();
       },
       /** A real native provider owns publication, capture and the initial queued turn. */
-      async createAuxiliary(role: DsmmRoleId = "dsmm-reviewer", selection?: ModelSelectionRef, mode: "one-shot" | "continuable" = "one-shot", existingParent?: Agent,
+      async createAuxiliary(role: DsmmRoleId = "dsmm-reviewer", selection?: FixtureSelection, mode: "one-shot" | "continuable" = "one-shot", existingParent?: Agent,
         request: Partial<Pick<SubagentStartRequest, "agentOptions" | "prompt">> = {}): Promise<Agent> {
         if (mode === "continuable" && ctx.get("sessionPersistence") === undefined) {
           await ctx.plugin(NativeSessionPersistence, { root: join(fixtureDir, "auxiliary-sessions"), compression: "none" }).await();
@@ -454,7 +470,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
         let publish!: (agent: Agent) => void;
         const published = new Promise<Agent>(resolve => { publish = resolve; });
         const remove = ctx.on("agent/created", ({ agent }) => {
-          if (nativeTree === undefined ? !agents.isOwnedBy(agent.id, parent) : agent.session.header.parentSession !== parent.id) return;
+          if (agent.session.header.parentSession !== parent.id) return;
           holdAuxiliaryTurn(agent, selection);
           publish(agent);
         }, { global: true });
@@ -469,44 +485,28 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
           const child = await Promise.race([published, started.then(result => { throw new Error(`Child was not created: ${JSON.stringify(result)}`); })]);
           assert.ok(child && initialAuxiliaryTurns.has(child));
           auxiliaryRuns.set(child, { async finish() {
-            await finishAuxiliary(child, parent);
+            await finishAuxiliary(child);
             await started;
-          }, parent: nativeTree?.rootOf(parent) ?? parent });
+          }, parent: subagents.rootOf(parent) });
           await Promise.race([initialAuxiliaryTurns.get(child)!.entered, started.then(result => { throw new Error(`Initial child turn did not start: ${JSON.stringify(result)}`); })]);
-          if (nativeTree === undefined) assert.equal(agents.isOwnedBy(child.id, parent), true);
-          else assert.equal(nativeTree.rootOf(child), nativeTree.rootOf(parent));
+          assert.equal(subagents.rootOf(child), subagents.rootOf(parent));
           return child;
         } finally { remove(); }
       },
       /** Tree Hosts cold-restart the owned root and unload every resident descendant. */
-      async resumeAuxiliary(agent: Agent, selection?: ModelSelectionRef): Promise<Agent> {
+      async resumeAuxiliary(agent: Agent, selection?: FixtureSelection): Promise<Agent> {
         const owned = auxiliaryRuns.get(agent);
         assert.ok(owned, "cold resume requires the exact fixture-owned native run");
         await owned.finish();
         auxiliaryRuns.delete(agent);
-        await owned.parent.whenIdle();
-        if (nativeTree !== undefined) {
-          const handle = handles.find(candidate => candidate.agent === owned.parent);
-          assert.ok(handle, "cold restart requires its exact fixture-owned root handle");
-          await handle.dispose();
-          assert.equal(agents.get(agent.id), undefined, "cold restart must unload the native child");
-        }
-        await ctx.sessionPersistence.flush();
-        let parent = owned.parent;
-        if (nativeTree !== undefined) {
-          const handle = await agents.resume({ resumeSessionId: parent.id, agentOptions: { ...parent.options },
-            ...(options.nativePresets ? { setup: async (agentCtx: Context, root: Agent) => {
-              await ctx.agentPresets.mount(agentCtx, root.session.header.agentPreset);
-            } } : {}) });
-          handles.push(handle);
-          parent = handle.agent;
-        }
+        const parent = await restartRoot(owned.parent);
+        assert.equal(agents.get(agent.id), undefined, "cold restart must unload the native child");
         const remove = ctx.on("agent/created", ({ agent: resumed }) => { if (resumed.id === agent.id) holdAuxiliaryTurn(resumed, selection); }, { global: true });
         try {
           await subagents.sendMessage(parent, agent.id, [{ type: "text", text: "Complete this local fixture" }], { signal: new AbortController().signal });
           const resumed = agents.get(agent.id)!;
           assert.ok(resumed && resumed !== agent);
-          auxiliaryRuns.set(resumed, { finish: () => finishAuxiliary(resumed, parent), parent });
+          auxiliaryRuns.set(resumed, { finish: () => finishAuxiliary(resumed), parent });
           return resumed;
         } finally { remove(); }
       },

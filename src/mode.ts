@@ -18,7 +18,11 @@ export function registerDeepworkPrompt(ctx: Context, controller: DeepworkModeCon
     dispose?.();
     const registry = agentScopeService(ctx, "systemPrompt");
     if (!registry) throw new Error("Deepwork requires the native system prompt service");
-    dispose = registry.section({ name: "dsmm:deepwork", order: getSettings(agent).promptOrder, interpolate: false, text: "" });
+    dispose = registry.section({
+      name: "dsmm:deepwork", order: getSettings(agent).promptOrder, interpolate: false, text: "",
+      replacement: "Deepwork mode changed. Only the Deepwork guidance in this message applies.",
+      retirement: "Deepwork guidance was retired. Earlier Deepwork workflow guidance no longer applies.",
+    });
   };
   // Native selection writes this step's variables on the return path of the waterfall.
   const stopAssembly = ctx.on("system-prompt/assemble", async (_assembly, context, next) => {

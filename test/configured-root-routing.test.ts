@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LlmError, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import type { ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { liveRolePolicyIdentity, roleRouteLock, roleRouteRuntimeState } from "../lib/role-routing.js";
@@ -27,11 +27,9 @@ test("configured roots use their initial route until a native effort or model se
     const options = { ...agent.options };
     await runFixtureTurn(agent);
     const effort = { ...primary, reasoningEffort: "low" };
-    picked.current = selection(effort).current;
-    agent.session.append("model/selection", picked.current!);
+    agent.model.select(selection(effort).current!);
     await runFixtureTurn(agent);
-    picked.current = selection().current;
-    agent.session.append("model/selection", picked.current!);
+    agent.model.select(picked.current!);
     const profiles = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const pending = await profiles.getSession(agent as unknown as DshAgent);
     assert.deepEqual(pending.profileModel, primary);
@@ -40,7 +38,7 @@ test("configured roots use their initial route until a native effort or model se
     assert.deepEqual(routes(fixture.adapter), [primary, effort, native, native]);
     assert.deepEqual(headerRoutes(agent), [primary, effort, native]);
     assert.deepEqual(agent.options, options);
-    assert.equal(agent.session.snapshotEvents().filter(event => event.type === "model/selection").length, 2);
+    assert.deepEqual(agent.session.snapshotEvents().filter(event => event.type === "model/selection").map(event => event.data), [primary, effort, native]);
   } finally { await fixture.dispose(); }
 });
 
@@ -98,10 +96,10 @@ test("configured initial admission skips only missing provider/UNKNOWN_MODEL and
       runtimeRecovery: { fallbackRoutes: [backup] }, roleRouting: { "dsmm-orchestrator": { primary: configured,
         ...(unavailable === "empty" ? { fallbackRoutes: [] } : {}) } } }, { dsmmLlm: true, adapter });
     try {
-      const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
-      await runFixtureTurn(agent);
+      const creation = fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
+      if (unavailable === "empty") await assert.rejects(creation, { name: "LlmError", code: "UNKNOWN_MODEL" });
+      else await runFixtureTurn(await creation);
       assert.deepEqual(routes(adapter), unavailable === "empty" ? [] : [backup]);
-      if (unavailable === "empty") assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
     } finally { await fixture.dispose(); }
   }
 });
@@ -125,7 +123,7 @@ test("a new native selection supersedes a configured no-output 429 fallback", as
   } finally { await fixture.dispose(); }
 });
 
-test("request-time configured recovery switches complete parameters for a same provider/model/effort triple", async () => {
+test("configured recovery retains the full fixed candidate even when a fallback shares its provider/model/effort", async () => {
   const same = { provider: "fixture", model: "same-triple", reasoningEffort: "high" };
   const first = { ...same, temperature: 0.2, maxTokens: 20, stop: ["PRIMARY"] };
   const second = { ...same, temperature: 0.8 };
@@ -142,11 +140,8 @@ test("request-time configured recovery switches complete parameters for a same p
       if (fixture.adapter.calls.length === 1) throw new LlmError("same-triple first candidate rate limit", "RATE_LIMIT", { status: 429 });
     };
     await runFixtureTurn(agent); await runFixtureTurn(agent);
-    assert.deepEqual(fixture.adapter.calls.map(call => ({ temperature: call.temperature, maxTokens: call.maxTokens, stop: call.stop })), [
-      { temperature: 0.2, maxTokens: 20, stop: ["PRIMARY"] },
-      { temperature: 0.8, maxTokens: undefined, stop: undefined },
-      { temperature: 0.8, maxTokens: undefined, stop: undefined },
-    ]);
+    assert.deepEqual(fixture.adapter.calls.map(({ provider, model, reasoningEffort, temperature, maxTokens, stop }) =>
+      ({ provider, model, reasoningEffort, temperature, maxTokens, stop })), [first, first, first]);
   } finally { await fixture.dispose(); }
 });
 
@@ -157,8 +152,10 @@ test("stock Host request waterfall also uses configured root recovery after rout
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     fixture.adapter.rateLimitModels.add(primary.model);
     await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [primary, backup]);
-    assert.deepEqual(headerRoutes(agent), [primary, backup]);
+    assert.deepEqual(routes(fixture.adapter), [primary, primary]);
+    assert.deepEqual(headerRoutes(agent), [primary]);
+    assert.deepEqual(agent.model.current(), primary);
+    assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
   } finally { await fixture.dispose(); }
 });
 
@@ -183,14 +180,16 @@ test("stock configured same-route retry preserves the persisted actual request c
   } finally { await fixture.dispose(); }
 });
 
-test("configured startup route-unavailable falls back only on the first un-settled attempt", async () => {
+test("configured UNKNOWN_MODEL after admission cannot switch the fixed route", async () => {
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup] } } }, { dsmmLlm: true });
   try {
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     fixture.adapter.beforeStream = async options => { if (options.model === primary.model) throw new LlmError("gone", "UNKNOWN_MODEL"); };
     await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [primary, backup]);
+    assert.deepEqual(routes(fixture.adapter), [primary]);
+    assert.deepEqual(agent.model.current(), primary);
+    assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
   } finally { await fixture.dispose(); }
 });
 
@@ -215,22 +214,22 @@ test("configured 429 waits for its threshold and rejects a pending retry whose g
       } });
       fixture.adapter.rateLimitModels.add(primary.model);
       await runFixtureTurn(agent);
-      assert.deepEqual(routes(fixture.adapter), stale ? [primary] : [primary, primary, backup]);
-      if (stale) assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
+      assert.equal(requests, 2);
+      assert.deepEqual(routes(fixture.adapter), stale ? [primary] : [primary, primary]);
+      assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
     } finally { await fixture.dispose(); }
   }
 });
 
-test("first configured request refuses retry when generation changes during fallback resolution", async () => {
-  let release!: () => void, entered!: () => void;
-  const held = new Promise<void>(resolve => { release = resolve; }), started = new Promise<void>(resolve => { entered = resolve; });
-  class GatedFallback extends RoutingFixtureAdapter {
+test("first configured failure refuses retry when generation changes before recovery without resolving a fallback", async () => {
+  let fallbackProbes = 0;
+  class ObservedAdapter extends RoutingFixtureAdapter {
     override async resolveModel(provider: string, model: string) {
-      if (model === backup.model && this.calls.length === 1) { entered(); await held; }
+      if (model === backup.model) fallbackProbes++;
       return super.resolveModel(provider, model);
     }
   }
-  const adapter = new GatedFallback();
+  const adapter = new ObservedAdapter();
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback", rateLimit: bounds } } }, { dsmmLlm: true, adapter });
   try {
@@ -239,53 +238,58 @@ test("first configured request refuses retry when generation changes during fall
     fixture.ctx.on("agent/request", async (_frame, next) => { requests++; return next(); });
     fixture.ctx.on("agent/request-error", async () => { fallthrough++; return { kind: "retry" }; });
     adapter.rateLimitModels.add(primary.model);
-    const turn = runFixtureTurn(agent);
-    try {
-      await Promise.race([started, turn.then(() => { throw new Error("first configured failure never resolved its fallback"); })]);
+    let invalidated = false;
+    fixture.ctx.on("agent/assistant-stream", ({ agent: subject, frame }) => {
+      if (subject !== agent || frame.type !== "end") return;
       const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
       const admitted = runtime.admission(agent as unknown as DshAgent);
       const identity = liveRolePolicyIdentity(agent as unknown as DshAgent, admitted.settings, "dsmm-orchestrator", admitted.epoch)!;
       roleRouteLock(agent as unknown as DshAgent, identity)!.generation++;
-    } finally { release(); }
-    await turn;
+      invalidated = true;
+    });
+    await runFixtureTurn(agent);
+    assert.equal(invalidated, true);
+    assert.equal(fallbackProbes, 0);
     assert.equal(requests, 1);
     assert.equal(fallthrough, 0);
     assert.deepEqual(routes(adapter), [primary]);
     assert.deepEqual(headerRoutes(agent), [primary]);
     assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
-  } finally { release(); await fixture.dispose(); }
+  } finally { await fixture.dispose(); }
 });
 
-test("cold configured admission does not reuse a prior fallback lock or its budget", async () => {
+test("cold configured admission gets a new fixed-route retry budget", async () => {
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback", rateLimit: bounds } } }, { dsmmLlm: true });
   try {
     const first = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     fixture.adapter.rateLimitModels.add(primary.model);
     await runFixtureTurn(first);
+    assert.deepEqual(routes(fixture.adapter), [primary, primary]);
     const seed = JSON.parse(JSON.stringify(first.session.snapshotEvents()));
     await fixture.disposeAgent(first);
     const resumed = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection(), { seed });
     await runFixtureTurn(resumed);
-    assert.deepEqual(routes(fixture.adapter), [primary, backup, primary, backup]);
+    assert.deepEqual(routes(fixture.adapter), [primary, primary, primary, primary]);
   } finally { await fixture.dispose(); }
 });
 
 test("configured primary rejects initial capability/auth errors rather than trying its fallback", async () => {
-  for (const code of ["AUTH", "UNSUPPORTED_REASONING_EFFORT"]) {
+  for (const [code, admissionCode] of [["AUTH", "AUTH"], ["UNSUPPORTED_REASONING_EFFORT", "UNSUPPORTED_ROUTE_PARAMETERS"]]) {
+    const probes: string[] = [];
     class RejectedPrimary extends RoutingFixtureAdapter {
       override async resolveModel(provider: string, model: string) {
-        if (model === primary.model) throw new LlmError("fixture exact admission rejection", code);
+        probes.push(model);
+        if (model === primary.model) throw LlmError.fromFailure({ message: "fixture exact admission rejection", code });
         return super.resolveModel(provider, model);
       }
     }
     const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true,
       roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup] } } }, { dsmmLlm: true, adapter: new RejectedPrimary() });
     try {
-      const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
-      await runFixtureTurn(agent);
+      await assert.rejects(fixture.create({ agentPreset: "dsmm-orchestrator" }, selection()), { name: "LlmError", code: admissionCode });
+      assert.deepEqual(probes, [primary.model]);
       assert.deepEqual(routes(fixture.adapter), []);
-      assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
     } finally { await fixture.dispose(); }
   }
 });
@@ -317,10 +321,14 @@ test("configured native-default parameter policy ignores configured effort, incl
   const fixture = await nativeRoutingFixture({ rootModelPolicy: "configured", defaultActive: true, modelParameters: { passthrough: false },
     roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback", rateLimit: bounds } } }, { dsmmLlm: true });
   try {
-    const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
-    fixture.adapter.rateLimitModels.add(primary.model);
-    await runFixtureTurn(agent);
-    assert.deepEqual(routes(fixture.adapter), [{ ...primary, reasoningEffort: "high" }, { ...backup, reasoningEffort: "high" }]);
+    for (const route of [primary, backup]) {
+      if (route === backup) fixture.adapter.unavailableModels.add(primary.model);
+      const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
+      fixture.adapter.rateLimitModels.add(route.model);
+      await runFixtureTurn(agent);
+      assert.deepEqual(headerRoutes(agent), [{ ...route, reasoningEffort: "high" }]);
+    }
+    assert.deepEqual(routes(fixture.adapter), [primary, primary, backup, backup].map(route => ({ ...route, reasoningEffort: "high" })));
   } finally { await fixture.dispose(); }
 });
 
@@ -333,7 +341,8 @@ for (const failure of ["AUTH", "PERMISSION_DENIED", "QUOTA", "partial", "cancel"
     fixture.adapter.streamChunks = async function* () {
       if (failure === "partial") yield { type: "text-delta", index: 0, text: "accepted" };
       if (failure === "cancel") agent.cancel({ kind: "hook", reason: "fixture cancellation" });
-      throw new LlmError("fixture failure", ["partial", "cancel", "exhausted"].includes(failure) ? "RATE_LIMIT" : failure, { status: 429 });
+      const code = failure === "partial" || failure === "cancel" || failure === "exhausted" ? "RATE_LIMIT" : failure;
+      throw LlmError.fromFailure({ message: "fixture failure", code, status: 429 });
     };
     await runFixtureTurn(agent);
     assert.deepEqual(routes(fixture.adapter), [primary]);

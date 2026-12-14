@@ -1,8 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import type { Ref } from "react";
 import { Button, Input } from "@deepseek-ai/dsh-client-ui-primitives";
-import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
-import type { ModelCatalog } from "@deepseek-ai/dsh-api-session-controller";
+import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { ModelCatalog } from "@deepseek-ai/dsh-api-settings-controller/types";
 import { DSMM_LOCALES } from "../profile-locale.js";
 import type { DsmmInvocationLevel, DsmmLevelOverride, DsmmModelRoute } from "../settings.js";
 import type { DsmmRateLimitPolicy, DsmmRuntimePolicyConfig, DsmmRuntimePolicySettings } from "../routing-policy.js";

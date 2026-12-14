@@ -9,7 +9,7 @@ const args = { category: "dsmm-quick", level: "normal", description: "Observe re
   prompt: "Return the isolated observation answer", run_in_background: false };
 
 test("built plugin publishes authenticated live foreground routes in the selected isolated Host", { timeout: 65_000 }, async () => {
-  const f = await hostFixture(process.env.DSMM_TEST_DSH_ENTRY);
+  const f = await hostFixture(process.env.DSMM_TEST_DSH_ENTRY, { rootPreset: "dsmm-orchestrator" });
   const entered = Promise.withResolvers(), released = Promise.withResolvers();
   let childRequests = 0, firstCallId, observedWhileHeld = false;
   try {

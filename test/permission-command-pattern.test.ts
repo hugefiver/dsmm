@@ -60,7 +60,9 @@ test("command patterns: strict entry validation rejects legacy, mixed, incomplet
 test("command patterns: schemas preserve explicit pattern whitespace for the bounded parser to trim", () => {
   const config = { permissionControl: { nativeCommands: policy(patternEntry({ match: { tool: "pwsh", workingDirectory: workspace, commandPattern: " \tgo\tbuild|test *\t " } })) } };
   assert.deepEqual(DSMM_CONFIG_SCHEMA(config), config);
-  assert.deepEqual(parseNativeCommandPattern(DSMM_CONFIG_SCHEMA(config).permissionControl!.nativeCommands!.entries[0]!.match.commandPattern), { executable: "go", subcommands: ["build", "test"] });
+  const entry = parseNativeCommands(DSMM_CONFIG_SCHEMA(config).permissionControl!.nativeCommands).entries[0];
+  assert.ok(typeof entry !== "string" && "commandPattern" in entry.match);
+  assert.deepEqual(parseNativeCommandPattern(entry.match.commandPattern), { executable: "go", subcommands: ["build", "test"] });
 });
 
 test("command patterns: nativeCommands default off and strict whole-object rejection of malformed settings and entries", () => {

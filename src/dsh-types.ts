@@ -235,6 +235,7 @@ export interface DshToolExecution {
   arguments: unknown;
   agent?: DshAgent;
   parent?: unknown;
+  host?: { readonly cwd?: string };
   signal?: AbortSignal;
 }
 

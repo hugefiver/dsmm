@@ -65,7 +65,7 @@ test("root model policy saves stay desired-only; native pin and clear control fr
   } finally { await run.dispose(); }
 });
 
-test("rc.2 native SettingsForms persists sparse DSMM deployment without remounting or cancelling busy admissions", { timeout: 20_000 }, async (t) => {
+test("native SettingsForms persists sparse DSMM deployment without remounting or cancelling busy admissions", { timeout: 20_000 }, async (t) => {
   const run = nativeConfigRun({ managedRuntime: true });
   try {
     const roles = Object.fromEntries(DSMM_ROLE_IDS.map(id => [id, id === "dsmm-orchestrator"]));
@@ -79,8 +79,10 @@ test("rc.2 native SettingsForms persists sparse DSMM deployment without remounti
     assert.equal(a.descriptor().revision, 0);
     assert.equal(b.descriptor().revision, 0);
     const originalPatchA = readFileSync(a.patchPath, "utf8"), originalPatchB = readFileSync(b.patchPath, "utf8");
-    const activeRef = Reflect.get(a.fiber.config, "defaultActive");
-    const workflowRef = Reflect.get(a.fiber.config, "workflow");
+    const effective = a.fiber.effectiveConfig;
+    assert.ok(effective && typeof effective === "object");
+    const activeRef = Reflect.get(effective, "defaultActive");
+    const workflowRef = Reflect.get(effective, "workflow");
     const global = await a.deployment.saveGlobal({ expectedRevision: "absent", edits: [{ op: "set", path: ["defaultActive"], value: true }] }, () => {});
     const globalPath = join(run.home, "plugins", "dsmm", "config.json");
     const globalBytes = readFileSync(globalPath, "utf8");
@@ -121,8 +123,9 @@ test("rc.2 native SettingsForms persists sparse DSMM deployment without remounti
         { op: "set", path: ["runtimeRecovery", "enabled"], value: true }
       ], before.revision);
       a.assertLive(); b.assertLive();
-      assert.equal(Reflect.get(a.fiber.config, "defaultActive"), activeRef, "native refs retain identity");
-      assert.equal(Reflect.get(a.fiber.config, "workflow"), workflowRef);
+      assert.equal(a.fiber.effectiveConfig, effective);
+      assert.equal(Reflect.get(effective, "defaultActive"), activeRef, "native refs retain identity");
+      assert.equal(Reflect.get(effective, "workflow"), workflowRef);
       assert.equal(activeRef.get(), false);
       assert.equal(workflowRef.get().reviewCap, 2);
       assert.equal(requestSignal.aborted, false, "native save must not abort a live AgentLoop request");
@@ -234,7 +237,7 @@ test("official native runtime supports Core off and on requests without an alter
     assert.ok((await on.ctx.systemPrompt.assemble({ scope: onRoot })).sections.some(section => section.name === "dsmm:deepwork" && section.text.length > 0));
     for (const [profile, root] of [[off, offRoot], [on, onRoot]] as const) {
       assert.equal(profile.ctx.get("dsmmNativeAdmission")!.policy.identity(asDshAgent(root)).role, undefined);
-      assert.equal(root.ctx.tools.schemas(root).some(tool => tool.name.startsWith("dsmm_")), false);
+      assert.equal(root.ctx.tools.getAll(root).some(tool => tool.name.startsWith("dsmm_")), false);
       const request = profile.adapter.calls[0];
       assert.deepEqual({ provider: request.provider, model: request.model, reasoningEffort: request.reasoningEffort },
         { provider: "fixture", model: "native-default", reasoningEffort: "low" });
@@ -249,14 +252,16 @@ test("official native runtime supports Core off and on requests without an alter
   }
 });
 
-test("rc.2 native settings refuses unknown, ordinary and raw-reference edits without changing DSMM config", { timeout: 20_000 }, async () => {
+test("native settings refuses unknown, ordinary and raw-reference edits without changing DSMM config", { timeout: 20_000 }, async () => {
   const run = nativeConfigRun({ stockRuntime: true });
   try {
     const f = await run.createProfile("refusals");
     const descriptor = f.descriptor();
     const bytes = readFileSync(f.patchPath, "utf8");
     const desired = await f.deployment.readDesired();
-    const rawRef = Reflect.get(f.fiber.config, "defaultActive");
+    const effective = f.fiber.effectiveConfig;
+    assert.ok(effective && typeof effective === "object");
+    const rawRef = Reflect.get(effective, "defaultActive");
     assert.equal(typeof rawRef.get, "function", "use the real Cordis volatile reference, not a fake raw value");
     for (const [path, value, error] of [
       [["unknown"], true, /not volatile/],

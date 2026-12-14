@@ -4,7 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { SessionProfileSnapshot } from "../lib/profile-types.js";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { pluginRecordOf } from "@deepseek-ai/dsh-session-store";
+import { createSession } from "./session-fixture.ts";
 import type { DshAgent, DshCommandsRegistry, DshContext, DshLlmCallConfig, DshModelSelection } from "../lib/dsh-types.js";
 import { DEFAULT_DSMM_SETTINGS } from "../lib/settings.js";
 import type { DsmmProfileAdmission, DsmmSettings, DsmmSettingsGetter } from "../lib/settings.js";
@@ -123,7 +125,7 @@ async function managedFixture(t: TestContext, dialogs?: object, options: {
   if (options.allowed === false) host.allowed = false;
   if (options.admitted === false) host.admitted = false;
   f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-managed"));
+  const session = createSession(SessionId("tui-managed"));
   const agent: DshAgent = { id: session.id, session, ...options.agent };
   f.services.set("agents", options.roster
     ? { get: (id: string) => id === agent.id ? agent : undefined, list: () => [agent], roots: () => [agent], isOwnedBy: () => false }
@@ -299,7 +301,7 @@ test("managed Deepwork requires strict confirmation and owner loss cancels a pen
   assert.equal(session.snapshotEvents().length, 0);
   confirm = "true";
   assert.equal((await f.run("deepwork")).kind, "success");
-  assert.equal(session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 1);
+  assert.equal(session.snapshotEvents().filter(event => pluginRecordOf(event)?.type === "plugin:dsmm/mode").length, 1);
 
   await f.controller.select(agent, false);
   confirm = "pending";
@@ -308,7 +310,7 @@ test("managed Deepwork requires strict confirmation and owner loss cancels a pen
   f.services.delete("tuiPluginHost"); f.emit("tuiPluginHost");
   assert.equal((await pending).kind, "error");
   await f.adapter.settled();
-  assert.equal(session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 2, "only the explicit reset before the pending action committed");
+  assert.equal(session.snapshotEvents().filter(event => pluginRecordOf(event)?.type === "plugin:dsmm/mode").length, 2, "only the explicit reset before the pending action committed");
   assert.equal(f.commands.definitions.size, 0);
 });
 
@@ -328,7 +330,7 @@ test("managed Deepwork does not steer after its committed mode revision is repla
   assert.equal(result.kind, "success");
   assert.equal(steers, 0);
   assert.equal(f.controller.active(f.agent, false), false);
-  assert.equal(f.session.snapshotEvents().filter(event => event.type === "plugin:dsmm/mode").length, 2);
+  assert.equal(f.session.snapshotEvents().filter(event => pluginRecordOf(event)?.type === "plugin:dsmm/mode").length, 2);
 });
 
 test("managed Global edit confirms one allowlisted scalar and preserves revision CAS", async t => {
@@ -422,7 +424,7 @@ async function sessionApply(t: TestContext, selections: (string | undefined)[], 
   });
   const host = new FakeHost("profile-model");
   f.services.set("tuiPluginHost", host);
-  const session = Session.create(SessionId("tui-profile-model"));
+  const session = createSession(SessionId("tui-profile-model"));
   const current: DshModelSelection = { provider: "original", model: "manual" };
   const state = { current, admission: f.admission, applies: 0, confirmed: true, afterCommit: () => {},
     resolve: async (route: DshLlmCallConfig): Promise<DshLlmCallConfig> => ({ ...route, reasoningEffort: route.reasoningEffort ?? "native-default" }),
@@ -554,7 +556,7 @@ test("managed future profile selection reports actual committed refresh-required
 });
 
 test("mode authority is checked inside maintenance immediately before commit", async () => {
-  const session = Session.create(SessionId("tui-mode-authority"));
+  const session = createSession(SessionId("tui-mode-authority"));
   const agent: DshAgent = { id: session.id, session, async runMaintenance(task) { return task(new AbortController().signal); } };
   const controller = new DeepworkModeController({});
   let checks = 0;

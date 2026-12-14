@@ -35,6 +35,7 @@ function deferred<T>() { let resolve!: (value: T) => void, reject!: (error: unkn
 function fixture(overrides: Partial<DsmmChildrenRemote> = {}, value = snapshot()) {
   const calls: { prompts: SubagentPromptRequest[]; interrupts: unknown[]; reads: string[] } = { prompts: [], interrupts: [], reads: [] };
   const remote: DsmmChildrenRemote = {
+    observe() { throw new Error("Unexpected observation stream"); },
     describe: async id => { calls.reads.push(id); return { ok: true, value: { ...value, sessionId: id, children: value.children.map(child => ({ ...child, parentSessionId: id })) } }; },
     descendants: async id => ({ ok: true, value: { sessionId: id, admissionEpoch: value.admissionEpoch, descendants: [] } }),
     prompt: async (_id, request) => { calls.prompts.push(request); return { ok: true, value: { messageId: "message" as SubagentPromptReceipt["messageId"] } }; },

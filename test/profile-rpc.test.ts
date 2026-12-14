@@ -8,6 +8,8 @@ import { test } from "node:test";
 import * as Cordis from "@deepseek-ai/cordis";
 import { Context } from "@deepseek-ai/cordis";
 import type { Service } from "@deepseek-ai/cordis";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import * as NativeConnection from "@deepseek-ai/dsh-client-connection";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
@@ -166,6 +168,8 @@ test("production profile injection owns live native RPC children and withdraws s
   const root = await mkdtemp(join(tmpdir(), "dsmm-production-rpc-")), ctx = new Context();
   try {
     await ctx.plugin(RemoteAccessService).await();
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
     await Promise.all([ctx.plugin(TypertRegistry).await(), ctx.plugin(TypertGatewayService, {}).await(), ctx.plugin(AgentRegistry).await()]);
     ctx.provide("profileContext", { home: root, dir: root, startedBundles: [] });
     const entry = ctx.plugin({ name: "production-rpc", Config: dsmmPlugin.Config, inject: [...dsmmPlugin.inject],
@@ -203,6 +207,22 @@ test("genuine Gateway operator saves drafts without any session and conflicts re
     assert.equal(controller.store.getSnapshot().issue?.code, "conflict"); assert.equal(controller.store.getSnapshot().editor?.content, draft);
     assert.equal(controller.store.getSnapshot().snapshot?.selectedId, "everyday"); assert.equal(controller.store.getSnapshot().notice, null);
     controller.dispose();
+  } finally { await f.dispose(); }
+});
+
+test("Gateway accepts an exact bound browser owner only while its DeviceHub binding is live", async () => {
+  const f = await fixture();
+  try {
+    const peer = f.host.connection.createPeer({ principal: { kind: "owner" } });
+    const bound = new Set([peer]);
+    f.host.provide("deviceHub", { lookup: (candidate: typeof peer) => bound.has(candidate) ? {} : undefined });
+    const save = (caller: typeof peer, id: string) => f.gateway.invoke({ namespace: "dsmmProfiles", method: "save", peer: caller,
+      args: { request: { id, content: JSON.stringify({ version: 1, id, settings: {} }), expectedRevision: null } } });
+    await assert.rejects(save({ ...peer, async dispose() {} }, "copied"), refused("not-owned"));
+    await save(peer, "bound");
+    bound.clear();
+    await assert.rejects(save(peer, "revoked"), refused("not-owned"));
+    assert.deepEqual((await f.store.describe()).profiles.map(row => row.id), ["bound"]);
   } finally { await f.dispose(); }
 });
 

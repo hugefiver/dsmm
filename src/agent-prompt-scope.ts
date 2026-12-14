@@ -44,10 +44,7 @@ export function registerAgentPromptScope(ctx: Context, controller: DeepworkModeC
       state.childReporting = prompt.section({ name: "dsmm:child-reporting", order: getSettings(agent).promptOrder + 1, interpolate: false, text(context) {
         if (context.scope !== agent) return "";
         if (!policy.identity(agent).child) return "";
-        const toolSet = (context as typeof context & { toolSet?: { view(scope: object): ReadonlyMap<string, unknown> } }).toolSet;
-        const hasSendMessage = toolSet !== undefined
-          ? toolSet.view(agent).has("send_message")
-          : (agentScopeService(ctx, "tools")?.schemas(agent) ?? []).some(tool => tool.name === "send_message");
+        const hasSendMessage = agentScopeService(ctx, "tools")?.get("send_message", agent) !== undefined;
         return hasSendMessage ? buildDsmmChildReportingGuidance() : "";
       } });
       state.promptRealm = realm;

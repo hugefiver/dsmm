@@ -8,7 +8,7 @@ import { symbols } from "@deepseek-ai/cordis";
 
 const native = createRequire(process.env.DSMM_TEST_DSH_ENTRY);
 const version = JSON.parse(await readFile(native.resolve("@deepseek-ai/dsh-llm-pi-ai/package.json"), "utf8")).version;
-const dynamic = version.startsWith("0.2.2-");
+const dynamic = version.startsWith("0.2.2-") || version.startsWith("0.3.");
 
 test(`anchored ${version} request headers through owned and borrowed adapters`, { timeout: 30_000 }, async t => {
   const f = await headersFixture(t);

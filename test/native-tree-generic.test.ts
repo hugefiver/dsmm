@@ -39,8 +39,7 @@ for (const explicitDepth of [true, false]) test(`ordinary native grandchildren c
     const result = await invoke(parent, "subagent", { description: "Native tree member", prompt: "Continue native work" });
     assert.ok(!result.isError, JSON.stringify(result));
     assert.ok(typeof result.value === "object" && result.value !== null && "name" in result.value && typeof result.value.name === "string");
-    const runtime = f.subagents as unknown as { resolveName(agent: Agent, name: string, signal: AbortSignal): Promise<string> };
-    return runtime.resolveName(parent, result.value.name, new AbortController().signal);
+    return f.subagents.resolveName(parent, result.value.name, new AbortController().signal);
   };
   try {
     const profiles = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
@@ -55,12 +54,13 @@ for (const explicitDepth of [true, false]) test(`ordinary native grandchildren c
     const a = f.agents.get(await spawn(root)); assert.ok(a);
     a.ctx.tools.restrict({ deny: ["write"] });
     const b = f.agents.get(await spawn(a)); assert.ok(b);
+    await f.ctx.dsmmNativeAdmission.ensure(b);
     const ceiling = readDelegationCeiling(b.session); assert.ok(ceiling);
     assert.equal(ceiling.role, null); assert.equal(ceiling.level, null);
     assert.equal(ceiling.creatorId, a.id); assert.equal(ceiling.rootId, root.id);
     assert.equal(ceiling.profileId, saved.id); assert.equal(ceiling.maxDepth, explicitDepth ? 2 : null);
     assert.equal(ceiling.allow?.includes("write"), false);
-    release(); await b.whenIdle(); await a.whenIdle(); await root.whenIdle();
+    release(); await f.subagents.waitForTreeWork(root); await root.whenIdle();
     await f.disposeAgent(root); await f.ctx.sessionPersistence.flush();
     if (explicitDepth) {
       const current = await deployment.readGlobal();

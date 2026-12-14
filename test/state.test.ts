@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import type { Session } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import { DEEPWORK_MODE_EVENT, DeepworkModeController, hasOpenTurn, isDeepworkActive } from "../lib/state.js";
 import { bindRoleInvocation, capturedRoleInvocation } from "../lib/role-invocation.js";
@@ -18,8 +20,8 @@ test("activation folds last valid intent, role default on, minimal default off",
 
 let fixtureSequence = 0;
 function fixture(preset = "minimal") {
-  const initial = Session.create(SessionId(`dsmm-state-${++fixtureSequence}`));
-  const session = Session.create(initial.id, [], { ...initial.header, agentPreset: preset });
+  const initial = createSession(SessionId(`dsmm-state-${++fixtureSequence}`));
+  const session = createSession(initial.id, [], { ...initial.header, agentPreset: preset });
   const agent: DshAgent & { session: Session } = {
     session,
     async runMaintenance(task) { return task(new AbortController().signal); }
@@ -116,18 +118,20 @@ test("live admitted child defaults on without inherited mode events; explicit of
     const unadmitted: DshAgent = { session: child.session, id: child.id, ctx: child.ctx as unknown as DshContext };
     bindRoleInvocation(unadmitted, capturedRoleInvocation(childScope)!);
     assert.notEqual(f.agents.get(child.id), unadmitted);
-    assert.throws(() => f.ctx.dsmmNativeAdmission.policy.assertModuleAdmission(unadmitted), { code: "UNAUTHORIZED" });
+    const admission = context.dsmmNativeAdmission;
+    assert.ok(admission);
+    assert.throws(() => admission.policy.assertModuleAdmission(unadmitted), { code: "UNAUTHORIZED" });
 
     await runFixtureTurn(child);
     assert.match(JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system")), /<dsmm-deepwork-mode>/);
     await f.releaseAuxiliary(child);
     assert.equal(f.agents.get(child.id) === undefined, true);
     const afterRelease = controller.describe(childScope, false);
-    assert.throws(() => f.ctx.dsmmNativeAdmission.policy.assertModuleAdmission(childScope), { code: "UNAUTHORIZED" });
+    assert.throws(() => admission.policy.assertModuleAdmission(childScope), { code: "UNAUTHORIZED" });
     assert.notEqual(afterRelease.revision, enabled.revision);
 
     const removeOff = f.ctx.on("agent/created", ({ agent }) => {
-      if (!f.agents.isOwnedBy(agent.id, parent)) return;
+      if (agent.session.header.parentSession !== parent.id) return;
       const scope = agent as unknown as DshAgent;
       const beforeOff = controller.describe(scope, false);
       assert.equal(beforeOff.active, true);

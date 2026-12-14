@@ -123,9 +123,11 @@ export async function resolveRoleInvocation(parent: Agent, target: DsmmRoleId, s
     requestedPolicy: { ...policy, primary: route, fallbackRoutes },
     policy: { ...policy, primary: project(route, effortSource), fallbackRoutes: effectiveFallbacks } });
 }
-export function invocationAgentOptions(invocation: ResolvedRoleInvocation, options?: AgentOptions): AgentOptions {
+export function invocationAgentOptions(invocation: ResolvedRoleInvocation, options?: AgentOptions, rawProvider = false): AgentOptions {
   const route = invocation.initialRoute;
-  return { ...options, ...route, reasoningEffort: route.reasoningEffort === undefined ? undefined : ReasoningEffortId(route.reasoningEffort) };
+  // Provider-specific effort belongs to the admitted raw route, not the Host's native model picker.
+  const rawEffort = rawProvider && invocation.effortSource === "dsmm-config" && invocation.modelParameterPolicy?.mode === "passthrough";
+  return { ...options, ...route, reasoningEffort: rawEffort || route.reasoningEffort === undefined ? undefined : ReasoningEffortId(route.reasoningEffort) };
 }
 export function invocationView(invocation: ResolvedRoleInvocation, label: string, mode: DsmmInvocationView["mode"], ids: Pick<DsmmInvocationView, "runId" | "childId" | "jobId"> = {}) {
   return { role: invocation.target, label, level: invocation.effectiveLevel, routeSource: invocation.routeSource, route: { ...invocation.initialRoute }, mode, ...ids };

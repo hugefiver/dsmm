@@ -5,12 +5,13 @@ import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
 import type {} from "@deepseek-ai/dsh-client-ui-settings/client";
 import type {} from "@deepseek-ai/dsh-api-session-controller/client";
 import type {} from "@deepseek-ai/dsh-api-session-controller/remote";
+import type {} from "@deepseek-ai/dsh-api-settings-controller/remote";
 import type {} from "@deepseek-ai/dsh-client-ui-session/client";
 import type {} from "@deepseek-ai/dsh-client-ui-conversation/client";
 import type {} from "@deepseek-ai/dsh-client-ui-model-selection/client";
 import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import type { ISessions } from "@deepseek-ai/dsh-api-session-controller/client";
-import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
+import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots/client";
 import { TYPERT_REMOTE } from "../profile-remote.js";
 import { ProfilesController } from "./controller.js";
 import { NS, en, zh } from "./locales.js";
@@ -213,10 +214,13 @@ export async function apply(ctx: Context): Promise<void> {
     }, SessionProfiles));
     // Optional native services have their own lifetime. Do not await them or
     // make sessionless Settings depend on a Conversation/session provider.
-    void profileCtx.inject(["remote.session"], (catalogCtx) => {
-      controller.attachCatalog(catalogCtx.remote.session);
-      controller.attachModelSelector(catalogCtx.remote.session);
-      catalogCtx.effect(() => () => { controller.attachModelSelector(null); controller.attachCatalog(null); }, "dsmm: native catalog/selector lifetime");
+    void profileCtx.inject(["remote.models"], (catalogCtx) => {
+      controller.attachCatalog(catalogCtx.remote.models);
+      catalogCtx.effect(() => () => controller.attachCatalog(null), "dsmm: native catalog lifetime");
+    });
+    void profileCtx.inject(["remote.session"], (selectorCtx) => {
+      controller.attachModelSelector(selectorCtx.remote.session);
+      selectorCtx.effect(() => () => controller.attachModelSelector(null), "dsmm: native selector lifetime");
     });
     void profileCtx.inject(["uiSession", "sessions", "connection"], (sessionCtx) => {
       const source = sessionCtx.uiSession.adapter.current;
@@ -320,8 +324,8 @@ export async function apply(ctx: Context): Promise<void> {
       label: () => t("title"), locale: SUBAGENT_ROUTING_NS,
       inject: () => ({ hooks: { routing: controller.store }, ...controller.actions }),
     }, SubagentRoutingSection));
-    void routingCtx.inject(["remote.session"], (catalogCtx) => {
-      controller.attachCatalog(catalogCtx.remote.session);
+    void routingCtx.inject(["remote.models"], (catalogCtx) => {
+      controller.attachCatalog(catalogCtx.remote.models);
       catalogCtx.effect(() => () => controller.attachCatalog(null), "dsmm: subagent routing catalog lifetime");
     });
   });

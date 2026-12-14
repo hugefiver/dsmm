@@ -217,7 +217,7 @@ export function createCorePermissionAuthority(ctx: Context, options: CorePermiss
         || authority.ownerGeneration !== live.ownerGeneration || authority.admissionRevision !== live.admissionRevision
         || authority.permissionRevision !== live.permissionRevision || authority.signal !== live.signal) throw new PermissionRefusal("stale");
       const tools = live.agent.ctx.get("tools");
-      if (tools?.get(exec.name, live.agent) === undefined
+      if (exec.definition === undefined || tools === undefined
         || !generations.get(live.agent)?.native && rolePolicy.toolDenial(live.agent as unknown as DshAgent, exec.name, tools, exec) !== undefined) throw new PermissionRefusal("denied");
     },
   };

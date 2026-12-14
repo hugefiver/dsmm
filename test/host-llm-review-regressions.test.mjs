@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyRoleProfile, fixture, load, runDoc, startDoc } from "./host-llm-review-fixture.mjs";
+import { applyRoleProfile, executeTool, fixture, load, runDoc, startDoc } from "./host-llm-review-fixture.mjs";
 
 test("admitted preparation failure cannot fall through to a working stock adapter", async t => {
   let absent;
@@ -24,10 +24,14 @@ test("admitted preparation failure cannot fall through to a working stock adapte
   assert.throws(() => f.ready.llm.stream(request), { code: "INVALID_PREPARED_CALL" });
   assert.equal(f.bodies.length, count);
   await f.mode(false);
+  const previousHeader = f.agent.session.requestHeader();
   controls.nativeConfig = { provider: "unregistered-native-provider", model: "native-model" };
+  f.agent.model.select(controls.nativeConfig);
   await f.run("native unprepared adapter failure");
-  assert.equal(f.agent.session.requestHeader().config.provider, "unregistered-native-provider");
-  assert.equal(f.failures.at(-1)?.failure.code, "NO_ADAPTER");
+  assert.deepEqual(f.agent.model.current(), controls.nativeConfig);
+  assert.deepEqual(f.agent.session.requestHeader(), previousHeader);
+  assert.equal(f.errors.at(-1)?.code, "MODEL_SWITCH_COMPACTION_FAILED");
+  assert.equal(f.errors.at(-1)?.cause?.code, "NO_ADAPTER");
   assert.equal(f.bodies.length, count);
 });
 
@@ -47,9 +51,9 @@ test("finite absence uses ordered full-value routes while provider refusal never
     await applyRoleProfile(f, id, policy);
     assert.equal(f.bodies.length, before);
     const call = await runDoc(f);
-    assert.equal(call.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
+    assert.equal(call.result.isError, false, JSON.stringify(call.result));
     assert.equal(f.bodies.length, before + 1);
-    assert.deepEqual(call.capture.invocation.initialRoute, expected);
+    assert.deepEqual(call.invocation.initialRoute, expected);
     assert.equal(f.bodies.at(-1).model, expected.model);
     assert.equal(f.bodies.at(-1).reasoning_effort, "high");
     assert.equal(f.bodies.at(-1).route_marker, expected.route_marker);
@@ -57,14 +61,14 @@ test("finite absence uses ordered full-value routes while provider refusal never
   }
   const before = f.bodies.length;
   await applyRoleProfile(f, "bad-request", { primary: { ...primary, route_marker: "bad-request" }, fallbackRoutes: [terra, luna] });
-  assert.equal((await runDoc(f)).result.stopReason, "error");
+  assert.equal((await runDoc(f)).result.error.info.code, "DSMM_INCOMPLETE");
   assert.equal(f.bodies.length, before + 1);
   assert.equal(f.bodies.at(-1).model, primary.model);
   credential = undefined;
   await applyRoleProfile(f, "no-credential", { primary, fallbackRoutes: [terra, luna] });
   const denied = await runDoc(f);
-  assert.equal(denied.result.stopReason, "error");
-  assert.deepEqual(denied.capture.invocation.initialRoute, primary);
+  assert.equal(denied.result.error.info.code, "DSMM_INCOMPLETE");
+  assert.deepEqual(denied.invocation.initialRoute, primary);
   assert.equal(f.bodies.length, before + 1);
   const admission = f.ctx.dsmmProfileRuntime.admission(f.agent);
   await applyRoleProfile(f, "all-absent", { primary: { ...primary, provider: "absent" }, fallbackRoutes: [{ ...terra, model: "absent" }] });
@@ -88,25 +92,23 @@ test("finite absence uses ordered full-value routes while provider refusal never
   assert.equal(f.bodies.length, before + 1);
 });
 
-test("parameter-only fallback is distinct and uses the existing native rate-limit strategy", async t => {
+test("fixed-step rate limits retain the primary parameters without using a parameter-only fallback", async t => {
   const f = await fixture(t, { production: true, status: body => body.route_marker === "first" ? 429 : 200 });
   const primary = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", route_marker: "first", primary_only: false };
   const fallback = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", route_marker: "second", customParameters: { value: null } };
   await applyRoleProfile(f, "same-endpoint", { primary, fallbackRoutes: [fallback], strategy: "rate-limit-fallback",
     rateLimit: { maxRetries: 0, initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, switchAfterRateLimits: 1, maxSwitches: 1 } });
   const call = await runDoc(f);
-  assert.equal(call.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
-  assert.deepEqual(f.bodies.map(body => body.route_marker), ["first", "second"]);
-  assert.equal(Object.hasOwn(f.bodies[1], "primary_only"), false);
-  assert.deepEqual(f.bodies[1].customParameters, fallback.customParameters);
-  assert.deepEqual(call.capture.runtimePolicyCapture.roleRouting["dsmm-doc-search"].fallbackRoutes, [fallback]);
+  assert.equal(call.result.error.info.code, "DSMM_INCOMPLETE");
+  assert.deepEqual(f.bodies.map(body => body.route_marker), ["first"]);
+  assert.equal(f.bodies[0].primary_only, false);
+  assert.equal(Object.hasOwn(f.bodies[0], "customParameters"), false);
+  assert.deepEqual(call.admission.settings.roleRouting["dsmm-doc-search"].fallbackRoutes, [fallback]);
   await f.restart();
-  const observation = await f.ctx.sessionQuery.observeSession(call.capture.childSessionId, { signal: new AbortController().signal, projectionMode: "none" });
+  const observation = await f.ctx.sessionQuery.observeSession(call.childId);
   try {
     const headers = observation.events.slice(observation.inheritedEventCount).filter(event => event.type === "request/header");
-    assert.equal(headers[0].data.header.config.customParameters.route_marker, "first");
-    assert.equal(headers.at(-1).data.header.config.customParameters.route_marker, "second");
-    assert.deepEqual(headers.at(-1).data.header.config.customParameters.customParameters, fallback.customParameters);
+    assert.deepEqual(headers.map(event => event.data.header.config.customParameters), [{ route_marker: "first", primary_only: false }]);
   } finally { observation[Symbol.dispose](); }
 });
 
@@ -116,12 +118,12 @@ test("OFF keeps distinct configured fallback positions even when disabled parame
   const primary = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", temperature: 0, maxTokens: 128, candidate: "first" };
   const fallbacks = [{ ...primary, candidate: "second" }, { ...primary, candidate: "third" }];
   await applyRoleProfile(f, "off-chain", { primary, fallbackRoutes: fallbacks, strategy: "rate-limit-fallback",
-    rateLimit: { maxRetries: 0, initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, switchAfterRateLimits: 1, maxSwitches: 2 } }, { modelParameters: { passthrough: false } });
+    rateLimit: { maxRetries: 2, initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, switchAfterRateLimits: 1, maxSwitches: 2 } }, { modelParameters: { passthrough: false } });
   const result = await runDoc(f);
-  assert.equal(result.result.stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
+  assert.equal(result.result.isError, false, JSON.stringify(result.result));
   assert.equal(f.bodies.length, 3);
   for (const body of f.bodies) { assert.equal(Object.hasOwn(body, "candidate"), false); assert.equal(Object.hasOwn(body, "reasoning_effort"), false); assert.equal(body.max_tokens, 128); }
-  assert.deepEqual(result.capture.runtimePolicyCapture.roleRouting["dsmm-doc-search"].fallbackRoutes, fallbacks);
+  assert.deepEqual(result.admission.settings.roleRouting["dsmm-doc-search"].fallbackRoutes, fallbacks);
 });
 
 test("owned raw routes activate through both profile Apply scopes without completion", async t => {
@@ -154,25 +156,24 @@ test("owned raw routes activate through both profile Apply scopes without comple
     const unregister = f.ctx.tools.register({ name: "bash", description: "Isolated command stub", parameters: { command: { type: "string", required: true } },
       output: { schema: { type: "string" }, render: () => [{ type: "text", text: "stub" }] }, async execute() { executed++; return "stub"; } });
     t.after(unregister);
-    const { ToolCallId } = await load("@deepseek-ai/dsh-llm");
-    const gitDenied = await f.ctx.tools.execute({ name: "bash", callId: ToolCallId("dsmm-w2-core-git"), arguments: { command: "git commit -m isolated-stub" }, agent: f.agent, signal: new AbortController().signal });
+    const gitDenied = await executeTool(f.agent, "bash", { command: "git commit -m isolated-stub" });
     assert.equal(gitDenied.isError, true);
     assert.equal(executed, 0);
     const parent = scope === "default" ? await f.createRoot("dsmm-w2-new-root") : f.agent;
     assert.deepEqual(runtime.admission(parent).settings.roleRouting["dsmm-doc-search"].primary, primary);
     const { run, agent } = await startDoc(f, { parent, prompt: [{ type: "text", text: "Read the isolated documentation response" }] });
     try {
-      assert.equal(f.ctx.agents.isOwnedBy(agent.id, parent), true);
-      const capture = runtime.admission(agent).childCapture;
-      assert.deepEqual(capture.invocation.initialRoute, primary);
-      assert.equal(capture.authorityCeiling.readOnly, true);
-      const denied = await agent.ctx.tools.execute({ name: "dsmm_role", callId: ToolCallId("dsmm-w2-child-escalation"), arguments: { role: "dsmm-orchestrator", description: "invalid escalation", prompt: "must not run" }, agent, signal: new AbortController().signal });
+      assert.equal(f.ctx.subagents.rootOf(agent), parent);
+      assert.deepEqual(f.ctx.dsmmNativeAdmission.invocation(agent).initialRoute, primary);
+      const { readDelegationCeiling } = await import("../src/session-metadata.ts");
+      assert.equal(readDelegationCeiling(agent.session).readOnly, true);
+      const denied = await executeTool(agent, "dsmm_role", { role: "dsmm-orchestrator", description: "invalid escalation", prompt: "must not run" });
       assert.equal(denied.isError, true);
-      const writeDenied = await agent.ctx.tools.execute({ name: "bash", callId: ToolCallId("dsmm-w2-child-write"), arguments: { command: "echo isolated-stub" }, agent, signal: new AbortController().signal });
+      const writeDenied = await executeTool(agent, "bash", { command: "echo isolated-stub" });
       assert.equal(writeDenied.isError, true);
       assert.equal(executed, 0);
       response.resolve();
-      assert.equal((await run.result).stopReason, "completed", f.errors.map(error => error.stack).join("\n"));
+      assert.equal((await run.result).isError, false, f.errors.map(error => error.stack).join("\n"));
       const body = f.bodies.at(-1);
       assert.equal(body.model, primary.model);
       assert.equal(body.reasoning_effort, "medium");

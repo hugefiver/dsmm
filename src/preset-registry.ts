@@ -149,7 +149,8 @@ export function registerRolePresets(ctx: DshContext, getSettings: () => DsmmSett
         const selected = pendingIdentity ? undefined : identityRole ?? registry.composedPreset(agent.ctx);
         const previous = states.get(agent);
         if (previous !== undefined && previous.role === selected && (previous.pending || !isReadonlyRole(selected) || previous.disposeRestriction !== undefined)) return;
-        states.set(agent, { role: selected, pending: pendingIdentity || undefined });
+        // RC1 emits tools/change synchronously while installing or disposing the mask.
+        states.set(agent, { role: selected, pending: true });
         previous?.disposeRestriction?.();
         restrictedAgents.delete(agent);
         if (pendingIdentity) return;

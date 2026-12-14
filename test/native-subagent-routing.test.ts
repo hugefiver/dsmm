@@ -22,23 +22,8 @@ import { resolveConfig } from "../src/settings.ts";
 
 const orchestratorRole = DSMM_ROLES.find(role => role.id === "dsmm-orchestrator")!;
 
-async function mountNativeSubagentTool(
-  agentCtx: Context,
-  agent: { session: Parameters<typeof ToolSubagent.apply>[2] },
-  config: { provider: string; modelSelectionSettings: boolean; maxDepth: number },
-) {
-  const nativeConfig = {
-    provider: config.provider,
-    modelSelectionSettings: config.modelSelectionSettings,
-    modelSelection: config.modelSelectionSettings,
-    modelDiscovery: config.modelSelectionSettings,
-    maxDepth: config.maxDepth,
-  };
-  await agentCtx.plugin({
-    name: "test-tool-subagent",
-    inject: ToolSubagent.inject,
-    apply: (scopedCtx) => ToolSubagent.apply(scopedCtx, nativeConfig as never, agent.session),
-  }).await();
+async function mountNativeSubagentTool(agentCtx: Context, provider = "spawn", modelSelection = true) {
+  await agentCtx.plugin(ToolSubagent, { provider, modelSelection, modelDiscovery: modelSelection, maxDepth: 2 }).await();
 }
 
 async function installRoutingProfile(
@@ -91,9 +76,7 @@ test("non-role Agent injects DSH-filtered subagent routing guidance, freezes per
     ], "V1_ROUTING_NOTE");
 
     const agent1 = await f.create({ agentPreset: "standard" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx),
     });
     await runFixtureTurn(agent1);
     const sys1 = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
@@ -114,20 +97,15 @@ test("non-role Agent injects DSH-filtered subagent routing guidance, freezes per
     assert.equal(sys1After.includes("V2_ROUTING_NOTE"), false);
 
     const agent2 = await f.create({ agentPreset: "standard" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx),
     });
     await runFixtureTurn(agent2);
     const sys2 = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
     assert.ok(sys2.includes("V2_ROUTING_NOTE"));
     assert.equal(sys2.includes("V1_ROUTING_NOTE"), false);
 
-    // Without DSH modelSelectionSettings active, guidance is never injected
     const agentNoSelection = await f.create({ agentPreset: "standard" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "spawn", modelSelectionSettings: false, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx, "spawn", false),
     });
     await runFixtureTurn(agentNoSelection);
     const sysNoSelection = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
@@ -137,7 +115,7 @@ test("non-role Agent injects DSH-filtered subagent routing guidance, freezes per
   }
 });
 
-test("session routing changes preserve the committed system prompt and emit nonrepeating reminders", { timeout: 30000 }, async () => {
+test("session routing changes replace the native system section without user reminders or duplicate updates", { timeout: 30000 }, async () => {
   const config = { defaultActive: false, subagents: { nativeModelRouting: { enabled: false, orchestratorEnabled: false } } };
   const settings = resolveConfig(config);
   const f = await nativeRoutingFixture(config, {
@@ -151,21 +129,25 @@ test("session routing changes preserve the committed system prompt and emit nonr
   try {
     await installRoutingProfile(f, "session-v1", [{ provider: "fixture", model: "allowed-fast" }], "SESSION_V1");
     const agent = await f.create({ agentPreset: "standard" }, undefined, {
-      async setup(agentCtx, current) {
-        await mountNativeSubagentTool(agentCtx, current, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx),
     });
     const runtime = f.ctx.dsmmSubagentRoutingRuntime;
     const initial = await runtime.describeSession(agent, settings);
     assert.equal(initial.enabled, false);
     await runtime.updateSession(agent, { sessionId: agent.id, enabled: true, expectedRevision: initial.revision }, settings);
+    const latestSystem = () => JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system").at(-1));
+    const routingUpdates = () => agent.session.snapshotEvents().filter(event => {
+      if (event.type !== "system/message") return false;
+      const source = (event.data as { message?: { source?: { kind?: string; sections?: readonly { name?: string }[] } } }).message?.source;
+      return source?.kind === "system-prompt" && source.sections?.some(section => section.name === "dsmm:subagent-model-routing") === true;
+    });
+    const reminders = () => agent.session.snapshotEvents().filter(event => event.type === "user/message"
+      && (event.data as { source?: { kind?: string } }).source?.kind === "dsmm/subagent-routing-update");
 
     await runFixtureTurn(agent);
-    const firstSystem = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system"));
-    assert.ok(firstSystem.includes("SESSION_V1"));
-    const notices = () => agent.session.snapshotEvents().filter(event => event.type === "user/message"
-      && (event.data as { source?: { kind?: string } }).source?.kind === "dsmm/subagent-routing-update");
-    assert.equal(notices().length, 0);
+    assert.ok(latestSystem().includes("SESSION_V1"));
+    assert.equal(routingUpdates().length, 1);
+    assert.equal(reminders().length, 0);
 
     await installRoutingProfile(f, "session-v2", [{ provider: "fixture", model: "allowed-strong" }], "SESSION_V2");
     const beforeProfile = await runtime.describeSession(agent, settings);
@@ -175,30 +157,33 @@ test("session routing changes preserve the committed system prompt and emit nonr
     assert.equal(selected.profileId, "session-v2");
 
     await runFixtureTurn(agent);
-    const secondCall = f.adapter.calls.at(-1)!;
-    const secondSystem = JSON.stringify(secondCall.messages.filter(message => message.role === "system"));
-    assert.ok(secondSystem.includes("SESSION_V1"));
-    assert.equal(secondSystem.includes("SESSION_V2"), false);
-    const secondUsers = JSON.stringify(secondCall.messages.filter(message => message.role === "user"));
-    assert.ok(secondUsers.includes("<system-reminder>"));
-    assert.ok(secondUsers.includes("SESSION_V2"));
-    assert.equal(notices().length, 1);
+    assert.ok(latestSystem().includes("SESSION_V2"));
+    assert.equal(latestSystem().includes("SESSION_V1"), false);
+    assert.ok(latestSystem().includes("DSMM subagent model routing changed"));
+    assert.equal(routingUpdates().length, 2);
+    assert.equal(reminders().length, 0);
 
     await runFixtureTurn(agent);
-    assert.equal(notices().length, 1, "an unchanged turn must not deliver another reminder");
+    assert.equal(routingUpdates().length, 2, "an unchanged turn must not append another section update");
 
     const beforeDisable = await runtime.describeSession(agent, settings);
     await runtime.updateSession(agent, { sessionId: agent.id, enabled: false, expectedRevision: beforeDisable.revision }, settings);
     await runFixtureTurn(agent);
-    const disabledUsers = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "user"));
-    assert.ok(disabledUsers.includes("routing guidance is now disabled"));
-    assert.equal(notices().length, 2);
-    const disabledSystem = JSON.stringify(f.adapter.calls.at(-1)!.messages.filter(message => message.role === "system"));
-    assert.ok(disabledSystem.includes("SESSION_V1"));
-    assert.equal(disabledSystem.includes("SESSION_V2"), false);
+    assert.ok(latestSystem().includes("DSMM subagent model routing changed"));
+    assert.equal(latestSystem().includes("<dsmm-subagent-model-routing>"), false);
+    assert.equal(latestSystem().includes("SESSION_V2"), false);
+    assert.equal(routingUpdates().length, 3);
+    assert.equal(reminders().length, 0);
 
     await runFixtureTurn(agent);
-    assert.equal(notices().length, 2, "the disabled state must also remain idempotent");
+    assert.equal(routingUpdates().length, 3, "the disabled state must also remain idempotent");
+    const beforeRestore = await runtime.describeSession(agent, settings);
+    await runtime.updateSession(agent, { sessionId: agent.id, enabled: true, expectedRevision: beforeRestore.revision }, settings);
+    await runFixtureTurn(agent);
+    assert.ok(latestSystem().includes("SESSION_V2"));
+    assert.equal(latestSystem().includes("SESSION_V1"), false);
+    assert.equal(routingUpdates().length, 4);
+    assert.equal(reminders().length, 0);
   } finally {
     await f.dispose();
   }
@@ -220,9 +205,7 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
   try {
     await installRoutingProfile(fOff, "orch-off", [{ provider: "fixture", model: "allowed-fast" }]);
     const orchOff = await fOff.create({ agentPreset: "dsmm-orchestrator" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx),
     });
     await runFixtureTurn(orchOff);
     const offSys = JSON.stringify(fOff.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
@@ -268,9 +251,7 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
   try {
     await installRoutingProfile(fOn, "orch-on", [{ provider: "fixture", model: "allowed-fast", reasoningEffort: "low" }]);
     const orch = await fOn.create({ agentPreset: "dsmm-orchestrator" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "spawn", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx),
     });
     await runFixtureTurn(orch);
     const parentSys = JSON.stringify(fOn.adapter.calls.at(-1)!.messages.filter(m => m.role === "system"));
@@ -310,7 +291,7 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
     // Child is an ordinary non-role child with orchestrator persona stripped
     const childSys = JSON.stringify(childCall.messages.filter(m => m.role === "system"));
     assert.equal(childSys.includes(JSON.stringify(orchestratorRole.persona).slice(1, -1)), false, "ordinary child must not inherit orchestrator persona");
-    const childToolNames = child.ctx.get("tools")!.schemas(child).map(t => t.name);
+    const childToolNames = child.ctx.get("tools")!.getAll(child).map(t => t.name);
     assert.equal(childToolNames.includes("dsmm_role"), false, "ordinary child must not receive DSMM role tools");
     assert.equal(childToolNames.includes("dsmm_planner"), false);
 
@@ -336,7 +317,7 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
         ctx.subagents.registerProvider({
           name: "external-oneshot",
           inheritsParentContext: false,
-          capabilities: { agentOptions: true, depthLimit: true, agentPreset: false },
+          capabilities: { agentOptions: true, depthLimit: true, agentPreset: false, outputSchema: false },
           async start() { throw new Error("should never start external provider"); },
         });
       },
@@ -345,9 +326,7 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
   try {
     await installRoutingProfile(fExt, "orch-ext", [{ provider: "fixture", model: "allowed-fast" }]);
     const orchExt = await fExt.create({ agentPreset: "dsmm-orchestrator" }, undefined, {
-      async setup(agentCtx, agent) {
-        await mountNativeSubagentTool(agentCtx, agent, { provider: "external-oneshot", modelSelectionSettings: true, maxDepth: 2 });
-      },
+      setup: agentCtx => mountNativeSubagentTool(agentCtx, "external-oneshot"),
     });
     const extTools = orchExt.ctx.get("tools")!;
     const deniedExt = await executeFixtureTool(extTools, {

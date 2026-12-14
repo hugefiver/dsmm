@@ -8,6 +8,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import { isSandboxWidening, PermissionControl, PermissionRefusal, permissionApprovalAdapter, permissionOriginal } from "./permission-control.js";
 import type { PermissionControlCollaborators, PermissionRegistration } from "./permission-control.js";
 import { classifyPermissionShell } from "./permission-shell.js";
+import { stockWrappers } from "./ptc-roots.js";
 import { nativeCommandMatches, simpleCommandMatch, simpleCommandWordsMatch, simpleShellCommand, simpleShellDialect } from "./permission-native-command.js";
 import { parseLinearScript } from "./permission-linear-script.js";
 import type { CommandApprovals, CommandRuleContribution } from "./command-approval.js";
@@ -15,7 +16,7 @@ import type { PermissionShellIdentity } from "./permission-shell.js";
 import { evaluateNativeShellRules, NATIVE_PERMISSION_CAPABILITIES, registerNativePermissionRules } from "./permission-native-rules.js";
 import type { NativePermissionCapabilityView, NativePermissionFileSystem, NativePermissionToolIdentity, NativeShellRuleEvaluation } from "./permission-native-rules.js";
 import type { PermissionRulesRuntimeSync } from "./permission-rules.js";
-import { nativeStandingFullAccess } from "./permission-native-access.js";
+import { captureExecutionTarget, commandDirectory, ensureExecutionDirectory, executionDirectory, nativeStandingFullAccess } from "./permission-native-access.js";
 import type { NativePermissionAccess } from "./permission-native-access.js";
 
 export type ManagedPermissionShell = "bash" | "pwsh";
@@ -70,10 +71,11 @@ interface ManagedToolRegistration {
 interface StockRegistration { readonly registration: PermissionRegistration; dispose(): void }
 
 /** Bind methods to the original scoped receiver, preserving filters and registry layers. */
-function toolsFacade(tools: ToolRuntime, register: ToolRuntime["register"]): ToolRuntime {
+function toolsFacade(tools: ToolRuntime, register: ToolRuntime["register"], include: ToolRuntime["include"]): ToolRuntime {
   const methods = new Map<PropertyKey, { original: unknown; bound: unknown }>();
   return new Proxy(tools, { get: (_target, key) => {
     if (key === "register") return register;
+    if (key === "include") return include;
     const value: unknown = Reflect.get(tools, key, tools);
     if (typeof value !== "function") return value;
     const previous = methods.get(key);
@@ -126,11 +128,13 @@ export class DsmmPermissionController extends Service {
         identify: definition => {
           const managed = this.registrations.get(definition);
           if (managed === undefined) {
-            const tool = this.toolRegistrations.get(definition);
+            const tool = this.managedTool(definition);
             if (tool === undefined) return undefined;
+            const assertCurrent = () => {
+              if (tool.signal.aborted || !tool.unchanged() || this.managedTool(definition) !== tool) throw new PermissionRefusal("stale");
+            };
             return { kind: tool.kind, context: tool.scope, signal: tool.signal,
-              assertCurrent: () => { if (tool.signal.aborted || !tool.unchanged()) throw new PermissionRefusal("stale"); },
-              assertIntegrity: () => { if (tool.signal.aborted || !tool.unchanged()) throw new PermissionRefusal("stale"); },
+              assertCurrent, assertIntegrity: assertCurrent,
               coLocated: (exec, fs) => options.coLocated?.(tool.scope, exec, fs) === true };
           }
           return this.shellRuleIdentity(managed);
@@ -141,17 +145,18 @@ export class DsmmPermissionController extends Service {
         },
         assertCurrent: exec => authority.assertCurrent(authority.current(exec), exec),
         managedShellDecision: async (exec, action, downstream, snapshot, asks) => {
-          const definition = ctx.tools.get(exec.name, exec.agent), managed = definition === undefined ? undefined : this.registrations.get(definition);
+          const definition = exec.definition, managed = definition === undefined ? undefined : this.registrations.get(definition);
           if (managed === undefined) throw new PermissionRefusal("stale");
-          const workspace = exec.agent?.session.header.cwd ?? "";
+          const directory = executionDirectory(exec);
           const full = nativeStandingFullAccess(ctx, exec.agent);
-          if (full) return this.permissions.compose(exec, managed.registration, undefined, "inherit", downstream, workspace);
+          if (full) return this.permissions.compose(exec, managed.registration, undefined, "inherit", downstream,
+            commandDirectory(directory, (exec.arguments as Record<string, unknown>).workdir));
           const source = snapshot ?? this.rules.getPolicy(), policy = source.policy;
-          const entries = nativeCommandMatches(policy.nativeCommands, managed.kind, managed.shell, exec.arguments, workspace);
+          const entries = exec.host === undefined ? nativeCommandMatches(policy.nativeCommands, managed.kind, managed.shell, exec.arguments, directory) : [];
           if (entries === "ambiguous") managed.scope.logger.warn("Ambiguous native command sandbox modes; retaining native execution policy.");
           const entry = entries === "ambiguous" ? undefined : entries.find(entry => entry.mode === "ask") ?? entries[0];
           if (entry !== undefined && (managed.scope.get("shell") as NativeShell | undefined)?.sandboxMode === undefined) return { kind: "deny", reason: "Native command sandbox enhancement is unavailable in this executor." };
-          const operation = classifyPermissionShell(managed.shell, exec.arguments, workspace, exec);
+          const operation = classifyPermissionShell(managed.shell, exec.arguments, directory, exec);
           const contributions: CommandRuleContribution[] = [
             ...asks.map(rule => ({ kind: "shell" as const, semantics: rule })),
             ...entries === "ambiguous" ? [] : entries.filter(entry => entry.mode === "ask").map(entry => ({ kind: "native-command" as const, semantics: entry })),
@@ -162,10 +167,10 @@ export class DsmmPermissionController extends Service {
       });
       ctx.on("tools/pre-execute", async (exec, next) => {
         if (!await this.simpleCommandAllowed(exec)) return next();
-        const definition = ctx.tools.get(exec.name, exec.agent);
+        const definition = exec.definition;
         const registration = definition === undefined ? undefined : this.registrations.get(definition)?.registration ?? this.stockRegistrations.get(definition)?.registration;
         if (registration === undefined) throw new PermissionRefusal("stale");
-        return this.permissions.compose(exec, registration, undefined, "allow", next, exec.agent?.session.header.cwd ?? "", true);
+        return this.permissions.compose(exec, registration, undefined, "allow", next, executionDirectory(exec), true);
       }, { global: true, prepend: true });
       ctx.tools.guard(exec => this.permissions.guard(exec));
       ctx.on("tools/execute", async (exec, next) => {
@@ -191,10 +196,10 @@ export class DsmmPermissionController extends Service {
   /** Admit a whole literal match or completely covered linear script through the same per-call binding. */
   async simpleCommandAllowed(exec: Readonly<ToolExecution>): Promise<boolean> {
     if (this.permissions.isSimple(exec)) return true;
-    if (!this.rules.status().mounted || this.lifetime.signal.aborted || exec.agent === undefined) return false;
+    if (!this.rules.status().mounted || this.lifetime.signal.aborted || exec.agent === undefined || exec.host !== undefined) return false;
     const agent = exec.agent, realm = agent.ctx;
     const resolveTools = (): ToolRuntime | undefined => agent.ctx.get("agentPresets")?.serviceFor(agent, "tools") ?? agent.ctx.get("tools");
-    const tools = resolveTools(), definition = tools?.get(exec.name, agent);
+    const tools = resolveTools(), definition = exec.definition;
     if (tools === undefined || definition === undefined) return false;
     const managed = this.registrations.get(definition);
     const dialect = managed?.shell.dialect ?? simpleShellDialect(exec.name);
@@ -203,6 +208,7 @@ export class DsmmPermissionController extends Service {
     const body = definition.execute, args = exec.arguments, name = exec.name, callId = exec.callId, signal = exec.signal, token = exec.token;
     const registry = agent.ctx.get("agents"), workspace = agent.session.header.cwd;
     const checkCall = (): void => {
+      checkTarget();
       if (signal.aborted || exec.signal !== signal || this.lifetime.signal.aborted) throw new PermissionRefusal("cancelled");
       const liveTools = resolveTools(), liveRegistry = agent.ctx.get("agents");
       const stock = this.stockRegistrations.get(definition)?.registration;
@@ -212,7 +218,7 @@ export class DsmmPermissionController extends Service {
         || permissionOriginal(liveRegistry) !== permissionOriginal(registry) || liveRegistry.get(agent.id) !== agent
         || exec.arguments !== args || exec.token !== token || exec.name !== name || exec.callId !== callId || agent.session.header.cwd !== workspace
         || liveTools === undefined || permissionOriginal(liveTools) !== permissionOriginal(tools)
-        || tools.get(name, agent) !== definition || liveTools.get(name, agent) !== definition || !sameBody) throw new PermissionRefusal("stale");
+        || exec.definition !== definition || !sameBody) throw new PermissionRefusal("stale");
     };
     // Capture before refresh, but do not impose new gates on calls which never use simple.
     let authority: ReturnType<PermissionControlCollaborators["current"]> | undefined, failure: unknown;
@@ -224,55 +230,57 @@ export class DsmmPermissionController extends Service {
     try { snapshot = await this.rules.refresh(); } catch { return false; }
     const settings = snapshot.policy.nativeCommands;
     let allowed = simpleCommandMatch(settings, command, dialect);
-    if (!allowed && settings.enabled && this.options.shellGuardConstraint !== undefined) {
-      const components = parseLinearScript(command, dialect);
-      if (components !== undefined) {
-        if (failure !== undefined || authority === undefined) { checkCall(); return false; }
-        const capturedAuthority = authority;
-        const identity = managed === undefined ? undefined : this.shellRuleIdentity(managed);
-        let coLocatedFs: NativePermissionFileSystem | undefined;
-        const check = (): void => {
-          checkCall(); this.options.authority.assertCurrent(capturedAuthority, exec);
-          identity?.assertIntegrity?.(exec); identity?.assertCurrent(exec);
-          if (coLocatedFs !== undefined && identity?.coLocated?.(exec, coLocatedFs) !== true) throw new PermissionRefusal("stale");
-        };
-        check();
-        const constrained = async (candidate: string, includeGuards: boolean): Promise<boolean> => {
-          if (includeGuards && this.options.shellGuardConstraint!(exec, candidate, dialect)) return true;
-          // Stock tools have no managed native-rule identity; do not invent one from their name.
-          if (managed === undefined || identity === undefined) return false;
-          const input = { ...args as Record<string, unknown>, [managed.shell.commandField]: candidate };
-          const nativeOnly = nativeStandingFullAccess(identity.context, exec.agent);
-          if (!nativeOnly) {
-            const entries = nativeCommandMatches(settings, managed.kind, managed.shell, input, workspace ?? "");
-            if (entries === "ambiguous" || entries.some(entry => entry.mode === "ask")) return true;
-          }
-          const evaluation: NativeShellRuleEvaluation = { identity, snapshot, nativeOnly, workspaceRoot: workspace ?? "",
-            signal: AbortSignal.any([signal, ...identity.signal === undefined ? [] : [identity.signal]]),
-            fs: identity.context.get("fs") as NativePermissionFileSystem | undefined, asks: [] };
-          const action = await evaluateNativeShellRules(exec, evaluation, () => {
-            if (evaluation.provenCoLocation) coLocatedFs = evaluation.fs;
-            check();
-          }, input);
-          return action === "ask" || action === "deny";
-        };
-        try {
-          const whole = await constrained(command, false);
-          allowed = true;
-          for (const component of components) {
-            if (!simpleCommandWordsMatch(settings, component.words, dialect) && (whole || await constrained(component.command, true))) { allowed = false; break; }
-          }
-        } catch { allowed = false; }
-        check();
-        if (this.rules.getPolicy() !== snapshot) return false;
-      }
+    const components = !allowed && settings.enabled && this.options.shellGuardConstraint !== undefined ? parseLinearScript(command, dialect) : undefined;
+    if (!allowed && components === undefined) return false;
+    const directory = await ensureExecutionDirectory(exec);
+    const checkTarget = captureExecutionTarget(exec, directory);
+    if (components !== undefined) {
+      if (failure !== undefined || authority === undefined) { checkCall(); return false; }
+      const capturedAuthority = authority;
+      const identity = managed === undefined ? undefined : this.shellRuleIdentity(managed);
+      let coLocatedFs: NativePermissionFileSystem | undefined;
+      const check = (): void => {
+        checkCall(); this.options.authority.assertCurrent(capturedAuthority, exec);
+        identity?.assertIntegrity?.(exec); identity?.assertCurrent(exec);
+        if (coLocatedFs !== undefined && identity?.coLocated?.(exec, coLocatedFs) !== true) throw new PermissionRefusal("stale");
+      };
+      check();
+      const constrained = async (candidate: string, includeGuards: boolean): Promise<boolean> => {
+        if (includeGuards && this.options.shellGuardConstraint!(exec, candidate, dialect)) return true;
+        // Stock tools have no managed native-rule identity; do not invent one from their name.
+        if (managed === undefined || identity === undefined) return false;
+        const input = { ...args as Record<string, unknown>, [managed.shell.commandField]: candidate };
+        const nativeOnly = nativeStandingFullAccess(identity.context, exec.agent);
+        if (!nativeOnly) {
+          const entries = nativeCommandMatches(settings, managed.kind, managed.shell, input, directory);
+          if (entries === "ambiguous" || entries.some(entry => entry.mode === "ask")) return true;
+        }
+        const evaluation: NativeShellRuleEvaluation = { identity, snapshot, nativeOnly, directory, workspaceRoot: workspace ?? "",
+          signal: AbortSignal.any([signal, ...identity.signal === undefined ? [] : [identity.signal]]),
+          fs: identity.context.get("fs") as NativePermissionFileSystem | undefined, asks: [] };
+        const action = await evaluateNativeShellRules(exec, evaluation, () => {
+          if (evaluation.provenCoLocation) coLocatedFs = evaluation.fs;
+          check();
+        }, input);
+        return action === "ask" || action === "deny";
+      };
+      try {
+        const whole = await constrained(command, false);
+        allowed = true;
+        for (const component of components) {
+          if (!simpleCommandWordsMatch(settings, component.words, dialect) && (whole || await constrained(component.command, true))) { allowed = false; break; }
+        }
+      } catch { allowed = false; }
+      check();
+      if (this.rules.getPolicy() !== snapshot) return false;
     }
     if (!allowed) return false;
     if (failure !== undefined) throw failure;
     if (authority === undefined) throw new PermissionRefusal("not-owned");
     checkCall(); this.options.authority.assertCurrent(authority, exec);
     const registration = managed?.registration ?? this.stockRegistration(definition, tools);
-    await this.permissions.compose(exec, registration, undefined, "allow", async () => ({ kind: "allow" }), workspace ?? "", true);
+    const cwd = commandDirectory(directory, (args as Record<string, unknown>).workdir);
+    await this.permissions.compose(exec, registration, undefined, "allow", async () => ({ kind: "allow" }), cwd, true);
     return true;
   }
 
@@ -302,16 +310,19 @@ export class DsmmPermissionController extends Service {
       assertIntegrity: exec => {
         const agent = exec.agent;
         const visible = agent?.ctx.get("agentPresets")?.serviceFor(agent, "tools") ?? agent?.ctx.get("tools") ?? tools;
-        if (permissionOriginal(visible) !== permissionOriginal(tools) || visible.get(exec.name, agent) !== definition) throw new PermissionRefusal("stale");
+        if (permissionOriginal(visible) !== permissionOriginal(tools) || exec.definition !== definition) throw new PermissionRefusal("stale");
       },
     };
     stock = { registration, dispose: () => {
+      stockWrappers.delete(wrapper);
       this.permissions.revokeRegistration(registration);
       if (this.permissions.pending(registration)) return;
       if (definition.execute === wrapper) Object.defineProperty(definition, "execute", fields.execute);
       if (this.stockRegistrations.get(definition) === stock) this.stockRegistrations.delete(definition);
     } };
     this.stockRegistrations.set(definition, stock);
+    stockWrappers.set(wrapper, (controller, tool, captured) => permissionOriginal(controller) === permissionOriginal(this)
+      && tool === definition && captured === body && registration.active && this.stockRegistrations.get(definition) === stock && registration.unchanged());
     return registration;
   }
 
@@ -325,15 +336,18 @@ export class DsmmPermissionController extends Service {
   /** Optional public injection also captures definitions registered before Core publishes this service. */
   static toolScope(scope: Context, kind: ManagedPermissionTool): Context {
     const originalTools = scope.tools;
-    return scope.extend({ tools: toolsFacade(originalTools, definition => {
-      const mapped = nativeToolKind(kind, definition.name);
-      if (mapped === undefined) return originalTools.register(definition);
-      const unregister = originalTools.register(definition);
+    const capture = (definitions: readonly ToolDefinition[], unregister: () => void) => {
       const binding = scope.inject(["dsmmPermissionController"], injected => {
-        injected.dsmmPermissionController.captureTool(injected, definition, mapped);
+        for (const definition of definitions) {
+          const mapped = nativeToolKind(kind, definition.name);
+          if (mapped) injected.dsmmPermissionController.captureTool(injected, definition, mapped);
+        }
       });
       return scope.effect(() => () => { const disposing = binding.dispose(); unregister(); return disposing; });
-    }) });
+    };
+    return scope.extend({ tools: toolsFacade(originalTools,
+      definition => capture([definition], originalTools.register(definition)),
+      registry => capture(registry.getAll(), originalTools.include(registry))) });
   }
 
   toolScope(scope: Context, kind: ManagedPermissionTool): Context {
@@ -374,7 +388,7 @@ export class DsmmPermissionController extends Service {
     const shell = new Proxy(originalShell, { get: (_target, key) => {
       if (key === "resolve") return (request: Parameters<typeof originalShell.resolve>[0]) => Reflect.apply(originalShell.resolve, originalShell, [request]);
       if (key === "execute") return (spec: Parameters<typeof originalShell.execute>[0]) => {
-        const mode = this.permissions.sandboxMode();
+        const mode = this.permissions.sandboxMode(spec.workdir);
         if (mode !== undefined && spec.sandboxPolicy === undefined) throw new PermissionRefusal("unavailable");
         return Reflect.apply(originalShell.execute, originalShell, [mode === undefined || !isSandboxWidening(mode, spec.sandboxPolicy?.mode) ? spec : { ...spec, sandboxPolicy: { ...spec.sandboxPolicy, mode } }]);
       };
@@ -450,11 +464,17 @@ export class DsmmPermissionController extends Service {
          name: managed.registration.registered.name, kind: managed.kind, boundary: "cooperative-body" as const, approval: "native-once" as const,
       })));
   }
+  private managedTool(definition: ToolDefinition | undefined): ManagedToolRegistration | undefined {
+    for (let entry = definition; entry; entry = entry.origin) {
+      const registration = this.toolRegistrations.get(entry);
+      if (registration) return registration;
+    }
+  }
   /** Actual visible non-Shell registrations, not executor readiness or co-location proof. */
   toolCoverage(agent?: Agent): readonly ManagedPermissionToolCoverage[] {
     if (!this.rules.status().mounted || this.lifetime.signal.aborted) return Object.freeze([]);
     return Object.freeze([...this.toolRegistrations.values()].filter(managed => !managed.signal.aborted && managed.unchanged()
-      && this.ctx.tools.get(managed.definition.name, agent) === managed.definition).map(managed => Object.freeze({
+      && this.managedTool(this.ctx.tools.get(managed.definition.name, agent)) === managed).map(managed => Object.freeze({
         name: managed.definition.name, kind: managed.kind, boundary: "tool-call-boundary" as const, approval: "native-once" as const,
         pathEvidence: managed.kind === "read" ? "native-fs" as const : managed.kind === "glob" || managed.kind === "grep" ? "requires-colocation" as const : "not-applicable" as const,
       })));

@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { mock, test } from "node:test";
 import { getTraceable, symbols } from "@deepseek-ai/cordis";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import type { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 import { ApprovalService } from "@deepseek-ai/dsh-user-approval";
 import { ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import { SessionId, SessionLogOffset } from "@deepseek-ai/dsh-session";
@@ -13,7 +14,7 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import type { SubagentActivation, SubagentProvider } from "@deepseek-ai/dsh-subagent";
-import type { ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import type { DshAgent, DshContext } from "../src/dsh-types.js";
 import { createProfileRuntime, DsmmProfileRuntime } from "../src/profile-runtime.js";
 import { ProfileStore } from "../src/profile-store.js";
@@ -21,7 +22,7 @@ import type { SessionProfileSelectRequest } from "../src/profile-types.js";
 import { resolveConfig } from "../src/settings.js";
 import { DsmmProfileError } from "../src/profiles.js";
 import { DsmmDeploymentConfig } from "../src/deployment-config.js";
-import { headerRoutes, nativeRoutingFixture as nativeHostFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture as nativeHostFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 function nativeRoutingFixture(...[config, options]: Parameters<typeof nativeHostFixture>) {
   return nativeHostFixture(config, { nativePermissionSettings: true, ...options });
@@ -46,16 +47,31 @@ async function hasDeepworkSection(agent: Agent): Promise<boolean> {
   return (await prompt.assemble({ scope: agent, agent })).sections.some(section => section.name === "dsmm:deepwork" && section.text.length > 0);
 }
 async function residentChild(f: Awaited<ReturnType<typeof nativeRoutingFixture>>, parent: Agent) {
-  const completed = gate();
-  const remove = f.ctx.on("tools/result", exec => { if (exec.agent === parent && exec.name === "dsmm_reviewer") completed.release(); }, { global: true });
-  try {
+  let id: SessionId;
+  if (parent.session.header.agentPreset === "standard") {
+    const activation = await f.subagents.startActivation({ provider: "spawn", label: "Standard descendant", delivery: "caller",
+      parent, agentPreset: "standard", signal: new AbortController().signal, prompt: [{ type: "text", text: "Complete the local fixture" }] });
+    assert.equal((await activation.result).stopReason, "completed");
+    id = activation.childId;
+  } else {
     const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", parent);
-    await runFixtureTurn(child); await completed.promise;
-    const resumed = await f.resumeAuxiliary(child);
-    await runFixtureTurn(resumed);
-    assert.ok(f.agents.get(resumed.id) === resumed); assert.equal(resumed.status, "idle");
-    return resumed;
-  } finally { remove(); }
+    await f.releaseAuxiliary(child);
+    id = child.id;
+  }
+  // RC1 unloads settled activations. An interrupted turn with queued input stays resident.
+  f.adapter.beforeStream = async options => {
+    if (options.sessionId !== id) return;
+    const child = f.agents.get(id)!;
+    child.steer(createUserMessage({ content: [{ type: "text", text: "Queued continuation" }], source: { kind: "user" } }));
+    child.cancel({ kind: "parent" }, { keepInbox: true });
+  };
+  try {
+    await f.subagents.sendMessage(parent, id, [{ type: "text", text: "Resume" }], { signal: new AbortController().signal });
+    await f.subagents.waitForTreeWork(f.subagents.rootOf(parent));
+    const child = f.agents.get(id);
+    assert.ok(child); assert.equal(child.status, "idle");
+    return child;
+  } finally { f.adapter.beforeStream = undefined; }
 }
 
 test("started idle root switches A to B and baseline for actual requests and new delegated routes", async () => {
@@ -173,11 +189,11 @@ test("successful idle publication clears command memory only for its exact subtr
     } });
     const other = await f.create({ agentPreset: "standard" });
     const probe = async (agent: Agent) => {
-      const results: Awaited<ReturnType<ToolRuntime["execute"]>>[] = [];
+      const results: Awaited<ReturnType<typeof executeFixtureTool>>[] = [];
       const remove = f.ctx.on("agent/pre-step", async (frame, next) => {
         if (frame.agent === agent) {
           remove();
-          for (let index = 0; index < 2; index++) results.push(await agent.ctx.tools.execute({ agent, name: "pwsh", callId: ToolCallId(`memory-${bodies}-${index}`), signal: frame.signal,
+          for (let index = 0; index < 2; index++) results.push(await executeFixtureTool(agent.ctx.tools, { agent, name: "pwsh", callId: ToolCallId(`memory-${bodies}-${index}`), signal: frame.signal,
             arguments: { command: "git commit -m counted-not-executed", description: "Counter-only approval" } }));
         }
         return next();
@@ -189,9 +205,9 @@ test("successful idle publication clears command memory only for its exact subtr
     const document = JSON.parse(profile("memory-invalid", "memory-model"));
     document.settings.subagents = { toolTopology: "parameterized" };
     const invalid = await runtime.save({ id: document.id, content: JSON.stringify(document), expectedRevision: null });
-    const register = ToolRuntime.prototype.register;
+    const register = AgentToolRegistry.prototype.register;
     let failed = false;
-    const fault = mock.method(ToolRuntime.prototype, "register", function (this: ToolRuntime, definition: Parameters<ToolRuntime["register"]>[0]) {
+    const fault = mock.method(AgentToolRegistry.prototype, "register", function (this: AgentToolRegistry, definition: Parameters<AgentToolRegistry["register"]>[0]) {
       if (definition.name === "dsmm_role") { failed = true; throw new Error("Fixture installation failure"); }
       return register.call(this, definition);
     });
@@ -224,7 +240,7 @@ test("native approval wait and its open turn prevent switching until the actual 
     const remove = f.ctx.on("agent/pre-step", async (frame, next) => {
       if (frame.agent === agent) {
         remove();
-        result = (await agent.ctx.tools.execute({ agent, name: "pwsh", callId: ToolCallId("profile-approval-pending"), signal: frame.signal,
+        result = (await executeFixtureTool(agent.ctx.tools, { agent, name: "pwsh", callId: ToolCallId("profile-approval-pending"), signal: frame.signal,
           arguments: { command: "git commit -m counted-not-executed", description: "Counter-only approval" } })).isError === true;
       }
       return next();
@@ -246,9 +262,10 @@ test("native cold resume and agents.resume persistence windows admit after commi
     let load: ReturnType<typeof mock.method> | undefined, store: ReturnType<typeof mock.method> | undefined;
     let resumedHandle: Awaited<ReturnType<typeof f.agents.resume>> | undefined;
     try {
-      const runtime = runtimeOf(f), parent = await f.create({ agentPreset: "dsmm-orchestrator" });
-      const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", parent);
-      await runFixtureTurn(child); await f.releaseAuxiliary(child); await f.ctx.sessionPersistence.flush();
+      const runtime = runtimeOf(f), original = await f.create({ agentPreset: "dsmm-orchestrator" });
+      const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", original);
+      await runFixtureTurn(child); await f.releaseAuxiliary(child);
+      const parent = await f.restartRoot(original);
       assert.equal(f.agents.get(child.id), undefined);
       const saved = await runtime.save({ id: "resume-b", expectedRevision: null, content: JSON.stringify({ version: 1, id: "resume-b", settings: {
         defaultActive: true, locale: "ja", roleRouting: { "dsmm-reviewer": { primary: route("resume-b-review") } },
@@ -261,10 +278,10 @@ test("native cold resume and agents.resume persistence windows admit after commi
       });
       const continuation = entrance === "cold-resume"
         ? f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Cold continuation" }], { signal: new AbortController().signal })
-        : f.agents.resume({ resumeSessionId: child.id, parentAgent: parent, agentOptions: child.options,
+        : f.agents.resume({ resumeSessionId: child.id, agentOptions: child.options,
           async setup(scope, agent) {
             await f.ctx.agentPresets.mount(scope, parent.session.header.agentPreset);
-            assert.equal((await scope.tools.execute({ agent, name: "read", arguments: {}, callId: ToolCallId("before-child-admission"), signal: new AbortController().signal })).isError, true,
+            assert.equal((await executeFixtureTool(scope.tools, { agent, name: "read", arguments: {}, callId: ToolCallId("before-child-admission"), signal: new AbortController().signal })).isError, true,
               "an unpublished native Agent cannot execute before final admission");
           } }).then(handle => { resumedHandle = handle; return handle; });
       const observed = continuation.then(value => ({ value }), error => ({ error }));
@@ -276,23 +293,39 @@ test("native cold resume and agents.resume persistence windows admit after commi
       });
       const selecting = runtime.selectSession(choice, structural(parent));
       await selectingEntered.promise;
+      const calls = f.adapter.calls.length;
+      const admitted: string[] = [];
+      f.ctx.on("agent/request", async (frame, next) => {
+        if (frame.agent.id === child.id) {
+          admitted.push(runtime.admission(structural(frame.agent)).settings.locale!);
+          assert.equal((await executeFixtureTool(frame.agent.ctx.tools, { agent: frame.agent, name: "write", arguments: {}, callId: ToolCallId("cold-readonly"), signal: frame.signal })).isError, true);
+        }
+        return next();
+      }, { global: true });
+      if (completion === "after") { allowSelect.release(); await selecting; }
+      allowLoad.release();
+      const result = await observed;
       if (completion === "during") {
-        allowLoad.release();
-        assert.ok("error" in await observed, "creation under the selecting parent must fail closed");
+        assert.ok("error" in result);
         assert.equal(f.agents.get(child.id), undefined);
-        allowSelect.release(); await selecting;
+      } else if ("error" in result) throw result.error;
+      else if (entrance === "agents-resume") {
+        assert.ok(resumedHandle);
+        const resumed = resumedHandle.agent;
+        assert.throws(() => f.subagents.rootOf(resumed), { code: "UNAUTHORIZED" });
+        assert.throws(() => runtime.admission(structural(resumed)), { code: "activation" });
+      } else await f.subagents.waitForTreeWork(parent);
+      if (completion === "during" || entrance === "agents-resume") {
+        assert.deepEqual(admitted, []);
+        assert.equal(f.adapter.calls.length, calls);
       } else {
-        allowSelect.release(); const selected = await selecting;
-        allowLoad.release();
-        const result = await observed;
-        assert.ok(!("error" in result), "pre-admission startup may finish only through the current parent binding");
-        const resumed = f.agents.get(child.id)!; assert.ok(resumed);
-        assert.equal(runtime.admission(structural(resumed)).settings.locale, "ja");
-        assert.equal(f.ctx.dsmmNativeAdmission.get(parent)?.epoch, selected.admissionEpoch);
-        if (entrance === "agents-resume") await runFixtureTurn(resumed); else await resumed.whenIdle();
-        assert.equal(f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)?.model, "resume-b-review");
-        assert.equal((await resumed.ctx.tools.execute({ agent: resumed, name: "write", arguments: {}, callId: ToolCallId("cold-readonly"), signal: new AbortController().signal })).isError, true);
+        assert.deepEqual(admitted, ["en"], "cold activation retains its captured deployment baseline");
+        assert.equal(f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)?.model, "native-default");
       }
+      allowSelect.release();
+      const selected = await selecting;
+      assert.equal(f.ctx.dsmmNativeAdmission.get(parent)?.epoch, selected.admissionEpoch);
+      assert.equal(runtime.admission(structural(parent)).settings.locale, "ja");
     } finally {
       allowLoad.release(); allowSelect.release(); load?.mock.restore(); store?.mock.restore();
       await resumedHandle?.dispose(); await f.dispose();
@@ -536,7 +569,7 @@ test("native pre-execute occupancy begins before the admission await and survive
       return next();
     }, { global: true });
     try {
-      const execution = agent.ctx.tools.execute({ agent, name: "read", arguments: {}, callId: ToolCallId("admission-await"), signal: new AbortController().signal });
+      const execution = executeFixtureTool(agent.ctx.tools, { agent, name: "read", arguments: {}, callId: ToolCallId("admission-await"), signal: new AbortController().signal });
       await assert.rejects(runtime.selectSession(choice, structural(agent)), error => error instanceof DsmmProfileError && ["busy", "conflict"].includes(error.code));
       blocked.release(); assert.equal((await execution).isError, true);
       assert.equal((await runtime.selectSession(choice, structural(agent))).scope, "deployment-baseline");
@@ -560,7 +593,7 @@ test("tool occupancy covers out-of-turn execution and awaited admission guard be
         const ensure = owner.ensure.bind(owner);
         guard = mock.method(owner, "ensure", async (actor: Agent) => { if (actor === agent) { entered.release(); await blocked.promise; } return ensure(actor); });
       }
-      const execution = agent.ctx.tools.execute({ agent, name: phase === "out-of-turn" ? "blank_busy_tool" : "read", arguments: {}, callId: ToolCallId(`pending-${phase}`), signal: new AbortController().signal });
+      const execution = executeFixtureTool(agent.ctx.tools, { agent, name: phase === "out-of-turn" ? "blank_busy_tool" : "read", arguments: {}, callId: ToolCallId(`pending-${phase}`), signal: new AbortController().signal });
       await entered.promise;
       if (phase === "out-of-turn") assert.equal(agent.status, "idle");
       else assert.equal(owner.blankReason(agent), "busy");
@@ -600,7 +633,7 @@ test("resident child maintenance preserves captured admission and ceilings and r
       child.steer(createUserMessage({ content: [{ type: "text", text: "Queued child" }], source: { kind: "user" } }));
       assert.equal(parent.status, "idle"); assert.equal(child.status, "idle");
       assert.equal(f.adapter.calls.length, requestsBefore);
-      const direct = await child.ctx.tools.execute({ agent: child, name: "read", arguments: {}, callId: ToolCallId("resident-direct-maintenance"), signal: new AbortController().signal });
+      const direct = await executeFixtureTool(child.ctx.tools, { agent: child, name: "read", arguments: {}, callId: ToolCallId("resident-direct-maintenance"), signal: new AbortController().signal });
       assert.equal(direct.isError, true);
       if (failure) authorized = false;
       blocked.release();
@@ -614,8 +647,7 @@ test("resident child maintenance preserves captured admission and ceilings and r
       assert.match(JSON.stringify(parentCall.messages.filter(message => message.role === "system")), failure ? /capturedLocale\\":\\"en/u : /capturedLocale\\":\\"ja/u);
       assert.match(JSON.stringify(childCall.messages.filter(message => message.role === "system")), /capturedLocale\\":\\"en/u);
       assert.equal(f.adapter.calls.length, requestsBefore + 2, "queued child must execute, not fail against its parent's selection gate");
-      assert.equal((await child.ctx.tools.execute({ agent: child, name: "write", arguments: {}, callId: ToolCallId("resident-readonly"), signal: new AbortController().signal })).isError, true);
-      await f.releaseAuxiliary(child);
+      assert.equal((await executeFixtureTool(child.ctx.tools, { agent: child, name: "write", arguments: {}, callId: ToolCallId("resident-readonly"), signal: new AbortController().signal })).isError, true);
     } finally { blocked.release(); interception?.mock.restore(); await f.dispose(); }
   });
 });
@@ -640,11 +672,10 @@ test("running, open-turn, grandchild and separately reserved resident descendant
     await assert.rejects(runtime.selectSession(choice, structural(parent)), { code: "busy" });
     child.session.append("turn/end", { turn: 100, reason: { kind: "completed" } });
     assert.equal((await runtime.selectSession(choice, structural(parent))).scope, "deployment-baseline");
-    await f.releaseAuxiliary(child);
 
     const standardRoot = await f.create({ agentPreset: "standard" });
-    const stdChild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: standardRoot.id }, undefined, { parentAgent: standardRoot });
-    const grandchild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: stdChild.id }, undefined, { parentAgent: stdChild });
+    const stdChild = await residentChild(f, standardRoot);
+    const grandchild = await residentChild(f, stdChild);
     const childCapture = runtime.admission(structural(stdChild)), grandchildCapture = runtime.admission(structural(grandchild));
     const stdChoice = await request(runtime, standardRoot, null);
     const grandEntered = gate(), grandBlocked = gate();
@@ -665,8 +696,8 @@ test("an idle resident descendant with a parked inbox after parent interrupt doe
   const entered = gate();
   try {
     const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" });
-    const child = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: root.id }, undefined, { parentAgent: root });
-    const grandchild = await f.create({ agentPreset: "standard", origin: "subagent", parentSession: child.id }, undefined, { parentAgent: child });
+    const child = await residentChild(f, root);
+    const grandchild = await residentChild(f, child);
     const childCapture = runtime.admission(structural(child)), grandchildCapture = runtime.admission(structural(grandchild));
     const saved = await runtime.save({ id: "after-interrupt", expectedRevision: null, content: JSON.stringify({ version: 1, id: "after-interrupt", settings: { defaultActive: true, locale: "ja" } }) });
     f.adapter.beforeStream = async options => {
@@ -722,14 +753,14 @@ test("native services without provider enumeration switch idle roots to B and ba
       assert.match(JSON.stringify(f.adapter.calls.at(-1)?.messages), /capturedLocale\\":\\"ja/u);
       assert.equal(headerRoutes(root).at(-1)?.model, "native-default");
       const child = await residentChild(f, root), captured = runtime.admission(structural(child));
-      assert.equal(f.agents.isOwnedBy(child.id, root), true);
+      assert.equal(f.subagents.rootOf(child), root);
+      assert.equal(child.session.header.parentSession, root.id);
       const baseline = await runtime.selectSession(await request(runtime, root, null), structural(root));
       assert.equal(baseline.scope, "deployment-baseline");
       assert.equal(runtime.admission(structural(child)), captured);
       await runFixtureTurn(root);
       assert.equal(runtime.admission(structural(root)).settings.locale, undefined);
       assert.equal(headerRoutes(root).at(-1)?.model, "native-default");
-      await f.releaseAuxiliary(child);
     } finally { await f.dispose(); }
   });
 });
@@ -740,18 +771,24 @@ test("a foreign local preparation reaches current native admission after mainten
   let starting: Promise<SubagentActivation> | undefined, removeProvider: (() => void | Promise<void>) | undefined;
   try {
     const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" });
-    const provider: SubagentProvider = { name: "foreign-deferred", capabilities: {}, inheritsParentContext: false,
-      async prepareContinuable() { entered.release(); await blocked.promise; return {}; } };
+    const provider: SubagentProvider = { name: "foreign-deferred", capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }, inheritsParentContext: false,
+      continuable: true };
+    const create = f.agents.create.bind(f.agents);
+    const preparation = mock.method(f.agents, "create", async (...args: Parameters<typeof create>) => {
+      if (args[0].meta?.parentSession === root.id) { entered.release(); await blocked.promise; }
+      return create(...args);
+    });
     removeProvider = f.subagents.registerProvider(provider);
     starting = f.subagents.startActivation({ provider: provider.name, label: "Local native lifecycle", delivery: "caller", signal: new AbortController().signal,
-      request: { parent: root, prompt: [{ type: "text", text: "Complete the local fixture" }] } });
-    await entered.promise;
+      parent: root, prompt: [{ type: "text", text: "Complete the local fixture" }] });
+    await Promise.race([entered.promise, starting]);
+    preparation.mock.restore();
     assert.equal((await runtime.getSession(structural(root))).canApplyOverlay, true);
     const saved = await runtime.save({ id: "local-b", expectedRevision: null, content: JSON.stringify({ version: 1, id: "local-b", settings: { locale: "ja" } }) });
     const selected = await runtime.selectSession(await request(runtime, root, saved.id, saved.revision), structural(root));
     const observed: Array<{ epoch: string; locale: string | undefined }> = [];
     const removeRequest = f.ctx.on("agent/request", async (frame, next) => {
-      if (f.agents.isOwnedBy(frame.agent.id, root)) {
+      if (frame.agent.session.header.parentSession === root.id && f.subagents.rootOf(frame.agent) === root) {
         const admission = f.ctx.dsmmNativeAdmission.assert(frame.agent);
         observed.push({ epoch: admission.epoch, locale: admission.settings.locale });
       }
@@ -775,10 +812,10 @@ test("opaque providers on an independent Agent registry do not restrict an admit
   try {
     const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" }), native = service.ctx.get("subagents")!;
     assert.ok(identity(service.ctx.get("agents")!) !== identity(f.agents));
-    removeProvider = native.registerProvider({ name: "foreign-independent", capabilities: {}, inheritsParentContext: false,
+    removeProvider = native.registerProvider({ name: "foreign-independent", capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }, inheritsParentContext: false,
       async start() { starts++; throw new Error("An unrelated parent must not reach the provider"); } });
     await assert.rejects(native.startActivation({ provider: "foreign-independent", label: "Independent registry", delivery: "caller", signal: new AbortController().signal,
-      request: { parent: root, prompt: [] } }), { code: "UNAUTHORIZED" });
+      parent: root, prompt: [] }), { code: "UNAUTHORIZED" });
     assert.equal(starts, 0);
     assert.equal((await runtime.getSession(structural(root))).canApplyOverlay, true);
     await runtime.selectSession(await request(runtime, root, null), structural(root));
@@ -825,7 +862,7 @@ test("blank choices defer unavailable delegated models until the role is invoked
     await runFixtureTurn(agent);
     assert.equal(await hasDeepworkSection(agent), true);
     assert.equal(headerRoutes(agent)[0]?.model, "native-default");
-    const result = await agent.ctx.tools.execute({ agent, name: "dsmm_reviewer", callId: ToolCallId("missing-review-route"),
+    const result = await executeFixtureTool(agent.ctx.tools, { agent, name: "dsmm_reviewer", callId: ToolCallId("missing-review-route"),
       arguments: { description: "Unavailable reviewer", prompt: "Review" }, signal: new AbortController().signal });
     assert.equal(result.isError, true);
     if (result.isError) assert.equal(result.error.info?.code, "UNKNOWN_MODEL");
@@ -848,7 +885,7 @@ test("blank choices preserve unused effort levels and validate only the invoked 
       assert.equal(resolution.mock.callCount(), 0);
       assert.equal(runtime.admission(structural(agent)).settings.roleRouting["dsmm-plan-critic"]?.levels?.low?.reasoningEffort, "medium");
     } finally { resolution.mock.restore(); }
-    const invoke = (level: "normal" | "low") => agent.ctx.tools.execute({ agent, name: "dsmm_plan_critic", callId: ToolCallId(`critic-${level}`),
+    const invoke = (level: "normal" | "low") => executeFixtureTool(agent.ctx.tools, { agent, name: "dsmm_plan_critic", callId: ToolCallId(`critic-${level}`),
       arguments: { description: "Configured critic", prompt: "Review", level }, signal: new AbortController().signal });
     const unsupported = await invoke("low");
     assert.equal(unsupported.isError, true);
@@ -922,9 +959,9 @@ test("failed idle installation restores the old prompt and callable definitions 
     const saved = await runtime.save({ id: "broken", expectedRevision: null, content: JSON.stringify({ version: 1, id: "broken", settings: {
       defaultActive: true, locale: "ja", subagents: { toolTopology: "parameterized" },
     } }) });
-    const register = ToolRuntime.prototype.register;
+    const register = AgentToolRegistry.prototype.register;
     let failed = false;
-    fault = mock.method(ToolRuntime.prototype, "register", function (this: ToolRuntime, definition: Parameters<ToolRuntime["register"]>[0]) {
+    fault = mock.method(AgentToolRegistry.prototype, "register", function (this: AgentToolRegistry, definition: Parameters<AgentToolRegistry["register"]>[0]) {
       if (definition.name === "dsmm_role" && !failed) { failed = true; throw new Error("Fixture installation failure"); }
       return register.call(this, definition);
     });
@@ -953,8 +990,8 @@ test("failed restoration on a started root keeps execution fail-closed without a
     const saved = await runtime.save({ id: "restore-fault", expectedRevision: null, content: JSON.stringify({ version: 1, id: "restore-fault", settings: {
       defaultActive: true, locale: "ja", subagents: { toolTopology: "parameterized" },
     } }) });
-    const register = ToolRuntime.prototype.register, faults: string[] = [];
-    fault = mock.method(ToolRuntime.prototype, "register", function (this: ToolRuntime, definition: Parameters<ToolRuntime["register"]>[0]) {
+    const register = AgentToolRegistry.prototype.register, faults: string[] = [];
+    fault = mock.method(AgentToolRegistry.prototype, "register", function (this: AgentToolRegistry, definition: Parameters<AgentToolRegistry["register"]>[0]) {
       if (["dsmm_role", "dsmm_reviewer"].includes(definition.name)) { faults.push(definition.name); throw new Error("Installation unavailable"); }
       return register.call(this, definition);
     });
@@ -965,7 +1002,7 @@ test("failed restoration on a started root keeps execution fail-closed without a
     assert.equal((await centralStore(f).loadSessionSelection(agent.id)).admissionEpoch, null);
     const calls = f.adapter.calls.length;
     await runFixtureTurn(agent); assert.equal(f.adapter.calls.length, calls);
-    assert.equal((await agent.ctx.tools.execute({ agent, name: "read", arguments: {}, callId: ToolCallId("failed-restoration"), signal: new AbortController().signal })).isError, true);
+    assert.equal((await executeFixtureTool(agent.ctx.tools, { agent, name: "read", arguments: {}, callId: ToolCallId("failed-restoration"), signal: new AbortController().signal })).isError, true);
     await runFixtureTurn(other); assert.equal(f.adapter.calls.length, calls + 1);
   } finally { fault?.mock.restore(); await f.dispose(); }
 });

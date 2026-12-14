@@ -6,11 +6,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Context, symbols } from "@deepseek-ai/cordis";
 import type { Service } from "@deepseek-ai/cordis";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import * as NativeConnection from "@deepseek-ai/dsh-client-connection";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
@@ -52,6 +55,9 @@ async function fixture(profile: DsmmPluginConfig = {}, initialEnabled?: boolean,
     const native = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? new URL("../package.json", import.meta.url));
     const { RemoteAccessService } = native("@deepseek-ai/dsh-api-remote-access");
     await ctx.plugin(RemoteAccessService).await();
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
+    ctx.provide("subagents", { rootOf: (agent: Agent) => agent });
     await Promise.all([ctx.plugin(AgentRegistry).await(), ctx.plugin(TypertRegistry).await(),
       ctx.plugin(TypertGatewayService, {}).await(), ctx.plugin(SystemPrompt, {}).await()]);
     await ctx.plugin(MemoryCredentials).await();
@@ -69,7 +75,7 @@ async function fixture(profile: DsmmPluginConfig = {}, initialEnabled?: boolean,
     const startup = await deployment.readDesired();
     let rules!: DeploymentPermissionRules;
     const controllerFiber = ctx.plugin({ name: "module-projection-controller", inject: ["systemPrompt", "agents"], apply(scope: Context) {
-      new ToolRuntime(scope, { mode: "native", maxParallelSubCalls: 3 });
+      new ToolRuntime(scope);
       rules = new DeploymentPermissionRules(scope, { deployment, assertWritable() { throw new PermissionRefusal("unavailable"); },
         revoke: () => scope.get("dsmmPermissionController")?.permissions.revokePolicy(), notify: async () => {} });
       installPermissionController(scope, { rules: rules.runtime,
@@ -101,7 +107,7 @@ async function fixture(profile: DsmmPluginConfig = {}, initialEnabled?: boolean,
     const profiles = <T>(method: string, args: Record<string, unknown>) => ctx.typertGateway.invoke({ namespace: "dsmmProfiles", method, args, peer: ctx.connection.browserPeer }) as Promise<T>;
     let sequence = 0;
     const createRoot = async () => {
-      const session = Session.create(SessionId(`module-root-${++sequence}`));
+      const session = createSession(SessionId(`module-root-${++sequence}`));
       const agent: DshAgent = { id: session.id, session: session as unknown as DshAgent["session"], ctx: ctx as unknown as DshContext,
         status: "idle", runMaintenance: task => task(new AbortController().signal) };
       await ctx.agents.register(agent as unknown as Agent);

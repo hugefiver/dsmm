@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { mock, test } from "node:test";
 import * as Cordis from "@deepseek-ai/cordis";
 import { Context } from "@deepseek-ai/cordis";
-import type { ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import type {} from "@deepseek-ai/dsh-api-gateway/client";
 import * as NativeConnection from "@deepseek-ai/dsh-client-connection";
@@ -58,7 +58,7 @@ class CatalogAdapter extends RoutingFixtureAdapter {
     const efforts = this.catalog.get(`${provider}/${model}`);
     this.resolutions.push({ provider, model, ...(efforts === undefined ? { code: "UNKNOWN_MODEL" } : {}) });
     if (efforts === undefined) throw new LlmError("Unlisted fixture route", "UNKNOWN_MODEL");
-    return { provider, id: model, name: model, inputModalities: ["text"],
+    return { provider, id: model, name: model, context: { contextWindow: 128_000 }, inputModalities: ["text"],
       reasoning: { efforts: efforts.map(id => ({ id: ReasoningEffortId(id), name: id })), defaultEffort: ReasoningEffortId("high") } };
   }
 }
@@ -230,6 +230,8 @@ test("Use profile model remains an independent capability while manual native mo
     assert.deepEqual(JSON.parse(JSON.stringify(before.profileModel)), primary);
     assert.equal(before.canApplyOverlay, true);
     assert.equal(before.applyOverlayUnavailableReason, undefined);
+    const errors: unknown[] = [];
+    f.native.ctx.on("agent/error", ({ error }) => { errors.push(error); }, { global: true });
     // Native public selection and durable intent seams, not a replacement Models SDK.
     for (const route of [primary, { provider: "fixture", model: "profile-b", reasoningEffort: "low" }]) {
       const resolved = await f.native.ctx.llm.resolveCallConfig({ ...route, reasoningEffort: ReasoningEffortId(route.reasoningEffort) });
@@ -237,6 +239,8 @@ test("Use profile model remains an independent capability while manual native mo
       root.session.append("model/selection", selection.current);
       await runFixtureTurn(root);
     }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(f.adapter.calls.map(({ model }) => model), ["profile-a", "profile-b"]);
     assert.deepEqual(headerRoutes(root).map(({ model }) => model), ["profile-a", "profile-b"]);
     assert.equal(f.runtime.admission(root as unknown as DshAgent), admission);
     assert.deepEqual(JSON.parse(JSON.stringify(value(await f.remote.describeSession(root.id)).profileModel)), primary);

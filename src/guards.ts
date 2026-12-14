@@ -14,7 +14,7 @@ import type { ToolExecution, ToolRuntime } from "@deepseek-ai/dsh-tools";
 import type { DshAgent } from "./dsh-types.js";
 import { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { nativeStandingFullAccess } from "./permission-native-access.js";
+import { ensureExecutionDirectory, nativeStandingFullAccess } from "./permission-native-access.js";
 import { DsmmProfileError } from "./profiles.js";
 import { simpleShellCommand, simpleShellDialect } from "./permission-native-command.js";
 import type { CommandApprovals, CommandRuleContribution } from "./command-approval.js";
@@ -152,13 +152,7 @@ export function hasShellGuardConstraint(exec: DshToolExecution, command: string,
 function gitRuleReason(actions: readonly { readonly action: string; readonly ruleId: string }[]): string {
   return actions.map(({ action, ruleId }) => `git ${action === "reset.hard" ? "reset --hard" : action.replaceAll(".", " ")} [${ruleId}]`).join(", ");
 }
-function commandWorkingDirectory(exec: DshToolExecution): string | undefined {
-  const workspace = exec.agent?.session.header?.cwd, workdir = asRecord(exec.arguments)?.workdir;
-  return typeof workspace === "string" && isAbsolute(workspace) && (workdir === undefined || typeof workdir === "string")
-    ? resolve(workspace, workdir ?? ".") : undefined;
-}
-function gitContributions(exec: DshToolExecution, actions: readonly GitCommandAction[]): readonly CommandRuleContribution[] {
-  const cwd = commandWorkingDirectory(exec);
+function gitContributions(exec: DshToolExecution, actions: readonly GitCommandAction[], cwd: string | undefined): readonly CommandRuleContribution[] {
   const dialect = shellDialect(exec);
   return actions.map(action => ({ kind: "git", reusable: action.reusable && cwd !== undefined,
     semantics: { ruleId: action.ruleId, risk: action.risk, context: action.context, cwd, dialect } }));
@@ -316,13 +310,15 @@ export function registerSafetyGuards(ctx: DshContext, controller: DeepworkModeCo
     if (decision.kind === "deny") return decision;
 
     if (commandApprovals !== undefined && decision.kind === "ask") {
-      const actions = gitActions(exec, settings), contributions = gitContributions(exec, actions);
+      const base = await ensureExecutionDirectory(execution), workdir = asRecord(exec.arguments)?.workdir;
+      const cwd = isAbsolute(base) && (workdir === undefined || typeof workdir === "string") ? resolve(base, workdir ?? ".") : undefined;
+      const actions = gitActions(exec, settings), contributions = gitContributions(exec, actions, cwd);
       const binding = commandApprovals.capture(execution, contributions,
-        { source, sourceCurrent: exec.agent === undefined ? undefined : () => sourceFor(exec.agent!) });
+        { directory: base, source, sourceCurrent: exec.agent === undefined ? undefined : () => sourceFor(exec.agent!) });
       const missing = binding === undefined ? actions : actions.filter((_action, index) => binding.missing.some(rule =>
         isDeepStrictEqual(rule, contributions[index])));
       return commandApprovals.decide(execution, binding, next,
-        `${DSMM_GUARD_PREFIX} git write command requires explicit user approval before running: ${gitRuleReason(missing)}\nCommand: ${commandText(exec)}\nWorking directory: ${commandWorkingDirectory(exec) ?? "unresolved"}`);
+        `${DSMM_GUARD_PREFIX} git write command requires explicit user approval before running: ${gitRuleReason(missing)}\nCommand: ${commandText(exec)}\nWorking directory: ${cwd ?? "unresolved"}`);
     }
 
     const downstream = await next();

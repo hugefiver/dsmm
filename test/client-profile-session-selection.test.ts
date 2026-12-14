@@ -66,7 +66,7 @@ async function fixture(overrides: Partial<DsmmProfilesRemote> = {}, nativeOverri
 async function settle(controller: Controller) { for (let i = 0; i < 100 && controller.store.getSnapshot().sessionBusy !== null; i++) await setImmediate(); assert.equal(controller.store.getSnapshot().sessionBusy, null); }
 function sessionSource(id: SessionId, running: boolean) {
   return createSnapshotStore<SessionSnapshot>({ sessionId: id, running, pendingSubmissions: [], subagent: null, removed: false, openState: "open",
-    openError: null, hasMore: false, loadingOlder: false, promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false });
+    openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false });
 }
 
 test("browsing and workspace choice do not create; explicit profile choice uses the chosen workspace and target CAS", async () => {

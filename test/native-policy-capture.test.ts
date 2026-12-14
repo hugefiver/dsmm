@@ -10,10 +10,10 @@ import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import { DsmmRolePolicy } from "../lib/role-policy.js";
 import { DeepworkModeController } from "../lib/state.js";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 function categoryTargets(agent: import("@deepseek-ai/dsh-agent").Agent): string[] {
-  const schema = agent.ctx.tools.schemas(agent).find(row => row.name === "dsmm_category");
+  const schema = agent.ctx.tools.getAll(agent).find(row => row.name === "dsmm_category");
   return schema === undefined ? [] : (schema.parameters as { properties: { category: { enum: string[] } } }).properties.category.enum;
 }
 
@@ -40,11 +40,11 @@ test("retired DSMM entry revokes live child work and releases exact native owned
     await assert.rejects(admission.guardExecution(child));
     await assert.rejects(admission.ensure(root));
     await assert.rejects(admission.guardExecution(root));
-    assert.equal((await tools.execute({ agent: root, name: "read", arguments: {}, callId: ToolCallId("retired-root-read"), signal: new AbortController().signal })).isError, true);
+    assert.equal((await executeFixtureTool(tools, { agent: root, name: "read", arguments: {}, callId: ToolCallId("retired-root-read"), signal: new AbortController().signal })).isError, true);
     const rootOffset = root.session.snapshotEvents().length;
     await runFixtureTurn(root);
     assert.equal(root.session.snapshotEvents().slice(rootOffset).some(event => event.type === "request/header" || event.type === "assistant/message"), false);
-    await assert.rejects(provider.prepareContinuable!({ parent: root, cwd: f.profileDir, sessionId: SessionId("retired-role-child"), signal: new AbortController().signal }));
+    await assert.rejects(f.subagents.startActivation({ parent: root, provider: provider.name, label: "Retired", prompt: [], delivery: "caller", childId: SessionId("retired-role-child"), signal: new AbortController().signal }));
     assert.equal(f.agents.get(SessionId("retired-role-child")), undefined);
     assert.equal(bodies, 0);
     assert.equal(f.adapter.calls.length, calls);
@@ -88,7 +88,7 @@ test("busy parent and future role children retain their epoch while fresh roots 
     const captured = runtime.admission(child as unknown as DshAgent);
     assert.equal(captured.epoch, before.epoch);
     assert.equal(child.session.header.parentSession, parent.id);
-    assert.equal(f.agents.isOwnedBy(child.id, parent), true);
+    assert.equal(f.subagents.rootOf(child), parent);
     assert.equal(f.ctx.get("dsmmNativeAdmission")!.invocation(child)?.target, "dsmm-coding");
     assert.deepEqual(captured.settings.roleRouting, before.settings.roleRouting);
     assert.equal(captured.settings.roles["dsmm-coding"], true);
@@ -98,7 +98,7 @@ test("busy parent and future role children retain their epoch while fresh roots 
     assert.equal(offAdmission.settings.skills.debugging, false);
     assert.equal(offAdmission.settings.runtimeRecovery.enabled, false);
     assert.equal(categoryTargets(off).includes("dsmm-coding"), false);
-    assert.equal((await off.ctx.tools.execute({ agent: off, name: "dsmm_category", arguments: { category: "dsmm-coding", description: "Disabled", prompt: "Must not dispatch" }, callId: ToolCallId("disabled-role"), signal: new AbortController().signal })).isError, true);
+    assert.equal((await executeFixtureTool(off.ctx.tools, { agent: off, name: "dsmm_category", arguments: { category: "dsmm-coding", description: "Disabled", prompt: "Must not dispatch" }, callId: ToolCallId("disabled-role"), signal: new AbortController().signal })).isError, true);
     assert.equal((await f.ctx.skills.list({ scope: off })).some(row => row.name === "debugging"), false);
     assert.equal((await f.ctx.skills.list({ scope: parent })).some(row => row.name === "debugging"), true);
     release(); await parent.whenIdle(); f.adapter.beforeStream = undefined;
@@ -145,9 +145,9 @@ test("live reviewer and coding children retain captured read-only and Git ceilin
     const draft = await runtime.save({ id: "future-guard-off", expectedRevision: null, content: '{"version":1,"id":"future-guard-off","settings":{"defaultActive":true,"guards":{"gitWriteGuard":"off"}}}' });
     await runtime.select({ id: draft.id, expectedRevision: draft.revision, expectedSelectionRevision: (await runtime.describe()).selectionRevision });
     for (const child of [reviewer, coding]) {
-      const denied = await child.ctx.tools.execute({ agent: child, name: "pwsh", arguments: { command: "git push origin main" }, callId: ToolCallId(`captured-git-${child.id}`), signal: new AbortController().signal });
+      const denied = await executeFixtureTool(child.ctx.tools, { agent: child, name: "pwsh", arguments: { command: "git push origin main" }, callId: ToolCallId(`captured-git-${child.id}`), signal: new AbortController().signal });
       assert.equal(denied.isError, true);
-      const read = await child.ctx.tools.execute({ agent: child, name: "read", arguments: { file_path: readable }, callId: ToolCallId(`captured-read-${child.id}`), signal: new AbortController().signal });
+      const read = await executeFixtureTool(child.ctx.tools, { agent: child, name: "read", arguments: { file_path: readable }, callId: ToolCallId(`captured-read-${child.id}`), signal: new AbortController().signal });
       assert.equal(read.isError, false, JSON.stringify(read));
       assert.ok(read.content.some(block => block.type === "text" && block.text.includes("captured fixture read")));
     }
@@ -157,7 +157,7 @@ test("live reviewer and coding children retain captured read-only and Git ceilin
     assert.equal(bodies, 0);
     const fresh = await f.create();
     assert.equal(runtime.getSettings(fresh as unknown as DshAgent).guards.gitWriteGuard, "off");
-    assert.equal((await fresh.ctx.tools.execute({ agent: fresh, name: "pwsh", arguments: { command: "git push origin main" }, callId: ToolCallId("fresh-counter-only"), signal: new AbortController().signal })).isError, false);
+    assert.equal((await executeFixtureTool(fresh.ctx.tools, { agent: fresh, name: "pwsh", arguments: { command: "git push origin main" }, callId: ToolCallId("fresh-counter-only"), signal: new AbortController().signal })).isError, false);
     assert.equal(bodies, 1);
     await runFixtureTurn(reviewer); await runFixtureTurn(coding);
   } finally { await f.dispose(); }

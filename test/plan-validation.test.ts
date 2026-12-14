@@ -28,6 +28,19 @@ test("plan validation denies recognized plan paths outside the session cwd", () 
   assert.match(reason("write", { file_path: "../outside/docs/superpowers/plans/bad.md", content: "- [ ] valid\n" }) ?? "", /outside session cwd/);
 });
 
+test("patch validation checks the entire batch and both sides of a move", () => {
+  const patch = (operation: string) => reason("apply_patch", {
+    input: `*** Begin Patch\n*** Add File: src/first.ts\n+ok\n${operation}\n*** End Patch`,
+  });
+  for (const operation of [
+    "*** Add File: .omo/plans/new.md\n+- [ ] item",
+    "*** Delete File: docs/superpowers/other/../plans/old.MD",
+    "*** Update File: .omo/plans/a.md\n*** Move to: notes.md\n@@\n-old\n+new",
+    "*** Update File: notes.md\n*** Move to: docs/superpowers/plans/a.md\n@@\n-old\n+new",
+  ]) assert.ok(patch(operation), operation);
+  assert.equal(patch("*** Update File: notes.md\n@@\n-old\n+*** Delete File: .omo/plans/example.md"), undefined);
+});
+
 test("plan validation requires complete write content", () => {
   for (const content of [undefined, 3]) assert.match(reason("write", { file_path: "docs/superpowers/plans/bad.md", content }) ?? "", /content must be a string/);
 });

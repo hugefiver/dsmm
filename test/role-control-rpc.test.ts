@@ -32,7 +32,8 @@ test("native Gateway queue/steer preserve request identity and interrupt acknowl
   const f = await nativeControlFixture(), held = gate();
   f.adapter.beforeStream = () => held.promise;
   try {
-    const root = await f.create(), child = await f.start(root), other = await f.create();
+    let root = await f.create();
+    const child = await f.start(root), other = await f.create();
     const view = await f.invoke("describe", { sessionId: root.id }) as ChildSessionSnapshot;
     assert.equal(view.children[0].id, child.id);
     assert.equal(view.children[0].invocation?.role, "dsmm-coding");
@@ -49,16 +50,16 @@ test("native Gateway queue/steer preserve request identity and interrupt acknowl
     }
     assert.deepEqual(await f.invoke("interrupt", { sessionId: root.id, request: { parentSessionId: root.id, childSessionId: child.id, mode: "continuable" } }), { accepted: true });
     held.release();
-    await f.subagents.drainChildren(root, [child.id]);
-    await f.ctx.sessionPersistence.flush();
+    root = await f.restartRoot(root);
     const cold = await f.invoke("describe", { sessionId: root.id }) as ChildSessionSnapshot;
     assert.equal(cold.children[0].readonly, false);
     assert.equal(f.agents.get(child.id), undefined, "describe does not activate the child");
     await f.invoke("prompt", { sessionId: root.id, request: f.request(root, child.id, "cold") });
     const resumed = f.agents.get(child.id)!;
     assert.ok(resumed); assert.notEqual(resumed, child);
+    await resumed.whenIdle();
     assert.equal(f.ctx.dsmmNativeAdmission.invocation(resumed)?.target, "dsmm-coding");
-    await resumed.whenIdle(); await f.subagents.drainChildren(root, [child.id]);
+    await f.subagents.drainDescendants([root]);
   } finally { held.release(); await f.dispose(); }
 });
 
@@ -66,12 +67,13 @@ test("native catalog projections bound labels and keep external entries and desc
   const f = await nativeControlFixture();
   try {
     const root = await f.create(), id = SessionId("external-child");
-    t.mock.method(f.subagents, "listChildren", async () => [{ id, mode: "external", createdAt: 0, label: "a".repeat(119) + "😀" }]);
-    t.mock.method(f.subagents, "listDescendants", async () => [{ kind: "child", id, parentId: root.id, mode: "external", depth: 1, hasChildren: false, label: "a".repeat(119) + "\nmore" }]);
+    let label = "a".repeat(119) + "😀";
+    t.mock.method(f.subagents, "listDescendants", async () => [{ kind: "child", id, parentId: root.id, mode: "external", depth: 1, hasChildren: false, label }]);
     const view = await f.invoke("describe", { sessionId: root.id }) as ChildSessionSnapshot;
     assert.equal(view.children[0].mode, "unknown");
     assert.equal(view.children[0].label, "a".repeat(119));
     assert.equal(view.children[0].readonly, true);
+    label = "a".repeat(119) + "\nmore";
     const tree = await f.invoke("descendants", { sessionId: root.id }) as RoleControlDescendantsSnapshot;
     const row = tree.descendants[0];
     assert.ok(row.kind === "child");
@@ -82,7 +84,7 @@ test("native catalog projections bound labels and keep external entries and desc
     if (codec.mode !== "strict") throw new Error("Expected strict result codec");
     assert.throws(() => codec.create().parse({ ...view, secret: "private" }));
     assert.throws(() => codec.create().parse({ ...view, children: [{ ...view.children[0], label: "\ud83d" }] }));
-    t.mock.method(f.subagents, "listChildren", async () => { throw new Error("SECRET at private/session.jsonl"); });
+    t.mock.method(f.subagents, "listDescendants", async () => { throw new Error("SECRET at private/session.jsonl"); });
     await assert.rejects(f.invoke("describe", { sessionId: root.id }), error => {
       assert.doesNotMatch(JSON.stringify(remoteErrorOf(error)), /SECRET|private/);
       return refused("unavailable")(error);
@@ -95,7 +97,7 @@ test("Gateway catalog awaits cannot outlive operator or owner retirement", { tim
     const f = await nativeControlFixture(), entered = gate(), release = gate();
     try {
       const root = await f.create();
-      t.mock.method(f.subagents, "listChildren", async () => { entered.release(); await release.promise; return []; });
+      t.mock.method(f.subagents, "listDescendants", async () => { entered.release(); await release.promise; return []; });
       const pending = f.invoke("describe", { sessionId: root.id });
       const rejection = assert.rejects(pending);
       await entered.promise;

@@ -13,6 +13,7 @@ import type { RoleCallObservation, RoleCallObservationFrame } from "../src/role-
 import { RoleCallObservationController } from "../src/client/role-call-observations.ts";
 import { parseRoleCallObservationFrame } from "../lib/role-control-remote.js";
 import { gate, nativeControlFixture, remoteErrorOf } from "./role-control-fixture.ts";
+import { executeFixtureTool } from "./native-routing-fixture.ts";
 
 async function open(fixture: Awaited<ReturnType<typeof nativeControlFixture>>, root: Agent, signal: AbortSignal) {
   return await fixture.ctx.typertGateway.stream({ namespace: "dsmmChildren", method: "observe",
@@ -79,9 +80,8 @@ async function expectStreamEnd(iterator: AsyncIterator<RoleCallObservationFrame>
   assert.equal(next.done, true);
 }
 
-async function execute(root: Agent, callId: string, options: { background?: boolean; rootCallId?: string; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
-  return root.ctx.tools.execute({ agent: root, name: "dsmm_category", callId: ToolCallId(callId),
-    ...(options.rootCallId === undefined ? {} : { rootCallId: ToolCallId(options.rootCallId) }),
+async function execute(root: Agent, callId: string, options: { background?: boolean; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
+  return executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category", callId: ToolCallId(callId),
     arguments: { category: options.category ?? "dsmm-coding", description: callId, prompt: "Return a local answer",
       ...(options.background ? { run_in_background: true } : {}) }, signal: new AbortController().signal });
 }
@@ -119,7 +119,7 @@ test("real Gateway publishes this activation route before foreground result and 
     assert.deepEqual(frozen.actualRoute, live.actualRoute);
 
     await fixture.invoke("prompt", { sessionId: root.id, request: fixture.request(root, frozen.childId, "later activation") });
-    const resumed = fixture.agents.get(frozen.childId);
+    const resumed = fixture.agents.get(SessionId(frozen.childId));
     if (resumed !== undefined) await resumed.whenIdle();
     const after = await open(fixture, root, new AbortController().signal), afterIterator = after[Symbol.asyncIterator]();
     const stillFrozen = await nextCall(afterIterator, call => call.callId === "foreground-observed");
@@ -156,11 +156,11 @@ test("same-session repeated callId executes and removes ambiguous live projectio
   try {
     const root = await fixture.create(), stream = await open(fixture, root, abort.signal), iterator = stream[Symbol.asyncIterator]();
     assert.equal((await iterator.next()).value?.type, "snapshot");
-    const first = await execute(root, "repeat-call", { rootCallId: "ptc-root" });
+    const first = await execute(root, "repeat-call");
     assert.equal(first.isError, false);
     const firstMeta = first.meta as { childId?: string; routeComparison?: { childId: string } } | undefined;
     assert.ok(firstMeta?.childId);
-    const secondResult = execute(root, "repeat-call", { rootCallId: "ptc-root" });
+    const secondResult = execute(root, "repeat-call");
     await nextRemoval(iterator, "repeat-call");
     const second = await secondResult;
     assert.equal(second.isError, false);
@@ -177,7 +177,7 @@ test("same-session repeated callId executes and removes ambiguous live projectio
   } finally { abort.abort(); await fixture.dispose(); }
 });
 
-test("same rootCallId PTC calls remain independent and same callId is isolated by parent session", { timeout: 20000 }, async () => {
+test("independent root calls retain call identity and same callId is isolated by parent session", { timeout: 20000 }, async () => {
   const fixture = await nativeControlFixture(), held = gate();
   fixture.adapter.beforeStream = () => held.promise;
   const abortA = new AbortController(), abortB = new AbortController();
@@ -189,8 +189,8 @@ test("same rootCallId PTC calls remain independent and same callId is isolated b
     assert.equal((await iteratorB.next()).value?.type, "snapshot");
     const results = await Promise.all([
       execute(parentA, "shared-call", { background: true }), execute(parentB, "shared-call", { background: true }),
-      execute(parentA, "ptc-a", { background: true, rootCallId: "ptc-root" }),
-      execute(parentA, "ptc-b", { background: true, rootCallId: "ptc-root" }),
+      execute(parentA, "ptc-a", { background: true }),
+      execute(parentA, "ptc-b", { background: true }),
     ]);
     assert.ok(results.every(result => !result.isError));
     const [callsA, callsB] = await Promise.all([
@@ -202,8 +202,8 @@ test("same rootCallId PTC calls remain independent and same callId is isolated b
     assert.equal(callsA.get("shared-call")?.parentSessionId, parentA.id);
     assert.equal(callsB.get("shared-call")?.parentSessionId, parentB.id);
     assert.notEqual(callsA.get("shared-call")?.childId, callsB.get("shared-call")?.childId);
-    assert.equal(callsA.get("ptc-a")?.rootCallId, "ptc-root");
-    assert.equal(callsA.get("ptc-b")?.rootCallId, "ptc-root");
+    assert.equal(callsA.get("ptc-a")?.rootCallId, "ptc-a");
+    assert.equal(callsA.get("ptc-b")?.rootCallId, "ptc-b");
     assert.notEqual(callsA.get("ptc-a")?.callId, callsA.get("ptc-b")?.callId);
     assert.equal(callsA.get("ptc-a")?.delivery, "parent");
     assert.equal(callsA.get("ptc-b")?.phase, "active");
@@ -225,11 +225,15 @@ test("real Gateway observes nested child delegation without widening child contr
     const nested = await nextCall(iterator, call => call.callId === "nested-call" && call.actualRoute.status === "known");
     assert.equal(nested.parentSessionId, child.id);
     assert.notEqual(nested.childId, child.id);
-    await assert.rejects(fixture.invoke("describe", { sessionId: child.id }), error => remoteErrorOf(error)?.details.code === "not-owned");
+    await assert.rejects(fixture.invoke("describe", { sessionId: child.id }), error => {
+      const refusal = remoteErrorOf(error);
+      return refusal?.code === "dsmm-children/refused" && refusal.details.code === "not-owned";
+    });
     abort.abort(); await iterator.return?.(); held.release();
-    await fixture.subagents.drainChildren(root, [child.id]);
+    await fixture.subagents.drainDescendants([root]);
     await assert.rejects(open(fixture, child, new AbortController().signal), error => {
-      const code = remoteErrorOf(error)?.details.code;
+      const refusal = remoteErrorOf(error);
+      const code = refusal?.code === "dsmm-children/refused" ? refusal.details.code : undefined;
       return code === "not-found" || code === "not-owned";
     });
   } finally { abort.abort(); held.release(); await fixture.dispose(); }
@@ -286,7 +290,7 @@ test("production client source consumes real Gateway frames and fences connectio
     const replaced = await waitForSource(source, state => state.status === "live" && state.calls.get(callId)?.runId === observed.runId);
     assert.equal(replaced.calls.get(callId)?.parentAdmissionEpoch, observed.parentAdmissionEpoch);
     controller.dispose();
-    assert.equal(fixture.agents.get(observed.childId)?.status, "running", "client source disposal must not cancel activation");
+    assert.equal(fixture.agents.get(SessionId(observed.childId))?.status, "running", "client source disposal must not cancel activation");
     stop(); unbindSecond();
   } finally { controller.dispose(); held.release(); await fixture.dispose(); }
 });

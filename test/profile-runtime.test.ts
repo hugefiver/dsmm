@@ -15,8 +15,9 @@ import { ProfileStore } from "../src/profile-store.js";
 import { resolveConfig } from "../src/settings.js";
 import type { DsmmPluginConfig, DsmmDeploymentSnapshot } from "../src/settings.js";
 import { DeepworkModeController } from "../src/state.js";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
-import { headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 function profile(id: string, settings: DsmmPluginConfig): string {
   return JSON.stringify({ version: 1, id, settings });
@@ -187,7 +188,7 @@ test("ordinary mode intents use native maintenance without replacing admission o
   try {
     await runtime.initialize();
     const agent = await live.admit(runtime, "mode-root"), admission = runtime.admission(agent);
-    const session = Session.create(SessionId(agent.id!));
+    const session = createSession(SessionId(agent.id!));
     agent.session = session as unknown as DshAgent["session"];
     let checks = 0;
     agent.runMaintenance = task => task(new AbortController().signal);
@@ -302,7 +303,7 @@ test("profile admission is immutable for existing and blank roots, and trusted c
     assert.equal(fixture.adapter.calls.length, requests, "an unowned child cannot borrow the new global policy or issue a request");
     childAgent = await fixture.createAuxiliary("dsmm-reviewer", undefined, "one-shot", parent);
     const child = childAgent as unknown as DshAgent;
-    assert.equal(fixture.agents.isOwnedBy(childAgent.id, parent), true);
+    assert.equal(fixture.subagents.rootOf(childAgent), parent);
     await runFixtureTurn(childAgent);
     assert.equal(runtime.admission(child).epoch, runtime.admission(root).epoch);
     const newest = await fixture.create({ agentPreset: "standard" }) as unknown as DshAgent;
@@ -396,7 +397,7 @@ test("native global A-to-B switching retains admitted routes, guards and startup
     assert.equal(runtime.admission(parent as unknown as DshAgent).sourceRevision, a.revision);
     const childAgent = await fixture.createAuxiliary("dsmm-reviewer", undefined, "one-shot", parent);
     try {
-      const denied = await childAgent.ctx.get("tools")!.execute({ callId: ToolCallId("profile-child-deny"), name: "write", arguments: {}, agent: childAgent, signal: new AbortController().signal });
+      const denied = await executeFixtureTool(childAgent.ctx.tools, { callId: ToolCallId("profile-child-deny"), name: "write", arguments: {}, agent: childAgent, signal: new AbortController().signal });
       assert.equal(denied.isError, true);
       await runFixtureTurn(childAgent);
       assert.equal(headerRoutes(childAgent).at(-1)?.model, "review-a");
@@ -420,7 +421,7 @@ test("native global A-to-B switching retains admitted routes, guards and startup
         output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] },
         async execute() { bodies.set(agent, bodies.get(agent)! + 1); return "COUNTER_ONLY"; } });
       try {
-        const result = await tools.execute({ callId: ToolCallId(`profile-guard-${agent.id}`), name: "bash",
+        const result = await executeFixtureTool(tools, { callId: ToolCallId(`profile-guard-${agent.id}`), name: "bash",
           arguments: { command: "git commit -m never-executed-by-fixture", description: "Counter-only guard probe" }, agent, signal: new AbortController().signal });
         assert.equal(result.isError, agent === parent, JSON.stringify(result));
       } finally { dispose(); }
@@ -477,7 +478,7 @@ test("native role tool preflights exact parent-profile route before child creati
     const parent = await fixture.create({ agentPreset: "dsmm-orchestrator" });
     fixture.adapter.unsupportedMaxModels.add("review-preflight");
     const count = fixture.agents.list().length;
-    const refused = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_reviewer", callId: ToolCallId("profile-preflight"), signal: new AbortController().signal,
+    const refused = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_reviewer", callId: ToolCallId("profile-preflight"), signal: new AbortController().signal,
       arguments: { description: "Preflight", prompt: "bounded local preflight" } });
     assert.equal(refused.isError, true);
     if (refused.isError) assert.equal(refused.error.info?.code, "UNSUPPORTED_REASONING_EFFORT");
@@ -494,8 +495,8 @@ test("native role tool preflights exact parent-profile route before child creati
       assert.equal(fixture.ctx.agentPresets.composedPreset(child.ctx), fixture.ctx.agentPresets.composedPreset(parent.ctx), "a delegated child shares its parent's standing composition");
       assert.equal(child.session.header.parentSession, parent.id);
       assert.equal(child.session.header.delegationDepth, 1);
-      assert.equal(fixture.agents.isOwnedBy(child.id, parent), true);
-      assert.equal((await child.ctx.tools.execute({ agent: child, name: "write", arguments: {}, callId: ToolCallId("explicit-reviewer-deny"), signal })).isError, true);
+      assert.equal(fixture.subagents.rootOf(child), parent);
+      assert.equal((await executeFixtureTool(child.ctx.tools, { agent: child, name: "write", arguments: {}, callId: ToolCallId("explicit-reviewer-deny"), signal })).isError, true);
       await runFixtureTurn(child);
       assert.ok(child.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "completed"));
       const descriptor = foldSubagentDescriptor(child.session.snapshotEvents());
@@ -513,7 +514,7 @@ test("role tool enforces the captured zero-depth ceiling before native child all
     const definition = parent.ctx.tools.get("dsmm_reviewer", parent); assert.ok(definition);
     const args = { description: "Depth ceiling", prompt: "Must not dispatch" };
     assert.deepEqual(validateJsonSchemaValue(definition.parameters, args), []);
-    const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_reviewer", arguments: args, callId: ToolCallId("profile-depth-ceiling"), signal: new AbortController().signal });
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_reviewer", arguments: args, callId: ToolCallId("profile-depth-ceiling"), signal: new AbortController().signal });
     assert.ok(result.isError, JSON.stringify(result));
     // The native tool boundary serializes this Error without structured depth fields.
     assert.equal(result.error.message, new SubagentDepthError(1, 0).message);

@@ -15,11 +15,12 @@ import { DsmmProfileRuntime as ProfileRuntime } from "../src/profile-runtime.ts"
 import { resolveConfig } from "../src/settings.ts";
 import type { DsmmProfileAdmission } from "../src/settings.ts";
 import { ApprovalService } from "@deepseek-ai/dsh-user-approval";
-import type { Agent, ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import { SessionLogOffset } from "@deepseek-ai/dsh-session";
 import { scopeParentOf } from "../src/native-scope.ts";
 import { DSMM_ROLES } from "../src/roles.ts";
-import { nativeRoutingFixture, runFixtureTurn, RoutingFixtureAdapter } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn, RoutingFixtureAdapter } from "./native-routing-fixture.ts";
 
 test("native DSMM owner captures the current role route before preparing the exact request", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, lsp: { enabled: false },
@@ -58,7 +59,7 @@ test("Host restart restores the original root and continuable child with latest 
       }, { global: true });
     }
   };
-  const command = (agent: Agent, id: string) => agent.ctx.tools.execute({ agent, name: "pwsh", callId: ToolCallId(id), signal: new AbortController().signal,
+  const command = (agent: Agent, id: string) => executeFixtureTool(agent.ctx.tools, { agent, name: "pwsh", callId: ToolCallId(id), signal: new AbortController().signal,
     arguments: { command: "git commit -m counted-not-executed", description: "Counter-only approval probe" } });
   let a: Awaited<ReturnType<typeof nativeRoutingFixture>> | undefined;
   let b: Awaited<ReturnType<typeof nativeRoutingFixture>> | undefined;
@@ -156,15 +157,15 @@ test("Host restart restores the original root and continuable child with latest 
     await runFixtureTurn(resumedParent);
     assert.equal(asksB, 1); assert.equal(shellBodies, 2, "no old once/rule approval reaches the restored Agent");
     assert.equal((await (b.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).getSession(resumedParent as unknown as DshAgent)).configuration?.named?.id, "chosen");
-    assert.ok(resumedParent.ctx.tools.schemas(resumedParent).some(schema => schema.name === "dsmm_role"));
+    assert.ok(resumedParent.ctx.tools.getAll(resumedParent).some(schema => schema.name === "dsmm_role"));
     assert.equal(b.agents.get(childId), undefined);
-    const children = await b.subagents.listChildren(parentId, new AbortController().signal);
+    const children = await b.subagents.listDescendants(parentId, new AbortController().signal);
     assert.ok(children.some(row => row.id === childId));
     assert.equal(b.agents.get(childId), undefined, "listing does not activate a child");
     await b.subagents.sendMessage(resumedParent, childId, [{ type: "text", text: "Continue the original durable task" }], { signal: new AbortController().signal });
     const resumedChild = b.agents.get(childId)!;
     assert.ok(resumedChild); await resumedChild.whenIdle();
-    assert.equal(b.agents.isOwnedBy(childId, resumedParent), true);
+    assert.equal(b.subagents.rootOf(resumedChild), resumedParent);
     assert.equal(b.ctx.dsmmNativeAdmission.invocation(resumedChild)?.target, "dsmm-code-search");
     assert.deepEqual(errors, []);
     assert.equal(adapter.calls.find(call => call.sessionId === childId)?.model, "new-role");
@@ -173,34 +174,46 @@ test("Host restart restores the original root and continuable child with latest 
     assert.ok(system.includes(JSON.stringify(DSMM_ROLES.find(role => role.id === "dsmm-code-search")!.persona).slice(1, -1)), "the restored request delivers the current installed role resource");
     assert.equal(reads, 1, JSON.stringify(resumedChild.session.snapshotEvents().filter(event => event.type === "tool/result")));
     assert.match(JSON.stringify(resumedChild.session.snapshotEvents().filter(event => event.type === "assistant/message")), /Restored code search task complete/);
-    const schemas = resumedChild.ctx.tools.schemas(resumedChild).map(schema => schema.name);
+    const schemas = resumedChild.ctx.tools.getAll(resumedChild).map(schema => schema.name);
     assert.ok(schemas.includes("read")); assert.ok(!schemas.includes("write"));
-    for (const name of ["write", "pwsh"]) assert.equal((await resumedChild.ctx.tools.execute({ agent: resumedChild, name, arguments: name === "pwsh" ? { command: "echo counted", description: "Readonly counter probe" } : {}, callId: ToolCallId(`readonly-${name}`), signal: new AbortController().signal })).isError, true);
+    for (const name of ["write", "pwsh"]) assert.equal((await executeFixtureTool(resumedChild.ctx.tools, { agent: resumedChild, name, arguments: name === "pwsh" ? { command: "echo counted", description: "Readonly counter probe" } : {}, callId: ToolCallId(`readonly-${name}`), signal: new AbortController().signal })).isError, true);
     assert.equal(writes, 0);
     assert.ok(JSON.stringify(resumedChild.session.snapshotEvents()).includes("Read the original durable task"));
-    await b.subagents.drainChildren(resumedParent, [childId]);
-    await assert.rejects(b.ctx.dsmmNativeAdmission.guardExecution(resumedChild));
-    const sibling = await b.createAuxiliary("dsmm-code-search", undefined, "continuable", resumedParent);
-    await runFixtureTurn(sibling);
+    const previousAdmission = b.ctx.dsmmNativeAdmission;
+    await b.dispose();
+    await assert.rejects(previousAdmission.guardExecution(resumedChild));
+    const reopen = async () => {
+      const host = await nativeRoutingFixture(config, { ...options, adapter, reopenProfile: true });
+      b = host;
+      const resolved = await (host.ctx.get("sessionController") as SessionController).resolveAgent(parentId);
+      if ("error" in resolved) throw resolved.error;
+      return resolved.agent;
+    };
+    const nextParent = await reopen();
+    const sibling = await b.createAuxiliary("dsmm-code-search", undefined, "continuable", nextParent);
+    // Keep this activation resident across the edit. RC1 retires an idle local activation.
+    assert.equal(b.ctx.dsmmNativeAdmission.invocation(sibling)?.initialRoute.model, "new-role");
     const second = await store.read("chosen");
     await store.save({ id: "chosen", expectedRevision: second.revision, content: document("third-role") });
-    await b.subagents.sendMessage(resumedParent, childId, [{ type: "text", text: "Reactivate with newest config" }], { signal: new AbortController().signal });
+    await b.subagents.sendMessage(nextParent, childId, [{ type: "text", text: "Reactivate with newest config" }], { signal: new AbortController().signal });
     const third = b.agents.get(childId)!; await third.whenIdle();
     assert.notEqual(third, resumedChild);
     assert.equal(adapter.calls.filter(call => call.sessionId === childId).at(-1)?.model, "third-role");
     await runFixtureTurn(sibling);
     assert.equal(adapter.calls.filter(call => call.sessionId === sibling.id).at(-1)?.model, "new-role", "resident sibling does not hot-switch");
-    await b.subagents.drainChildren(resumedParent, [childId]);
+    await b.releaseAuxiliary(sibling);
+    await b.dispose();
+    const finalParent = await reopen();
     const thirdSaved = await store.read("chosen");
     await store.save({ id: "chosen", expectedRevision: thirdSaved.revision, content: JSON.stringify({ version: 1, id: "chosen", settings: { roles: { "dsmm-code-search": false } } }) });
-    await assert.rejects(b.subagents.sendMessage(resumedParent, childId, [{ type: "text", text: "Disabled role" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
+    await assert.rejects(b.subagents.sendMessage(finalParent, childId, [{ type: "text", text: "Disabled role" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
     assert.equal(b.agents.get(childId), undefined);
     const disabled = await store.read("chosen");
     await store.save({ id: "chosen", expectedRevision: disabled.revision, content: document("third-role") });
     const deployment = b.ctx.get("dsmmDeploymentConfig")!;
     const global = await deployment.readGlobal();
     await deployment.saveGlobal({ expectedRevision: global.revision, edits: [{ op: "set", path: ["modules", "deepwork", "enabled"], value: false }] }, () => {});
-    await assert.rejects(b.subagents.sendMessage(resumedParent, childId, [{ type: "text", text: "Disabled module" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
+    await assert.rejects(b.subagents.sendMessage(finalParent, childId, [{ type: "text", text: "Disabled module" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
     assert.equal(b.agents.get(childId), undefined);
     t.diagnostic(`original root ${parentId} and child ${childId}: old-role unavailable, new-role executed through DSMM owner`);
   } finally {
@@ -252,7 +265,7 @@ test("historical child identity reads ignore retired runtime fields but retain e
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("DSMM owner recovery prepares the fallback once before final capture", async () => {
+test("fixed-step owner with zero retries terminates on rate limit without dispatching another route", async () => {
   const route = { primary: { provider: "fixture", model: "limited" }, fallbackRoutes: [{ provider: "fixture", model: "fallback" }], strategy: "rate-limit-fallback" as const,
     rateLimit: { initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, maxRetries: 0, switchAfterRateLimits: 1, maxSwitches: 1 } };
   const f = await nativeRoutingFixture({ defaultActive: true, lsp: { enabled: false },
@@ -262,8 +275,8 @@ test("DSMM owner recovery prepares the fallback once before final capture", asyn
     f.adapter.rateLimitModels.add("limited");
     const child = await f.createAuxiliary("dsmm-code-search");
     await runFixtureTurn(child);
-    assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === child.id).map(call => call.model), ["limited", "fallback"]);
-    assert.equal(child.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
+    assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === child.id).map(call => call.model), ["limited"]);
+    assert.equal(child.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "error");
     const parent = await f.create(); await runFixtureTurn(parent);
     assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === parent.id).map(call => call.model), ["native-default"]);
     assert.equal(parent.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
@@ -279,7 +292,7 @@ test("native independent child composition cold-resumes with current role policy
       await ctx.agentPresets.register({ id: "dsmm-code-search", name: "Independent historical search", description: "Native own composition", plugins: [] });
       originalParent = await create({ agentPreset: "standard" });
       const run = await ctx.subagents.startActivation({ provider: "spawn", label: "Original independent task", delivery: "caller", signal: new AbortController().signal,
-        request: { parent: originalParent, agentPreset: "dsmm-code-search", agentOptions: { provider: "fixture", model: "independent-old" }, prompt: [{ type: "text", text: "Preserve independent native task" }] } });
+        parent: originalParent, agentPreset: "dsmm-code-search", agentOptions: { provider: "fixture", model: "independent-old" }, prompt: [{ type: "text", text: "Preserve independent native task" }] });
       originalChild = ctx.agents.get(run.childId)!;
       await originalChild.whenIdle(); await run.dispose(); await ctx.sessionPersistence.flush();
     }
@@ -306,8 +319,8 @@ test("native independent child composition cold-resumes with current role policy
     assert.notEqual(scopeParentOf(child), scopeParentOf(parent));
     assert.equal(child.ctx.get("agentPresets")!.composedPreset(child.ctx), "dsmm-code-search");
     assert.equal(f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)?.model, "independent-current");
-    assert.equal((await child.ctx.tools.execute({ agent: child, name: "write", arguments: {}, callId: ToolCallId("independent-denied"), signal: new AbortController().signal })).isError, true);
-    await f.subagents.drainChildren(parent, [child.id]);
+    assert.equal((await executeFixtureTool(child.ctx.tools, { agent: child, name: "write", arguments: {}, callId: ToolCallId("independent-denied"), signal: new AbortController().signal })).isError, true);
+    await f.subagents.drainDescendants([parent]);
   } finally { await f.dispose(); }
 });
 
@@ -329,9 +342,10 @@ test("a native fork root ignores inherited child descriptors but rejects its own
 test("cancelled cold admission rolls back and cannot authorize a retained object when its ID is restored", async t => {
   const f = await nativeRoutingFixture({ defaultActive: true, lsp: { enabled: false } }, { dsmmLlm: true, nativePermissionSettings: true });
   try {
-    const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
-    const child = await f.createAuxiliary("dsmm-code-search", undefined, "continuable", parent);
-    await runFixtureTurn(child); await f.releaseAuxiliary(child); await f.ctx.sessionPersistence.flush();
+    const originalParent = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const child = await f.createAuxiliary("dsmm-code-search", undefined, "continuable", originalParent);
+    await runFixtureTurn(child); await f.releaseAuxiliary(child);
+    const parent = await f.restartRoot(originalParent);
     const runtime = f.ctx.dsmmNativeAdmission.profiles;
     const original = runtime.prepareChild.bind(runtime);
     let enter!: () => void, finish!: () => void;
@@ -348,11 +362,17 @@ test("cancelled cold admission rolls back and cannot authorize a retained object
     assert.ok(rejectedAgent);
     assert.equal(f.agents.get(child.id), undefined); assert.equal(f.adapter.calls.length, calls);
     await assert.rejects(f.ctx.dsmmNativeAdmission.guardExecution(rejectedAgent as Agent));
+    const getProvider = f.subagents.getProvider.bind(f.subagents);
+    const unavailable = t.mock.method(f.subagents, "getProvider", (name: string) => name === "spawn" ? undefined : getProvider(name));
+    await assert.rejects(f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Missing local provider" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
+    assert.equal(f.agents.get(child.id), undefined);
+    assert.equal(f.adapter.calls.length, calls);
+    unavailable.mock.restore();
     await f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Valid activation" }], { signal: new AbortController().signal });
     const recovered = f.agents.get(child.id)!; await recovered.whenIdle();
     assert.notEqual(recovered, rejectedAgent); assert.ok(f.ctx.dsmmNativeAdmission.get(recovered));
     await assert.rejects(f.ctx.dsmmNativeAdmission.guardExecution(rejectedAgent as Agent));
-    await f.subagents.drainChildren(parent, [child.id]);
+    await f.subagents.drainDescendants([parent]);
   } finally { await f.dispose(); }
 });
 
@@ -371,7 +391,7 @@ test("cold child depth remains bounded by its resident parent's admitted ceiling
     await setDepth(3);
     const resumed = await f.resumeAuxiliary(child); await runFixtureTurn(resumed);
     await assert.rejects(f.createAuxiliary("dsmm-quick", undefined, "continuable", resumed));
-    assert.equal(f.ctx.dsmmNativeAdmission.assert(resumed).settings.subagents.maxDepth, 1);
+    assert.equal(f.ctx.dsmmNativeAdmission.policy.maximumDepth(resumed), 1);
   } finally { await f.dispose(); }
 });
 
@@ -396,6 +416,50 @@ for (const unavailable of [false, true]) test(`cold child retains its own accept
       ["configured", "max"], ["manual-current", "low"], ["manual-current", "low"], ["manual-current", "low"]
     ]);
     assert.equal(resumedAgain.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
+  } finally { await f.dispose(); }
+});
+
+for (const manual of [false, true]) test(`cold selection replaces an unavailable ${manual ? "manual" : "configured"} model without running the child`, async () => {
+  const f = await nativeRoutingFixture({ defaultActive: true, lsp: { enabled: false },
+    roleRouting: { "dsmm-code-search": { primary: { provider: "fixture", model: "configured" } } }
+  }, { dsmmLlm: true, nativePermissionSettings: true });
+  try {
+    const root = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const child = await f.createAuxiliary("dsmm-code-search", undefined, "continuable", root);
+    await runFixtureTurn(child); await f.releaseAuxiliary(child);
+    const parent = await f.restartRoot(root);
+    const signal = new AbortController().signal;
+    const user = { kind: "user" } as const;
+    const replacement = { provider: "fixture", model: "replacement", reasoningEffort: ReasoningEffortId("low") };
+    const calls = f.adapter.calls.length;
+    if (manual) await f.subagents.selectModel(child.id, { provider: "fixture", model: "manual" }, user, signal);
+    f.adapter.unavailableModels.add(manual ? "manual" : "configured");
+    f.adapter.unavailableModels.add("invalid");
+    await assert.rejects(f.subagents.selectModel(child.id, { provider: "fixture", model: "invalid" }, user, signal), { code: "UNKNOWN_MODEL" });
+    await assert.rejects(f.subagents.selectModel(child.id, replacement, { kind: "ancestor", agent: await f.create() }, signal), { code: "UNAUTHORIZED" });
+    await assert.rejects(f.subagents.selectModel(child.id, replacement, user, AbortSignal.abort()), { name: "AbortError" });
+
+    await f.subagents.sendMessage(parent, child.id, [{ type: "text", text: "Attempt unavailable route" }], { signal });
+    const rejected = f.agents.get(child.id)!;
+    await assert.rejects(f.ctx.dsmmNativeAdmission.guardExecution(rejected), { code: "UNKNOWN_MODEL" });
+    const read = await executeFixtureTool(rejected.ctx.tools, { agent: rejected, name: "read", callId: ToolCallId("unavailable-route"),
+      arguments: { file_path: import.meta.filename }, signal });
+    assert.equal(read.isError, true);
+    await rejected.whenIdle();
+    assert.equal(f.ctx.dsmmNativeAdmission.get(rejected), undefined);
+    await f.subagents.drainDescendants([parent]);
+    const restoredRoot = await f.restartRoot(parent);
+
+    assert.deepEqual(await f.subagents.selectModel(child.id, replacement, user, signal), replacement);
+    assert.equal(f.agents.get(child.id), undefined);
+    assert.equal(f.adapter.calls.length, calls);
+    await f.subagents.sendMessage(restoredRoot, child.id, [{ type: "text", text: "Continue with replacement" }], { signal });
+    const resumed = f.agents.get(child.id)!;
+    await resumed.whenIdle();
+    const first = f.adapter.calls.slice(calls).find(call => call.sessionId === child.id);
+    assert.equal(first?.model, replacement.model);
+    assert.equal(first?.reasoningEffort, replacement.reasoningEffort);
+    await f.subagents.drainDescendants([restoredRoot]);
   } finally { await f.dispose(); }
 });
 

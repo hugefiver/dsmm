@@ -1,12 +1,12 @@
 # DSMM compatibility and upgrade boundaries
 
-**DSMM supports DSH `>=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-rc.1 <0.3.0` and Node.js 22 or later.** Install DSMM into a DSH profile. The CLI's profile resolver supplies DSH, Cordis, Schemastery and Pi SDK modules from the running DSH installation. The release tarball declares no host SDK dependencies or peers, so package managers neither install them for DSMM nor keep the previous version's SDKs to satisfy DSMM peer references. A linked development checkout retains its host peer declarations.
+**DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`, and Node.js `^24.22.3 || >=26.13.1`.** The declared `engines.dsh` range is `>=0.3.0-rc.1`; the Host acceptance target and development SDK pin remain DSH `0.3.0-rc.1`. Install DSMM into a DSH profile. The CLI's profile resolver supplies DSH, Cordis, Schemastery and Pi SDK modules from the running DSH installation. The release tarball declares no host SDK dependencies or peers, so package managers neither install them for DSMM nor keep the previous version's SDKs to satisfy DSMM peer references. A linked development checkout retains its host peer declarations.
 
 When upgrading from DSMM 0.3.30 or earlier, let the profile package manager update the lockfile, restart DSH once and reopen the original conversation. Subsequent replacements between Cores that support resident root handoff can continue the same open root conversation without a Host restart; changes to other startup-only Host services may still require one. An explicitly installed or independently required profile-local DSH package can still shadow the host; review its owner before removing it. Do not force-enable an incompatible provider or change the native HTTP selection to work around a version mismatch.
 
 ## Supported integration
 
-Official AgentRegistry, SubagentRuntime and JSONL namespace plugins own execution and storage. Basic role delegation uses native activation results and cancellation. There is no DSMM Registry/Runtime owner to select, manual-runtime overlay to install or persistence companion to configure. Keep the native storage root, compression and unrelated Loader entries unchanged.
+DSH owns execution and storage through its native AgentRegistry, SubagentRuntime and JSONL or SQLite persistence service. Basic role delegation uses native activation results and cancellation. There is no DSMM Registry/Runtime owner to select, manual-runtime overlay to install or persistence companion to configure. Keep the native storage root, compression and unrelated Loader entries unchanged.
 
 Native Web surfaces are Plugins bundle configuration, Settings Profiles, the compact Conversation menu and delegation call views. CLI/headless use native deployment and tools; headless doesn't select Agent presets. TUI and Desktop retain their own carriers and exposed UI capabilities; Web controls aren't necessarily exposed in TUI.
 
@@ -30,9 +30,28 @@ Stores use separate CAS and atomic-write boundaries. Committed saves aren't roll
 
 ## Execution and recovery
 
-### DSH 0.2.2 Host differences
+### DSH 0.3.0-rc.1
 
-DSMM runs identically on 0.2.1 and 0.2.2 Hosts except where 0.2.2 changed public contracts. Runtime capability detection (`agent.model.select` presence, provider-constructor shape) routes each surface; version strings are never consulted.
+The Host fixes the model before each step. Configured fallback candidates can be selected during preflight; an in-step retry stays on the same route. Native subagent guidance follows the current allowed routes and the Host replaces or retires its prompt section as settings change.
+
+Native tools are checked against their exact execution definitions. A PTC program’s `run_code` entry does not grant its inner tools to a child. DSMM only transfers capabilities it can verify against the parent’s scoped bindings. Use the native tool registry for read-only roles that need direct filesystem access; DSMM does not grant arbitrary program execution to those roles.
+
+When a cold child’s previous model is unavailable, select a replacement through the native model picker. Saving the new selection does not run the child. Its next turn uses the new model subject to the current role and permission checks.
+
+### PTC delegation
+
+For a deployment that already uses PTC, replace the active `@deepseek-ai/dsh-tool-registry-ptc` entry in the parent’s scope with the following entry. Keep its existing configuration and PTC runtime, then restart the Host. Do not mount both registries in the same scope.
+
+```yaml
+- id: tool-registry-ptc
+  name: '@dsmm/dsmm/ptc'
+```
+
+This optional entry mounts the native PTC registry and lets DSMM check the parent’s scoped bindings when a child inherits tools. The child still needs its own tool and role permission. With the stock PTC entry DSMM cannot verify arbitrary native bindings, so a delegated Coding agent can be denied `read` even when its parent can call `tools.read`. Ordinary native deployments need no change.
+
+### Historical DSH 0.2.2 Host differences
+
+DSMM 0.3.x ran identically on 0.2.1 and 0.2.2 Hosts except where 0.2.2 changed public contracts. DSMM 0.4.0 targets DSH 0.3.0 and no longer promises 0.2.x compatibility; the notes below record the 0.2.x behavior differences. Runtime capability detection (`agent.model.select` presence, provider-constructor shape) routes each surface; version strings are never consulted.
 
 - **Model selection is fixed before step preparation.** A configured root can start on its profile primary. Applying another profile keeps the effective model, and a later native picker choice takes effect on the next step under either policy. A request that conflicts with its step's fixed provider/model/effort is rejected before dispatch, without scheduling another selection or dropping parameters. A picker change racing a running step can therefore produce a refusal; change models while idle for the next-turn boundary. Plugin metadata associates DSMM-written selections and child setup selections observed between native Session and Agent announcements with their exact events. These remain distinguishable on cold activation without treating setup as new manual intent. The records convey no authority, and same-value selections create no synthetic intent.
 - **Cross-route model fallback is unavailable on 0.2.2** (blocked): the request-error contract only allows same-selection retries, so `rate-limit-fallback` route switching degrades to a bounded same-route retry with a one-time diagnostic, and unavailable-route switching refuses outright. 0.2.1 behavior is unchanged. The native `dsh-llm-retry` extension coexists with DSMM's retry ownership.
@@ -72,6 +91,6 @@ Published **0.3.0 retains its rc.1 identity**, immutable tag, package, assets an
 
 ## Installation boundaries
 
-Evaluate an authorized built artifact in an isolated home/profile as in the [README](../README.md#use-a-local-artifact). Real Desktop/TUI/CLI plugin installation needs exact authorization and a DSH Host satisfying `>=0.2.1-rc.2 <0.3.0`; it doesn't authorize upgrading the Host, touching credentials/history or copying a Desktop profile into another carrier.
+Evaluate an authorized built artifact in an isolated home/profile as in the [README](../README.md#安装与升级). Real Desktop/TUI/CLI plugin installation needs exact authorization and a DSH Host in the declared `engines.dsh` range above; it doesn't authorize upgrading the Host, touching credentials/history or copying a Desktop profile into another carrier.
 
 Desktop plugin installation follows publication and uses the Desktop-owned carrier within that Host range; it doesn't authorize a Host upgrade. [Release controls](releasing.md) define publication and delivery. [Fake-IP fetch](web-fetch-fakeip.md) owns network details and limits; shell rejection remains unresolved. [Native permissions](native-permissions.md) defines approval scope.

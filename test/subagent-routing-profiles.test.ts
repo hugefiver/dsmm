@@ -3,8 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Context } from "@deepseek-ai/cordis";
+import SubagentModelSelectionConfig from "@deepseek-ai/dsh-tool-subagent/model-selection-settings";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
-import { Session, SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { createSession } from "./session-fixture.ts";
 import { DEFAULT_DSMM_SETTINGS, mergeConfigLayers, resolveConfig, validateSparseConfig } from "../src/settings.ts";
 import { parseProfileDocument } from "../src/profiles.ts";
 import { createDsmmStatusSnapshot } from "../src/status.ts";
@@ -67,7 +70,7 @@ test("nativeModelRouting settings default false, merge sparsely, and stay exclud
   const resolved = resolveConfig(merged);
   assert.deepEqual(resolved.subagents.nativeModelRouting, { enabled: true, orchestratorEnabled: true, encourageSubagent: true });
 
-  const statusSession = Session.create(SessionId("ses-status-check"));
+  const statusSession = createSession(SessionId("ses-status-check"));
   const status = createDsmmStatusSnapshot({
     agent: { session: statusSession } as unknown as DshAgent,
     settings: resolved,
@@ -151,7 +154,9 @@ test("subagent routing aliases resolve effort overrides, reject invalid referenc
   assert.deepEqual(resolveRoutingRouteEntry(parsed.categories.explore.chain[0], parsed.aliases), {
     provider: "p1", model: "m-fast", reasoningEffort: "medium",
   });
-  assert.deepEqual(resolveRoutingRouteEntry(parsed.categories.explore.difficulties!.high!, parsed.aliases), {
+  const high = parsed.categories.explore.difficulties?.high;
+  assert.ok(high?.alias === "strong");
+  assert.deepEqual(resolveRoutingRouteEntry(high, parsed.aliases), {
     provider: "p1", model: "m-smart", reasoningEffort: "high",
   });
 
@@ -255,18 +260,21 @@ test("SubagentRoutingProfileStore stores profiles separately from Deepwork profi
   }
 });
 
-test("buildSubagentRoutingGuidance filters against DSH allowedModels, respects first-policy-wins, and gates orchestrator/roles", () => {
-  const session = Session.create(SessionId("ses-routing-policy"));
-  session.append("subagent/model-selection-policy", { allowedModels: [{ provider: "p1", model: "m-fast" }, { provider: "p1", model: "m-smart" }] });
-  session.append("subagent/model-selection-policy", { allowedModels: [{ provider: "p2", model: "later-ignored" }] });
-  const allowed = readSessionAllowedSubagentModels(undefined, session as never);
-  assert.deepEqual(allowed, [{ provider: "p1", model: "m-fast" }, { provider: "p1", model: "m-smart" }]);
-
-  // Malformed/empty first policy wins (must not fall through to second record)
-  const badFirst = Session.create(SessionId("ses-routing-empty-first"));
-  badFirst.append("subagent/model-selection-policy", { allowedModels: [] });
-  badFirst.append("subagent/model-selection-policy", { allowedModels: [{ provider: "p1", model: "m-fast" }] });
-  assert.equal(readSessionAllowedSubagentModels(undefined, badFirst as never), undefined);
+test("buildSubagentRoutingGuidance filters current DSH allowedRoutes without restoring historical grants and gates orchestrator/roles", async t => {
+  const session = createSession(SessionId("ses-routing-policy"));
+  session.append("subagent/model-selection-policy", { allowedModels: [{ provider: "historical", model: "not-restored" }] });
+  const host = new Context();
+  t.after(() => host.fiber.dispose());
+  const allowedModels = [{ provider: "p1", model: "m-fast" }, { provider: "p1", model: "m-smart" }];
+  const selection = host.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels });
+  await selection.await();
+  const allowed = readSessionAllowedSubagentModels(host, session);
+  assert.deepEqual(allowed, allowedModels);
+  await selection.update({ enabled: true, allowedModels: [] });
+  assert.throws(() => readSessionAllowedSubagentModels(host, session), { code: "INVALID_MODEL_SELECTION_SETTINGS" });
+  await selection.update({ enabled: false, allowedModels });
+  assert.equal(readSessionAllowedSubagentModels(host, session), undefined);
+  assert.equal(readSessionAllowedSubagentModels(undefined, session), undefined);
 
   const profile = createStarterSubagentRoutingProfile("p", "Team Routing");
   profile.categories = {
@@ -310,7 +318,9 @@ test("buildSubagentRoutingGuidance filters against DSH allowedModels, respects f
 
   // Disabled / missing allowedModels / missing native tool / non-orchestrator role -> empty
   assert.equal(buildSubagentRoutingGuidance({ settings: DEFAULT_DSMM_SETTINGS, profile, role: undefined, tools: [NATIVE_SUBAGENT_TOOL], allowedModels: allowed }), "");
-  assert.equal(buildSubagentRoutingGuidance({ settings: enabledSettings, profile, role: undefined, tools: [NATIVE_SUBAGENT_TOOL], allowedModels: undefined }), "");
+  for (const unavailable of [undefined, []]) {
+    assert.equal(buildSubagentRoutingGuidance({ settings: enabledSettings, profile, role: undefined, tools: [NATIVE_SUBAGENT_TOOL], allowedModels: unavailable }), "");
+  }
   assert.equal(buildSubagentRoutingGuidance({ settings: enabledSettings, profile, role: undefined, tools: [DSMM_ROLE_ROUTE_TOOL], allowedModels: allowed }), "");
   assert.equal(buildSubagentRoutingGuidance({ settings: enabledSettings, profile, role: "dsmm-reviewer", tools: [NATIVE_SUBAGENT_TOOL], allowedModels: allowed }), "");
   assert.equal(buildSubagentRoutingGuidance({ settings: enabledSettings, profile, role: "dsmm-orchestrator", tools: [NATIVE_SUBAGENT_TOOL], allowedModels: allowed }), "");
@@ -386,7 +396,7 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
     const inventory = await runtime.describe();
     await runtime.select({ id: "a", expectedRevision: inventory.profiles.find(profile => profile.id === "a")!.revision!, expectedSelectionRevision: inventory.selectionRevision });
 
-    const session = Session.create(SessionId("ses-routing-session"));
+    const session = createSession(SessionId("ses-routing-session"));
     const agent = { id: "ses-routing-session", session, status: "idle" } as unknown as DshAgent;
     runtime.captureForAgent(agent);
     const globalOff = resolveConfig({ subagents: { nativeModelRouting: { enabled: false } } });
@@ -413,7 +423,7 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
       sessionId: agent.id!, enabled: false, expectedRevision: enabled.revision,
     }, globalOff), /changed|conflict/i);
 
-    const child = { id: "child-session", session: Session.create(SessionId("child-session")), status: "idle" } as unknown as DshAgent;
+    const child = { id: "child-session", session: createSession(SessionId("child-session")), status: "idle" } as unknown as DshAgent;
     assert.equal(runtime.captureForAgent(child, agent).selectedId, "b");
     assert.equal(runtime.sessionState(child).enabledOverride, true);
 

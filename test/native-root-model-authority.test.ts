@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { installModelSelection } from "@deepseek-ai/dsh-agent";
-import type { ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 import { LlmError, ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
@@ -45,7 +44,7 @@ test("accepted model intent never replays over a root's later native assembled s
     const original = await fixture.create({}, picked);
     original.session.append("model/selection", { ...configured, reasoningEffort: ReasoningEffortId(configured.reasoningEffort) });
     await runFixtureTurn(original);
-    picked.current = selection().current;
+    original.model.select(selection().current!);
     await runFixtureTurn(original);
     assert.deepEqual(headerRoutes(original).at(-1), native, "DSMM must not replay the older accepted event over native downstream");
     assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [configured.model, native.model]);
@@ -102,25 +101,26 @@ test("initial root UNKNOWN_MODEL never authorizes an automatic profile or global
   } finally { await fixture.dispose(); }
 });
 
-test("root pending retry preserves the exact downstream native request configuration", async () => {
+test("root pending retry rejects downstream effort changes to the fixed native selection", async () => {
   const fixture = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-orchestrator": {
     primary: configured, rateLimit: { maxRetries: 1, initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0 }
   } } });
   try {
     let requests = 0;
-    const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, undefined, { setup(agentCtx) {
+    const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection(), { setup(agentCtx) {
       agentCtx.on("agent/request", async (_frame, next) => {
         const downstream = await next();
         return ++requests === 2 ? { ...downstream, reasoningEffort: ReasoningEffortId("high") } : downstream;
       });
-      installModelSelection(agentCtx, selection());
     } });
     fixture.adapter.beforeStream = async () => {
       if (fixture.adapter.calls.length === 1) throw new LlmError("root native retry before newer assembly", "RATE_LIMIT", { status: 429 });
     };
     await runFixtureTurn(agent);
-    assert.deepEqual(fixture.adapter.calls.map(({ reasoningEffort }) => reasoningEffort), ["low", "high"]);
-    assert.deepEqual(headerRoutes(agent), [native, { ...native, reasoningEffort: "high" }]);
+    assert.equal(requests, 2);
+    assert.deepEqual(fixture.adapter.calls.map(({ reasoningEffort }) => reasoningEffort), ["low"]);
+    assert.deepEqual(headerRoutes(agent), [native]);
+    assert.ok(agent.session.snapshotEvents().some(event => event.type === "turn/end" && event.data.reason.kind === "error"));
     assert.equal(agent.session.snapshotEvents().some((event) => event.type === "model/selection"), false);
   } finally { await fixture.dispose(); }
 });

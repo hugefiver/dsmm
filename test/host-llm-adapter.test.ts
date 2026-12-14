@@ -289,7 +289,8 @@ test("native preparation and the public Pi-AI payload seam preserve complete cal
       models: [{ ...catalog, api: "openai-completions", baseUrl: endpoint }] });
     const native = new PiAiAdapter({ auth: options.auth, resolveApiKey: async () => "fictional-loopback-key",
       profiles: () => new Map([["openai", { provider: "openai", displayName: "isolated catalog", api: "openai-completions", baseURL: endpoint, piProvider,
-        streamIdleTimeoutMs: 1000, maxRequestImageBytes: 20 * 1024 * 1024, requestImagePixelBudget: 1_000_000, requestImageMaxBytes: 1_000_000,
+        streamIdleTimeoutMs: 1000, maxRequestImageBytes: 20 * 1024 * 1024, maxRequestImages: 50, imageOffloadCountQuantum: 10,
+        requestImagePixelBudget: 1_000_000, requestImageBudgetCount: 15, maxImageBytes: 1_000_000,
         retryPolicy: resolveRetryPolicy({ mode: "normal", maxRetries: 0 }, "test.catalog"), modelErrors: new Map(), configuredMaxTokens: new Map() }]]) });
     ctx.llm.registerAdapter(["openai"], native);
     const life = new AbortController();

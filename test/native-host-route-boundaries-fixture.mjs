@@ -109,7 +109,6 @@ export async function configure(f, { settings = {}, reasoning = false, owner = "
     compat: { maxTokensField: "max_tokens", ...(reasoning ? { supportsReasoningEffort: true } : {}) },
     retryPolicy: { mode: "normal", maxRetries: 0 }, ...(reasoning ? { reasoning: "medium" } : {}) };
   const patch = [
-    { insert: [{ id: "agent-presets", name: "@deepseek-ai/dsh-agent-preset-registry", config: { default: "dsmm-orchestrator" } }] },
     { id: "session-title-llm", disabled: true },
     { id: "approval", config: { policy: "never" } },
     { id: "agent-default-model", config: { provider: "local", model: "native-model" } },

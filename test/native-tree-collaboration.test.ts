@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { pluginRecordOf } from "@deepseek-ai/dsh-session-store";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { test } from "node:test";
 import { writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -28,7 +30,7 @@ async function child(parent: Agent, role: "dsmm-deep" | "dsmm-coding" | "dsmm-co
   assert.ok(!result.isError && typeof result.value === "object" && result.value !== null && "subagentId" in result.value);
   const id = result.value.subagentId;
   assert.equal(typeof id, "string");
-  const agent = parent.ctx.agents.get(String(id));
+  const agent = parent.ctx.agents.get(SessionId(String(id)));
   assert.ok(agent);
   return agent;
 }
@@ -101,7 +103,7 @@ test("cold target ceilings propagate through newly delegated parameterized desce
     const allowed = await invoke(b, "dsmm_role", { role: "dsmm-doc-search", description: "Inside original targets", prompt: "Read allowed evidence", run_in_background: true });
     assert.ok(!allowed.isError, JSON.stringify(allowed));
     assert.ok(typeof allowed.value === "object" && allowed.value !== null && "subagentId" in allowed.value);
-    const c = f.agents.get(String(allowed.value.subagentId)); assert.ok(c);
+    const c = f.agents.get(SessionId(String(allowed.value.subagentId))); assert.ok(c);
     assert.equal(f.ctx.dsmmNativeAdmission.invocation(c)?.target, "dsmm-doc-search");
   } finally { release(); await reopened?.dispose(); await f.dispose(); }
 });
@@ -223,7 +225,7 @@ test("native tree siblings message with actual identity; interruption requires a
 
 test("native cold grandchild keeps its ID and ceilings without recreating its creator", { skip: !treeHost, timeout: 20000 }, async () => {
   const f = await nativeRoutingFixture({ subagents: { maxDepth: 2, enableRunInBackground: true } }, { persistence: true, nativeControls: true });
-  const release = holdChildRequests(f);
+  let release = holdChildRequests(f);
   let reopened: AgentHandle | undefined;
   try {
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
@@ -239,14 +241,16 @@ test("native cold grandchild keeps its ID and ceilings without recreating its cr
     assert.equal(captured.rootId, root.id);
     assert.equal(captured.allow?.includes("web_search"), false);
     assert.equal(captured.maxDepth, 2);
-    assert.equal(b.session.snapshotEvents().findIndex(event => event.type === "plugin:dsmm/delegation-ceiling")
-      < b.session.snapshotEvents().findIndex(event => event.type === "request/header"), true, JSON.stringify(b.session.snapshotEvents().map(event => ({ type: event.type, ...event.type === "turn/end" ? { data: event.data } : {} }))));
+    const ceilingIndex = b.session.snapshotEvents().findIndex(event => pluginRecordOf(event)?.type === "plugin:dsmm/delegation-ceiling");
+    assert.equal(ceilingIndex >= 0 && ceilingIndex < b.session.snapshotEvents().findIndex(event => event.type === "request/header"), true, JSON.stringify(b.session.snapshotEvents().map(event => ({ type: event.type, ...event.type === "turn/end" ? { data: event.data } : {} }))));
     await root.whenIdle();
     await f.disposeAgent(root);
     assert.equal(f.agents.get(b.id), undefined);
     await f.ctx.sessionPersistence.flush();
     reopened = await f.agents.resume({ resumeSessionId: root.id, agentOptions: { ...root.options },
       setup: async (ctx, agent) => { await f.ctx.agentPresets.mount(ctx, agent.session.header.agentPreset); } });
+    release = holdChildRequests(f);
+    const before = f.adapter.calls.filter(call => call.sessionId === b.id).length;
     const delivered = await invoke(reopened.agent, "send_message", { agent: b.id, message: "cold continuation" });
     assert.equal(delivered.isError, false, JSON.stringify(delivered));
     const resumed = f.agents.get(b.id);
@@ -256,8 +260,7 @@ test("native cold grandchild keeps its ID and ceilings without recreating its cr
     assert.equal(f.agents.get(a.id), undefined);
     assert.equal(delegationDepthOf(resumed), 2);
     assert.deepEqual(readDelegationCeiling(resumed.session), captured);
-    await runFixtureTurn(resumed);
-    assert.ok(f.adapter.calls.some(call => call.sessionId === resumed.id));
+    await f.ctx.dsmmNativeAdmission.ensure(resumed);
     assert.equal((await invoke(resumed, "web_search", { query: "must remain denied" })).isError, true);
     assert.ok(resumed.ctx.tools.get("dsmm_code_search", resumed));
     const deeper = await invoke(resumed, "dsmm_code_search", { description: "Over captured depth", prompt: "Must refuse" });
@@ -266,5 +269,7 @@ test("native cold grandchild keeps its ID and ceilings without recreating its cr
     assert.doesNotThrow(() => f.ctx.dsmmNativeAdmission.policy.assertDelegation(resumed, "dsmm-code-search"));
     assert.equal(f.agents.get(a.id), undefined);
     assert.equal((await invoke(resumed, "list_agents")).isError, false);
+    release(); await resumed.whenIdle();
+    assert.equal(f.adapter.calls.filter(call => call.sessionId === resumed.id).length, before + 1);
   } finally { release(); await reopened?.dispose(); await f.dispose(); }
 });

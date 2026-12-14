@@ -128,8 +128,8 @@ for (const tool of ["status", ""]) test(tool
       ctx.loader.builtins["lsp-test-realm"] = { default: { async apply(scope: Context) {
         const realm = scope.isolate("tools").isolate("systemPrompt");
         await realm.plugin(SystemPrompt, {}).await();
-        await realm.plugin(ToolRuntime, {}).await();
-        if ("setExecutor" in ToolRuntime.prototype) await realm.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-tool-executor-native")).await();
+        await realm.plugin(ToolRuntime).await();
+        await realm.plugin(await nativeFixturePlugin("@deepseek-ai/dsh-tool-registry-native")).await();
       } } };
       await ctx.agentPresets.register({ id: "lsp-isolated", name: "Isolated tools", description: "Own native tool registry",
         plugins: [{ name: "cordis:lsp-test-realm" }] });
@@ -167,7 +167,7 @@ for (const tool of ["status", ""]) test(tool
     if (tool) {
       assert.ok(realm && resident);
       assert.equal(realm.get(managed, resident), undefined);
-      assert.ok(!realm.schemas(resident).some(schema => schema.name === managed));
+      assert.ok(!realm.getAll(resident).some(schema => schema.name === managed));
       assert.equal((await executeFixtureTool(realm, { name: managed, agent: resident, arguments: {}, callId: ToolCallId("resident-off"), signal: AbortSignal.timeout(5_000) })).isError, true);
       assert.equal(realm.get(foreign, resident), undefined);
       await f.toggle(true);

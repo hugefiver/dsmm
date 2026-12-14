@@ -18,7 +18,7 @@ A captured read-only child is restricted by the admitted read-tool allowlist; mu
 
 Actual DSH manual approval is final for the same call and approved scope. Older DSMM rules, a changed permission revision or epoch, and DSMM internal gates don't veto it afterward. A pending native approval isn't canceled merely because a permission source changes.
 
-A native once grant applies only to its actual call and scope. It doesn't change standing session permissions, authorize later calls or turn a narrower approval into full access. Model-supplied arguments aren't approval; a matching simple allowlist entry selects an automatic answer for the current native request, not a reusable grant. Native policy `never` refuses before the rc2 answerer and cannot be overridden by it. Caller/native cancellation remains effective, and the original tool or OS can still fail. Permission to execute isn't a command-success guarantee.
+A native once grant applies only to its actual call and scope. It doesn't change standing session permissions, authorize later calls or turn a narrower approval into full access. Model-supplied arguments aren't approval; a matching simple allowlist entry selects an automatic answer for the current native request, not a reusable grant. Native policy `never` refuses before DSMM can answer the request. Caller/native cancellation remains effective, and the original tool or OS can still fail. Permission to execute isn't a command-success guarantee.
 
 DSMM remembers only its approved Git action rules, exact explicit shell ask rules and object-form native command ask rules after the native service returns final `allowed-once` with the invocation/lifecycle bindings intact. Matching later calls from that exact live Agent may omit the satisfied DSMM ask contribution, but never reuse the native once target or automatically answer a new native escalation. All applicable DSMM asks must be satisfied; explicit deny, independent native/third-party ask or deny, cancellation and `approval.policy=never` still apply. Rule/source changes invalidate future memory without canceling an already pending native request. No memory passes to children, restored/recreated Agents or another registration; nothing is persisted as recoverable approval.
 
@@ -103,6 +103,10 @@ Use this option only on a Host that supplies it; DSH `0.2.1-rc.2` has no DSMM re
 DSMM's bundle enables native `fs-observation-policy`. Existing-file updates, deletes and moves require the native observation/version checks; a later profile override that disables this plugin removes that protection. Patch preflight reads do not grant the model an observation record.
 
 The native engine preflights the patch before committing. A syntax, hunk or observation preflight failure leaves files unchanged. Commit is sequential and can partially succeed when a later operation fails or is canceled; a move can write its destination before failing to delete its source. Inspect the returned per-operation results before continuing. Sandbox enforcement remains the responsibility of the effective filesystem provider; neither enabling the tool nor successful preflight grants an outside write.
+
+### Native multi-file patches on DSH 0.3.0
+
+On DSH 0.3.0, native `apply_patch` follows the `edit` setting when the composition leaves `tool-fs.config.applyPatch` unset; an explicit `applyPatch` value is still honored. Read-only roles hide and refuse `apply_patch`. DSMM's plan guard rejects `apply_patch` batches touching `docs/superpowers/plans/*.md` or `.omo/plans/*.md` before execution and requires a complete document `write` instead; a refused protected batch changes no file, and ordinary patches keep native observation, conflict, sandbox and sequential-commit semantics. 0.4.0 acceptance on this Host is pending.
 
 ### Workspace and system-temp modifications
 

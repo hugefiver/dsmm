@@ -73,7 +73,9 @@ await test("native dispatcher Goal in the isolated Host", {
           assert.equal(lastToolResult(body)?.tool_call_id, "child-goal-mutation");
           return sse(res, body, { content: "goal-fixture-child-complete" });
         }
-        if (body.messages.some(row => row.role === "user" && row.content === "goal-fixture:independent-root")) {
+        const marker = "goal-fixture:independent-root";
+        if (body.messages.some(({ role, content }) => role === "user" && (content === marker ||
+          Array.isArray(content) && content.some(block => block.type === "text" && block.text === marker)))) {
           if (++otherRootStep === 1) return toolCall(res, body, "get_goal", {});
           assert.deepEqual(JSON.parse(lastToolResult(body).content), { goal: null });
           return complete(body, res);

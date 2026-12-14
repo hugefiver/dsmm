@@ -92,7 +92,7 @@ test("Session profile menu applies B and baseline through the controller and dis
     const selections: SessionProfileSelectRequest[] = [];
     let selectedId: string | null = "a", capability = true, readFailure = false;
     const session = (): SessionProfileSnapshot => {
-      const selection = { selectedId, appliedRevision: selectedId === null ? null : revision, sourceRevision: selectedId === null ? null : revision, selectionRevision: revision };
+      const selection = { selectedId, appliedRevision: selectedId === null ? null : revision, sourceRevision: selectedId === null ? undefined : revision, selectionRevision: revision };
       return { sessionId: "stopped-session", selection, admittedSelection: selection,
         globalDefault: { selectedId: "a", appliedRevision: revision, selectionRevision: revision },
         scope: selectedId === null ? "deployment-baseline" : "session-override", admissionEpoch: `epoch-${selections.length}`,

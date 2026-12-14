@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { Context, getTraceable } from "@deepseek-ai/cordis";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { createScope, scopeOf, scopeParentOf } from "@deepseek-ai/dsh-scope";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
 import type { DshAgent as PackageDshAgent, DshContext, DshSkillCandidate, DshSkillProvider, DshSkillRegistry } from "../lib/dsh-types.js";
@@ -15,10 +17,10 @@ import { registerSafetyGuards } from "../lib/guards.js";
 import { resolveManagedPresetRoot } from "../lib/preset-materializer.js";
 import { DSMM_ROLE_IDS, DSMM_ROLES } from "../lib/roles.js";
 import { buildRoleIdentity } from "../lib/prompt-content.js";
-import { resolveConfig } from "../lib/settings.js";
+import { resolveConfig, type DsmmPluginConfig } from "../lib/settings.js";
 import { DSMM_SKILL_NAMES, bundledSkillMetadata, readBundledSkill, registerBundledSkills } from "../lib/skills.js";
 import { DeepworkModeController } from "../lib/state.js";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 type DshAgent = Omit<PackageDshAgent, "ctx">;
 
@@ -87,7 +89,7 @@ test("admission injects configured locale and one legal role identity without a 
     assert.equal(prompt.split(identity).length - 1, 1);
     assert.equal(prompt.split("<dsmm-visible-output-language>").length - 1, 1);
     assert.match(prompt, /"capturedLocale":"zh-Hans"/u);
-    assert.equal(agent.ctx.tools.schemas(agent).some(schema => schema.name.startsWith("dsmm_")), false);
+    assert.equal(agent.ctx.tools.getAll(agent).some(schema => schema.name.startsWith("dsmm_")), false);
     await runFixtureTurn(agent);
     const system = JSON.stringify(f.adapter.calls.at(-1)?.messages.filter(message => message.role === "system"));
     assert.match(system, /capturedLocale\\":\\"zh-Hans/u);
@@ -112,16 +114,19 @@ test("ordinary Deepwork adds language guidance while preserving native model ide
     };
     const request = async (target = agent) => {
       await runFixtureTurn(target);
-      return JSON.stringify(f.adapter.calls.filter(call => call.sessionId === target.id).at(-1)!.messages.filter(message => message.role === "system").map(message => message.content));
+      const sections = f.adapter.calls.filter(call => call.sessionId === target.id).at(-1)!.messages
+        .filter(message => message.role === "system").map(message => message.content);
+      return { latest: JSON.stringify(sections.at(-1)), history: JSON.stringify(sections) };
     };
-    const original = await request();
+    const { history: original } = await request();
     assert.ok(original.includes("powered by the native-default model"));
     assert.equal(original.includes("<dsmm-locale-guidance>"), false);
     for (const active of [true, false, true]) {
       await mode(active);
-      const system = await request();
-      assert.equal(system.includes("powered by the native-default model"), !active);
-      assert.equal(system.includes("<dsmm-deepwork-mode>"), active);
+      // RC1 keeps prior prompts and appends only changed sections on mode switches.
+      const { latest, history: system } = await request();
+      assert.equal(latest.includes("powered by the native-default model"), !active);
+      assert.equal(latest.includes("<dsmm-deepwork-mode>"), active);
       assert.match(system, /capturedLocale\\":\\"zh-Hans/u);
       assert.ok(system.includes("Keep the project's API conventions."));
       assert.ok(system.includes("Retain the deployment suffix."));
@@ -130,9 +135,9 @@ test("ordinary Deepwork adds language guidance while preserving native model ide
       assert.equal(assembly.sections.find(section => section.name === "deployment:persona-prefix")?.text,
         active ? "Keep the project's API conventions." : prefix);
     }
-    assert.equal(await request(foreign), original);
+    assert.equal((await request(foreign)).history, original);
     await f.disposeAgent(agent);
-    assert.equal(await request(foreign), original);
+    assert.equal((await request(foreign)).history, original);
   } finally { await f.dispose(); }
 });
 
@@ -145,7 +150,7 @@ test("ordinary mode-off with unset locale falls back without an empty DSMM block
     assert.equal(system.includes("<dsmm-visible-output-language>"), false);
     for (const role of DSMM_ROLES) assert.equal(system.includes(buildRoleIdentity(role)), false, role.id);
     assert.equal(system.includes("DEEPWORK MODE ENABLED!"), false);
-    assert.equal(agent.ctx.tools.schemas(agent).some(schema => schema.name.startsWith("dsmm_")), false);
+    assert.equal(agent.ctx.tools.getAll(agent).some(schema => schema.name.startsWith("dsmm_")), false);
     assert.deepEqual(await f.ctx.skills.list({ scope: agent }), []);
   } finally { await f.dispose(); }
 });
@@ -213,7 +218,7 @@ test("role persona and configured locale survive while durable explicit off wins
     const writeArgs = { file_path: sentinel, content: "native authorized write control\n" };
     assert.equal(existsSync(sentinel), false);
     assert.ok(tools.get("write", agent), "off keeps the write-capable role composition");
-    const allowed = await tools.execute({ callId: ToolCallId("role-off-write"), name: "write", arguments: writeArgs, agent, signal: new AbortController().signal });
+    const allowed = await executeFixtureTool(tools, { callId: ToolCallId("role-off-write"), name: "write", arguments: writeArgs, agent, signal: new AbortController().signal });
     assert.equal(allowed.isError, false, "off only removes the common workflow, never the admitted role composition");
     assert.equal(readFileSync(sentinel, "utf8"), writeArgs.content);
   } finally { await f.dispose(); }
@@ -265,14 +270,14 @@ test("native skill tool consumes metadata catalog and loads a body only at invoc
     const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: agent }));
     assert.doesNotMatch(prompt, /# Brainstorming|<dsmm-skill/);
     await runFixtureTurn(agent); assert.equal(f.reads(), 0, "native catalog assembly never loads skill bodies");
-    const result = await f.tools.execute({ callId: ToolCallId("native-skill-load"), name: "skill", arguments: { name: "brainstorming" }, agent, signal: new AbortController().signal });
+    const result = await executeFixtureTool(f.tools, { callId: ToolCallId("native-skill-load"), name: "skill", arguments: { name: "brainstorming" }, agent, signal: new AbortController().signal });
     assert.equal(result.isError, false);
     assert.equal(f.reads(), 1, "invocation loads the selected skill body only");
     const registration = await f.ctx.skills.get("brainstorming", f.view); assert.ok(registration);
     assert.deepEqual(result.value, { name: registration.name, provider: registration.provider, resourceBase: registration.resourceBase, content: registration.content });
     assert.ok(result.content.some((block) => block.type === "text" && block.text.includes('<skill_content name="brainstorming">')));
     for (const name of ["debugging", "ast-grep", "coding-agent-sessions"] as const) {
-      const loaded = await f.tools.execute({ callId: ToolCallId(`native-skill-load-${name}`), name: "skill", arguments: { name }, agent, signal: new AbortController().signal });
+      const loaded = await executeFixtureTool(f.tools, { callId: ToolCallId(`native-skill-load-${name}`), name: "skill", arguments: { name }, agent, signal: new AbortController().signal });
       assert.equal(loaded.isError, false, name);
       const registration = await f.ctx.skills.get(name, { scope: agent });
       assert.equal(registration?.resourceBase?.kind, "directory");
@@ -419,7 +424,7 @@ test(`${bundledSkill} preset-layer cwd-specific winner affects only its session;
       assert.equal((await f.ctx.skills.list(view(a))).find((skill) => skill.name === name)?.provider, value ? "preset-project" : "dsmm");
       assert.equal((await f.ctx.skills.list(view(b))).find((skill) => skill.name === name)?.provider, "dsmm");
     }
-    const denied = await f.tools.execute({ callId: ToolCallId("disabled-project"), name: "skill", arguments: { name }, agent: a, signal: new AbortController().signal });
+    const denied = await executeFixtureTool(f.tools, { callId: ToolCallId("disabled-project"), name: "skill", arguments: { name }, agent: a, signal: new AbortController().signal });
     assert.equal(denied.isError, true); assert.equal(denied.value, undefined);
     assert.doesNotMatch(JSON.stringify(denied.content), /FORBIDDEN_PROJECT_BODY/u);
     const runtime = f.ctx.get("dsmmProfileRuntime")!;
@@ -435,16 +440,16 @@ test("native Loader desired updates preserve admissions while owner retirement r
   const roles = { ...noRoles, "dsmm-orchestrator": true };
   const f = await nativeRoutingFixture({ roles }, { nativePresets: true, spawn: false, managedRuntime: true });
   try {
-    assert.ok(f.dsmmEntryId); assert.equal((f.deploymentConfig() as { defaultActive: { get(): unknown } }).defaultActive.get(), undefined);
+    assert.ok(f.dsmmEntryId); assert.equal((f.deploymentConfig() as DsmmPluginConfig).defaultActive, undefined);
     await f.reloadDeployment({ roles, defaultActive: true, promptOrder: 73 });
-    assert.equal((f.deploymentConfig() as { promptOrder: { get(): unknown } }).promptOrder.get(), 73);
+    assert.equal((f.deploymentConfig() as DsmmPluginConfig).promptOrder, 73);
     const a = await f.create({ agentPreset: "standard" });
     const runtime = f.ctx.get("dsmmProfileRuntime") as import("../lib/profile-runtime.js").DsmmProfileRuntime;
     const before = await runtime.getSession(adapterAgent(a));
     const barrier = gate(), busy = a.runMaintenance(() => barrier.promise);
     try {
       await f.saveDeployment({ roles, defaultActive: false, promptOrder: 74 });
-      assert.equal((f.deploymentConfig() as { promptOrder: { get(): unknown } }).promptOrder.get(), 74);
+      assert.equal((f.deploymentConfig() as DsmmPluginConfig).promptOrder, 74);
       assert.equal(f.agents.get(a.id), a, "desired saves retain the admitted native Agent");
       assert.equal(runtime.getSettings(adapterAgent(a)).defaultActive, true);
       assert.equal((await runtime.getSession(adapterAgent(a))).admissionEpoch, before.admissionEpoch);
@@ -453,7 +458,7 @@ test("native Loader desired updates preserve admissions while owner retirement r
     await f.reloadDeployment({ roles, defaultActive: false });
     assert.equal(runtime.admission(adapterAgent(a)).epoch, before.admissionEpoch);
     await f.dsmmFiber.dispose();
-    const denied = await a.ctx.tools.execute({ agent: a, name: "read", arguments: {}, callId: ToolCallId("retired-remount-read"), signal: new AbortController().signal });
+    const denied = await executeFixtureTool(a.ctx.tools, { agent: a, name: "read", arguments: {}, callId: ToolCallId("retired-remount-read"), signal: new AbortController().signal });
     assert.equal(denied.isError, true);
   } finally { await f.dispose(); }
 });
@@ -560,16 +565,19 @@ test("registration abort cancels ancestor discovery; repeated same-scope mounts 
 test("native ToolRuntime still denies Git writes and truncates rendering without mutating canonical values", async () => {
   const ctx = new Context();
   try {
-    await ctx.plugin(SystemPrompt, {}).await(); await ctx.plugin(ToolRuntime, { mode: "native" }).await();
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
+    await ctx.plugin(SystemPrompt, {}).await(); await ctx.plugin(ToolRuntime).await();
+    await ctx.plugin(await import("@deepseek-ai/dsh-tool-registry-native")).await();
     const settings = resolveConfig({ guards: { scope: "always", gitWriteGuard: "deny", toolOutputTruncation: { maxInlineBytes: 90 } } });
     // This pre-existing guard adapter is outside A's native prompt/skill seam.
     registerSafetyGuards(ctx as unknown as DshContext, new DeepworkModeController({}), () => settings);
     let calls = 0; const value = "x".repeat(300);
     ctx.tools.register({ name: "bash", description: "Never runs a shell", parameters: { command: { type: "string", required: true } }, output: { schema: { type: "string" }, render: (_args, result) => [{ type: "text", text: String(result) }] }, async execute() { calls++; return value; } });
     const signal = new AbortController().signal;
-    const denied = await ctx.tools.execute({ callId: ToolCallId("git-denied"), name: "bash", arguments: { command: "git commit -m blocked" }, signal });
+    const denied = await executeFixtureTool(ctx.tools, { callId: ToolCallId("git-denied"), name: "bash", arguments: { command: "git commit -m blocked" }, signal });
     assert.equal(denied.isError, true); assert.equal(calls, 0);
-    const result = await ctx.tools.execute({ callId: ToolCallId("git-read"), name: "bash", arguments: { command: "git status" }, signal });
+    const result = await executeFixtureTool(ctx.tools, { callId: ToolCallId("git-read"), name: "bash", arguments: { command: "git status" }, signal });
     assert.equal(result.isError, false); assert.equal(result.value, value); assert.equal(calls, 1);
     const rendered = result.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
     assert.match(rendered, /\[dsmm safety\] truncated/); assert.ok(Buffer.byteLength(rendered) <= 90);

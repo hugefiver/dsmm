@@ -39,7 +39,7 @@ export function apply(ctx, config) {
         try {
           const batch = await ctx.tools.execute({ calls: [{ type: "tool-call", id: ToolCallId(randomUUID()),
             name: "apply_patch", arguments: JSON.stringify({ input }) }], agent, signal: abort.signal,
-            ...(agent === exec.agent ? { toolSet: exec.toolSet } : {}) });
+            ...(agent === exec.agent ? { toolStep: exec.toolStep } : {}) });
           return batch.results[0].result;
         } catch (error) {
           record({ type: "patch-probe-dispatch-error", action, message: error.message, code: error.code,

@@ -1,9 +1,9 @@
 import { Context, symbols } from "@deepseek-ai/cordis";
 import type { Events } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { LlmRuntime, LlmError, errorChain, isAgentLoopRequest, projectFilesToText, projectImagesForTextModel, projectToolUpdates } from "@deepseek-ai/dsh-llm";
+import { LlmRuntime, LlmError, errorChain, isAgentLoopRequest, markAgentLoopRequest, projectFilesToText, projectImagesForTextModel, projectToolUpdates } from "@deepseek-ai/dsh-llm";
 import type { ConfigureCall, GenerateOptions, LlmCallConfig, PreparedLlmCall, PreparedAdapterCall, ResolvedRetryPolicy, StreamChunk } from "@deepseek-ai/dsh-llm";
-import { canonicalHeader } from "@deepseek-ai/dsh-session";
+import { canonicalHeader } from "@deepseek-ai/dsh-session-store";
 import { isDeepStrictEqual } from "node:util";
 import { copyRouteJson } from "./route-json.js";
 import { modelRouteFromCall } from "./role-llm.js";
@@ -244,7 +244,7 @@ export class DsmmAwareLlmRuntime extends LlmRuntime {
     }
     catch (error) {
       // NO_ADAPTER is the official loop's signal to dispatch without a prepared call.
-      if (error instanceof LlmError && error.code === "NO_ADAPTER") throw new LlmError("Admitted DSMM generation could not prepare the request", "DSMM_PREPARATION_FAILED", { cause: error });
+      if (error instanceof LlmError && error.code === "NO_ADAPTER") throw LlmError.fromFailure({ message: "Admitted DSMM generation could not prepare the request", code: "DSMM_PREPARATION_FAILED" }, { cause: error });
       throw error;
     }
   }
@@ -256,7 +256,7 @@ export class DsmmAwareLlmRuntime extends LlmRuntime {
       const selected = configure === undefined ? controls : configure(controls, model);
       const final = snapshotDsmmCall({ ...selected, provider: config.provider, model: config.model });
       if (final.customParameters !== undefined || !supportsStop && final.stop !== undefined) {
-        throw new LlmError("Final controls require raw parameter admission before preparation", "UNSUPPORTED_ROUTE_PARAMETERS");
+        throw LlmError.fromFailure({ message: "Final controls require raw parameter admission before preparation", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
       }
       return selected;
     };
@@ -269,7 +269,12 @@ export class DsmmAwareLlmRuntime extends LlmRuntime {
       const preparationSignal = AbortSignal.any([signal, captured.admission.signal, captured.revocation.signal, this.lifetime.signal]);
       const prepared = await this.prepareNativeCall(proposal, preparationSignal, configure);
       this.assertCaptured(captured);
-      return this.bindPrepared(captured, signal, prepared, (request, providerSignal) => prepared.stream(Object.freeze({ ...request, signal: providerSignal })));
+      return this.bindPrepared(captured, signal, prepared, (request, providerSignal) => {
+        // bindPrepared has authenticated the frozen loop request. Only extend its cancellation lifetime.
+        const forwarded = markAgentLoopRequest(Object.freeze({ ...request, signal: providerSignal }));
+        this.preparedRequests.add(forwarded);
+        return prepared.stream(forwarded);
+      });
     }
     let streamEffortSource = captured.effortSource;
     const preparationSignal = AbortSignal.any([signal, captured.admission.signal, captured.generation.signal, captured.revocation.signal, this.lifetime.signal]);
@@ -320,7 +325,7 @@ export class DsmmAwareLlmRuntime extends LlmRuntime {
         const dispatch = async function* (runtime: DsmmAwareLlmRuntime): AsyncIterable<StreamChunk> {
           try {
             runtime.assertCaptured(captured);
-            if (await runtime.ctx.get("sessions")?.flush(session) !== true) throw new LlmError("Native request header has no persistence listener", "PERSISTENCE_UNAVAILABLE");
+            if (await runtime.ctx.get("sessions")?.flush(session) !== true) throw LlmError.fromFailure({ message: "Native request header has no persistence listener", code: "PERSISTENCE_UNAVAILABLE" });
             runtime.assertCaptured(captured);
             const providerSignal = AbortSignal.any([captured.frame.signal, captured.admission.signal,
               ...captured.generation === undefined ? [] : [captured.generation.signal], captured.revocation.signal, runtime.lifetime.signal]);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { test } from "node:test";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { Agent } from "@deepseek-ai/dsh-agent";
@@ -32,10 +33,9 @@ async function nextCall(iterator: AsyncIterator<RoleCallObservationFrame>, predi
   }
   throw new Error("Native observation did not reach the expected state");
 }
-function execute(parent: Agent, callId: string, name = "subagent", rootCallId = callId) {
-  const input = { agent: parent, name, callId: ToolCallId(callId), rootCallId: ToolCallId(rootCallId),
-    arguments: { description: "Native observation", prompt: "Return a local answer" }, signal: new AbortController().signal };
-  return executeFixtureTool(parent.ctx.tools, input);
+function execute(parent: Agent, callId: string, name = "subagent") {
+  return executeFixtureTool(parent.ctx.tools, { agent: parent, name, callId: ToolCallId(callId),
+    arguments: { description: "Native observation", prompt: "Return a local answer" }, signal: new AbortController().signal });
 }
 async function install(fixture: Fixture, toolName = "subagent") {
   await fixture.ctx.plugin(NativeSubagentTool, { provider: "spawn", toolName }).await();
@@ -52,7 +52,7 @@ test("native receipt binds the exact call after its own header, remains active a
       if (exec.agent === parent && exec.name === "subagent") await receipt.promise;
       return next();
     }, { global: true });
-    const result = execute(parent, "native-live", "subagent", "ptc-root");
+    const result = execute(parent, "native-live");
     await entered.promise;
     assert.deepEqual(await snapshot(f, parent), [], "a start or own header alone cannot correlate a tool call");
     receipt.release();
@@ -62,7 +62,7 @@ test("native receipt binds the exact call after its own header, remains active a
     if (accepted.isError) return;
     const call = await nextCall(iterator, call => call.callId === "native-live" && call.actualRoute.status === "known");
     assert.equal(call.kind, "native");
-    assert.equal(call.rootCallId, "setExecutor" in f.tools ? call.callId : "ptc-root");
+    assert.equal(call.rootCallId, call.callId);
     assert.equal(call.phase, "active");
     assert.equal(call.delivery, "parent");
     if (call.kind !== "native") return;
@@ -78,7 +78,7 @@ test("native receipt binds the exact call after its own header, remains active a
     assert.equal("role" in call, false);
     assert.equal("level" in call, false);
     assert.equal("routeSource" in call, false);
-    assert.equal(f.ctx.dsmmNativeAdmission.invocation(f.agents.get(call.childId)!), undefined);
+    assert.equal(f.ctx.dsmmNativeAdmission.invocation(f.agents.get(SessionId(call.childId))!), undefined);
     if (call.actualRoute.status === "known") assert.equal(call.actualRoute.route.model, f.adapter.calls[0].model);
     const frame = { type: "update", sessionId: parent.id, admissionEpoch: call.parentAdmissionEpoch, call };
     assert.deepEqual(parseRoleCallObservationFrame(frame), frame);
@@ -87,7 +87,7 @@ test("native receipt binds the exact call after its own header, remains active a
       status: "known", source: "invocation-capture", route: { provider: "fixture", model: "invented" }
     } } }), TypeError);
     abort.abort(); await iterator.return?.();
-    assert.equal(f.agents.get(call.childId)?.status, "running", "observer disposal leaves native execution running");
+    assert.equal(f.agents.get(SessionId(call.childId))?.status, "running", "observer disposal leaves native execution running");
     const completed = await open(f, parent);
     held.release();
     const final = await nextCall(completed, item => item.callId === call.callId && item.phase === "settled");
@@ -121,14 +121,14 @@ test("a native end before its tool receipt preserves the exact terminal run and 
   } finally { receipt.release(); await f.dispose(); }
 });
 
-test("native duplicate call ids are removed while other sessions and PTC calls remain independent", { timeout: 20000 }, async () => {
+test("native duplicate call ids are removed while other sessions and root calls remain independent", { timeout: 20000 }, async () => {
   const f = await nativeControlFixture(), held = gate();
   f.adapter.beforeStream = () => held.promise;
   try {
     const first = await install(f), second = await f.create({ agentPreset: "standard" });
     const results = await Promise.all([
       execute(first, "shared"), execute(second, "shared"),
-      execute(first, "nested-a", "subagent", "ptc"), execute(first, "nested-b", "subagent", "ptc")
+      execute(first, "nested-a"), execute(first, "nested-b")
     ]);
     assert.ok(results.every(result => !result.isError));
     for (const [parent, id] of [[first, "shared"], [second, "shared"], [first, "nested-a"], [first, "nested-b"]] as const) {
@@ -139,8 +139,7 @@ test("native duplicate call ids are removed while other sessions and PTC calls r
     const calls = await snapshot(f, first), others = await snapshot(f, second);
     assert.equal(calls.length, 3); assert.equal(others.length, 1);
     assert.notEqual(calls.find(call => call.callId === "shared")?.childId, others[0].childId);
-    assert.deepEqual(calls.filter(call => call.callId !== "shared").map(call => call.rootCallId),
-      "setExecutor" in f.tools ? ["nested-a", "nested-b"] : ["ptc", "ptc"]);
+    assert.deepEqual(calls.filter(call => call.callId !== "shared").map(call => call.rootCallId), ["nested-a", "nested-b"]);
     const iterator = await open(f, first);
     assert.equal((await iterator.next()).value?.type, "snapshot");
     assert.equal((await execute(first, "shared")).isError, false);
@@ -169,7 +168,7 @@ test("native failure and interruption keep the successful activation receipt sep
       await entered.promise;
       const active = await nextCall(iterator, call => call.actualRoute.status === "known");
       assert.equal(active.phase, "active");
-      if (stop === "aborted") f.agents.get(active.childId)!.cancel({ kind: "disposed" });
+      if (stop === "aborted") f.agents.get(SessionId(active.childId))!.cancel({ kind: "disposed" });
       held.release();
       const final = await nextCall(iterator, call => call.phase === "settled");
       assert.equal(final.stopReason, stop);

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
@@ -6,10 +7,15 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent, AgentHandle } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmRuntime, ToolCallId } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
+import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import type { ToolExecutionResult } from "@deepseek-ai/dsh-tools";
+import * as NativeToolRegistry from "@deepseek-ai/dsh-tool-registry-native";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import * as Connection from "@deepseek-ai/dsh-client-connection";
@@ -44,6 +50,15 @@ export function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+
+export async function executePermissionTool(tools: Context["tools"], input: {
+  agent: Agent; name: string; callId: ToolCallId; arguments: unknown; signal: AbortSignal;
+}): Promise<ToolExecutionResult> {
+  const output = await tools.execute({ calls: [{ type: "tool-call", id: input.callId, name: input.name, arguments: JSON.stringify(input.arguments) }],
+    agent: input.agent, signal: input.signal });
+  assert.equal(output.results.length, 1);
+  return output.results[0].result;
+}
 export const legacyCommandEntry = (changes: Partial<NativeCommandEntry> = {}): NativeCommandEntry => ({ id: "legacy", mode: "ask", sandboxMode: "workspace-write",
   match: { tool: "pwsh", commandPattern: "go test", workingDirectory: process.cwd() }, ...changes });
 export const exactShellRule = (action: "ask" | "allow" | "deny", command = "go test") => importPermissionRules([{ id: "shell", action,
@@ -70,7 +85,7 @@ export interface PermissionFixture {
   starts(): number;
   nativeAnswers(): number;
   execute(command: string, extra?: Record<string, unknown>, signal?: AbortSignal,
-    callId?: Parameters<Context["tools"]["execute"]>[0]["callId"], agent?: Agent, kind?: string): ReturnType<Context["tools"]["execute"]>;
+    callId?: ToolCallId, agent?: Agent, kind?: string): Promise<ToolExecutionResult>;
   mountManagedShell(kind?: "pwsh" | "bash", config?: { enableRunInBackground: boolean; promoteOnTimeout: boolean }, scope?: Context): Promise<Context["fiber"]>;
   setOutcome(value: ApprovalOutcome): void;
   setAnswer(value: ((request: ApprovalRequest) => Promise<ApprovalOutcome>) | undefined): void;
@@ -105,9 +120,11 @@ export async function permissionFixture(_timeoutMs = 2000, options: {
   }
   try {
     await ctx.plugin(RemoteAccessService).await();
-    for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime, { mode: options.mode ?? "native" }], [ApprovalService, { policy: "ask" }], [TypertRegistry], [TypertGatewayService, {}], [MemoryCredentials]] as const) { const fiber = ctx.plugin(plugin as never, config as never); await fiber.await(); if (plugin === ApprovalService) approvalFiber = fiber; }
+    for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime], [ApprovalService, { policy: "ask" }], [TypertRegistry], [TypertGatewayService, {}], [MemoryCredentials]] as const) { const fiber = ctx.plugin(plugin as never, config as never); await fiber.await(); if (plugin === ApprovalService) approvalFiber = fiber; }
+    if (options.mode !== "ptc") await ctx.plugin(NativeToolRegistry).await();
     await ctx.plugin(FileSystem.default, { cwd: process.cwd() }).await();
     await ctx.plugin(WorkingDirectory.default, { defaultDirectory: process.cwd() }).await();
+    if (options.rules) await ctx.plugin(SubagentRuntime, {}).await();
     let connectionFiber = ctx.plugin(Connection); await connectionFiber.await();
     ctx.provide("shellEnv", { collect() { return {}; } });
     ctx.provide("sandboxPolicy", { resolve() { return { mode: options.sandboxMode ?? "workspace-write", workspaceRoot: process.cwd() }; } });
@@ -140,7 +157,9 @@ export async function permissionFixture(_timeoutMs = 2000, options: {
     const update = async (policy: PermissionControlSchemaInput) => { const ticket = sync.begin(sync.status().savedRevision); return sync.commit(ticket, { revision: randomUUID(), policy: resolvePermissionControl(policy) }, async () => {}); };
     return { ctx, root, controller, sync, authorities, lifetime, owner, realm, invoke, update, create,
       runtime: ctx.tools, permissions: controller.permissions, starts: () => starts, nativeAnswers: () => nativeAnswers, specs, requests,
-      execute(command: string, extra: Record<string, unknown> = {}, signal = new AbortController().signal, callId = ToolCallId(randomUUID()), agent = root, kind = "pwsh") { return ctx.tools.execute({ name: kind, callId, agent, signal, arguments: { command, description: "Run one owned fixture command", workdir: process.cwd(), ...extra } }); },
+      execute(command: string, extra: Record<string, unknown> = {}, signal = new AbortController().signal, callId = ToolCallId(randomUUID()), agent = root, kind = "pwsh") {
+        return executePermissionTool(ctx.tools, { name: kind, callId, agent, signal, arguments: { command, description: "Run one owned fixture command", workdir: process.cwd(), ...extra } });
+      },
       async mountManagedShell(kind: "pwsh" | "bash" = "pwsh", config = { enableRunInBackground: false, promoteOnTimeout: false }, scope = ctx) { const fiber = scope.plugin(kind === "pwsh" ? ManagedPwsh : ManagedBash, config); await fiber.await(); return fiber; },
       setOutcome(value: typeof outcome) { outcome = value; }, setAnswer(value: typeof answer) { answer = value; }, setPureDenied(value: boolean) { pureDenied = value; },
       setPolicy(policy: "ask" | "never", agent = root) { setApprovalPolicy(agent.session, policy); },

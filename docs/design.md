@@ -1,6 +1,6 @@
 # DSMM native architecture
 
-DSMM 0.3.16 targets exactly DSH `0.2.1-rc.2`. It supplies Core configuration and native permission integration plus optional Deepwork roles, routing and skills.
+DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`. The Host acceptance target is DSH `0.3.0-rc.1`. It supplies Core configuration and native permission integration plus optional Deepwork roles, routing and skills.
 
 ## Native integration boundary
 

@@ -179,7 +179,7 @@ test("a replaced token cannot borrow another live managed call binding before or
     const f = await permissionFixture(2000, { settings: { nativeCommands: nativeCommands(entry()) } });
     const executions: Readonly<ToolExecution>[] = [], ready = deferred<void>(), release = deferred<"allowed-once">();
     const cached = stage === "execute";
-    const hold = async (exec: Readonly<ToolExecution>, next: () => Promise<unknown>) => {
+    const hold = async <T>(exec: Readonly<ToolExecution>, next: () => Promise<T>): Promise<T> => {
       executions.push(exec); if (cached && executions.length === 2) ready.resolve(); if (cached) await release.promise; return next();
     };
     try {

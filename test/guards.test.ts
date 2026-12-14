@@ -136,7 +136,7 @@ test("git write guard detects destructive operation forms and honors off policy"
   for (const [command, operation] of [["git reset --hard HEAD", "reset"], ["git stash clear", "stash"]] as const) {
     const decision = decidePreToolExecution(exec("bash", { command }), DEFAULT_DSMM_SETTINGS, controller());
     assert.equal(decision?.kind, "ask", command);
-    if (decision?.kind === "ask") assert.ok(decision.reason.includes(operation), command);
+    assert.ok(decision.reason?.includes(operation), command);
   }
   assert.equal(
     decidePreToolExecution(exec("bash", { command: "git clean -fd" }), {
@@ -172,7 +172,7 @@ test("git write guard uses dialect-aware parsing for call operators and known Gi
   for (const [shell, command, operation] of cases) {
     const decision = decidePreToolExecution(exec(shell, { command }), DEFAULT_DSMM_SETTINGS, controller());
     assert.equal(decision?.kind, "ask", command);
-    if (decision?.kind === "ask") assert.ok(decision.reason.includes(operation), command);
+    assert.ok(decision.reason?.includes(operation), command);
   }
 });
 

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { mkdtemp, mkdir, readFile, writeFile, stat, rm, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, stat, rm, rmdir, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
@@ -11,11 +11,15 @@ import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent, AgentHandle } from "@deepseek-ai/dsh-agent";
 import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmRuntime, ToolCallId } from "@deepseek-ai/dsh-llm";
-import { SessionId, SessionStore } from "@deepseek-ai/dsh-session";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
+import { SessionStore } from "@deepseek-ai/dsh-session-store";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import type { ToolDefinition, ToolHostId, ToolRegistry } from "@deepseek-ai/dsh-tools";
+import * as NativeToolRegistry from "@deepseek-ai/dsh-tool-registry-native";
 import * as NativeFs from "@deepseek-ai/dsh-tool-fs";
 import * as ManagedFs from "../src/permission-fs.ts";
 import * as ManagedSearch from "../src/permission-fs-search.ts";
@@ -23,6 +27,7 @@ import * as ManagedWeb from "../src/permission-web.ts";
 import * as ManagedPwsh from "../src/permission-pwsh.ts";
 import DsmmPlugin from "../src/index.ts";
 import type { NativePermissionFsTarget } from "../src/permission-native-rules.ts";
+import { importPermissionRules } from "../src/permission-rules.ts";
 import type { PermissionControlSchemaInput } from "../src/permission-settings.ts";
 import { PermissionRefusal } from "../src/permission-control.ts";
 import { FixedConfigFileStore } from "../src/config-file-store.ts";
@@ -32,7 +37,7 @@ import type { DsmmProfileRuntime } from "../src/profile-runtime.ts";
 import type { DshAgent } from "../src/dsh-types.ts";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
 import { mountPermissionHostCore, permissionHostProfile, waitForPermissionHost } from "./permission-host-fixture.ts";
-import { deferred } from "./permission-fixture.ts";
+import { deferred, executePermissionTool } from "./permission-fixture.ts";
 
 useIsolatedDshEnvironment();
 const sdk = createRequire(createRequire(import.meta.url).resolve("@deepseek-ai/dsh-tools"));
@@ -74,7 +79,12 @@ async function fixture(policy: PermissionControlSchemaInput = {}, lateCore = fal
       const path = relative(filePath(root), filePath(target));
       return path === "" || path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path);
     }
-    async stat(target: NativePermissionFsTarget) { const info = await stat(filePath(target)); return { type: info.isDirectory() ? "directory" : "file", size: info.size, version: String(info.mtimeMs) }; }
+    async stat(target: NativePermissionFsTarget) {
+      try {
+        const info = await stat(filePath(target));
+        return { type: info.isDirectory() ? "directory" : "file", size: info.size, version: String(info.mtimeMs) };
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
     async readText(target: NativePermissionFsTarget) { reads++; return readFile(filePath(target), "utf8"); }
     async *streamText(target: NativePermissionFsTarget) { yield await this.readText(target); }
     async writeText(target: NativePermissionFsTarget, content: string, _intent: unknown, _signal: AbortSignal, policy?: { mode: string }) {
@@ -97,7 +107,7 @@ async function fixture(policy: PermissionControlSchemaInput = {}, lateCore = fal
   try {
     ctx.provide("profileContext", permissionHostProfile(directory, home,
       { defaultActive: false, lsp: { enabled: false }, presets: { root: join(directory, "presets") } }));
-    for (const [plugin, config] of [[AgentRegistry], [SessionStore], [SessionProjectionRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime, { mode: "native" }], [ApprovalService, { policy: "ask" }], [OwnedFs], [SubagentRuntime, {}], [AgentLoop, {}]] as const) await ctx.plugin(plugin as never, config as never).await();
+    for (const [plugin, config] of [[PersistedSessionDataService], [SessionStore], [SessionProjectionRegistry], [AgentRegistry], [LlmRuntime], [SystemPrompt, {}], [ToolRuntime], [NativeToolRegistry], [ApprovalService, { policy: "ask" }], [OwnedFs], [SubagentRuntime, {}], [AgentLoop, {}]] as const) await ctx.plugin(plugin as never, config as never).await();
     await ctx.plugin(WorkingDirectory.default, { defaultDirectory: workspace }).await();
     ctx.provide("sandboxPolicy", { resolve() { return { mode: fullAccess ? "danger-full-access" : "workspace-write", workspaceRoot: workspace }; } });
     ctx.provide("shellEnv", { collect() { return {}; } });
@@ -129,7 +139,7 @@ async function fixture(policy: PermissionControlSchemaInput = {}, lateCore = fal
     };
     return { ctx, workspace, outside, home, fsFiber, searchFiber, webFiber, create, mountCore,
       controller: () => ctx.get("dsmmPermissionController")!,
-      execute: (agent: Agent, name: string, args: unknown, signal = new AbortController().signal) => ctx.tools.execute({ agent, name, arguments: args, signal, callId: ToolCallId(randomUUID()) }),
+      execute: (agent: Agent, name: string, args: unknown, signal = new AbortController().signal) => executePermissionTool(ctx.tools, { agent, name, arguments: args, signal, callId: ToolCallId(randomUUID()) }),
       async mountShell() { const fiber = ctx.plugin(ManagedPwsh, { enableRunInBackground: false, promoteOnTimeout: false }); await fiber.await(); return fiber; },
       async update(value: PermissionControlSchemaInput) { const path = join(home, "plugins", "dsmm"); await mkdir(path, { recursive: true }); await writeFile(join(path, "config.json"), JSON.stringify({ permissionControl: { enabled: true, ...value } })); },
       counts: () => ({ reads, mutations, searches, fetches, spawns, approvals, shellStarts }), shellSpecs,
@@ -138,6 +148,40 @@ async function fixture(policy: PermissionControlSchemaInput = {}, lateCore = fal
     };
   } catch (error) { for (const handle of handles.reverse()) await handle.dispose(); await ctx.fiber.dispose(); await rm(directory, { recursive: true }); throw error; }
 }
+
+test("session moves change relative read targets without moving the workspace or outside rule roots", async () => {
+  const f = await fixture({ outsideReads: "deny" });
+  try {
+    const root = await f.create(), nested = join(f.outside, "nested"); await mkdir(nested);
+    await f.ctx.workingDirectory.set(root, nested);
+    const read = (file_path: string) => f.execute(root, "read", { file_path });
+    await writeFile(join(nested, "inside.txt"), "outside");
+    assert.equal((await read("inside.txt")).isError, true); assert.equal(f.counts().reads, 0);
+    assert.equal((await read("../../workspace/inside.txt")).isError, false);
+    await f.update({ outsideReads: "deny", rules: importPermissionRules([{ id: "outside-file", action: "allow", match: { kind: "outside-read", path: "../outside/outside.txt", scope: "exact" } }], "owned", 1) });
+    assert.equal((await read("../outside.txt")).isError, false); assert.equal(f.counts().reads, 2);
+    await f.ctx.workingDirectory.set(root, f.workspace);
+    f.ctx.on("tools/pre-execute", async (_exec, next) => { await next(); return { kind: "ask", reason: "Native read purpose" }; }, { global: true });
+    f.setAnswer(async () => { await f.ctx.workingDirectory.set(root, nested); return "allowed-once"; });
+    assert.equal((await read("inside.txt")).isError, true); assert.equal(f.counts().reads, 2); assert.equal(f.counts().approvals, 1);
+  } finally { await f.dispose(); }
+});
+
+test("session directory recovery cannot transfer a relative read grant outside the workspace", async () => {
+  const f = await fixture({ outsideReads: "deny" });
+  try {
+    const root = await f.create(), sub = join(f.workspace, "sub");
+    await writeFile(join(f.workspace, "..", "private"), "private");
+    for (const stage of ["before", "dispatch"]) {
+      await mkdir(sub); await f.ctx.workingDirectory.set(root, sub);
+      if (stage === "before") await rmdir(sub);
+      else f.ctx.on("tools/execute", async (_exec, next) => { await rmdir(sub); return next(); }, { global: true });
+      const result = await f.execute(root, "read", { file_path: "../private" });
+      assert.equal(result.isError, true); assert.equal(f.counts().reads, 0);
+      assert.equal(f.ctx.workingDirectory.get(root.session), f.workspace);
+    }
+  } finally { await f.dispose(); }
+});
 
 test("Core native FS read rules compose once, deny without body access, and retain native results", async () => {
   const f = await fixture({ outsideReads: "ask", nativeCommands: { enabled: false } });
@@ -363,6 +407,36 @@ test("same-name Agent-local tool is untrusted, while native local registrations 
     await fiber.dispose(); assert.equal(f.controller().toolCoverage(root).some(row => row.kind === "read"), true);
     await f.fsFiber.dispose(); assert.equal(f.controller().toolCoverage(root).some(row => row.kind === "read"), false);
     assert.equal(f.ctx.tools.get("read"), undefined);
+  } finally { await f.dispose(); }
+});
+
+test("execution host copies retain native read restrictions without treating remote paths as local", async () => {
+  const f = await fixture({ outsideReads: "deny" });
+  try {
+    const root = await f.create(), origin = f.ctx.tools.get("read", root)!;
+    const inside = { file_path: join(f.workspace, "inside.txt") }, outside = { file_path: join(f.outside, "outside.txt") };
+    const local: ToolDefinition = { ...origin, origin, resolveHost: () => undefined, execute: (args, exec) => origin.execute(args, exec) };
+    const remote = { id: "fixture" as ToolHostId, cwd: f.workspace };
+    const hosts = new NativeToolRegistry.NativeToolRegistry();
+    hosts.register({ ...origin, name: "fixture__read", origin, resolveHost: () => remote });
+    const include = hosts.include.bind(hosts);
+    hosts.include = (source: Pick<ToolRegistry, "get" | "getAll">) => include({
+      get(name, scope) { const entry = source.get(name, scope); return entry === origin ? local : entry; },
+      getAll(scope) { return source.getAll(scope).map(entry => entry === origin ? local : entry); }
+    });
+    f.ctx.tools.setHosts(hosts);
+    const dispatched: string[] = [];
+    f.ctx.on("tools/execute", (exec, next) => { dispatched.push(exec.name); return next(); }, { global: true });
+    assert.equal((await f.execute(root, "read", outside)).isError, true);
+    assert.equal((await f.execute(root, "read", inside)).isError, false);
+    await f.ctx.workingDirectory.set(root, f.outside);
+    let localAccess = 0;
+    f.ctx.on("working-directory/access", async (_request, next) => { localAccess++; return next(); }, { global: true });
+    assert.equal((await f.execute(root, "fixture__read", inside)).isError, true);
+    assert.equal(localAccess, 0);
+    assert.deepEqual(dispatched, ["read"]);
+    assert.equal(f.counts().reads, 1);
+    assert.ok(f.controller().toolCoverage(root).some(row => row.kind === "read"));
   } finally { await f.dispose(); }
 });
 

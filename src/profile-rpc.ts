@@ -2,6 +2,7 @@ import { nativeRoots, nativeIsOwnedBy } from "./native-ownership.js";
 import { symbols } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, RemoteError, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
+import { ownsOperatorPeer } from "./operator-peer.js";
 import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 import type {} from "@deepseek-ai/dsh-typert-registry";
 import { parseProfileErrorInfo, TYPERT_HOST } from "./profile-remote.js";
@@ -58,7 +59,7 @@ export class DsmmProfilesHost extends TypertRemoteService {
       if (signal.aborted) throw new DsmmProfileError("cancelled", "The profile operation was cancelled before commit.");
       assertLocalSettingsOperator(this.ctx);
       const current = this.ctx.get("connection") as HostConnectionHandle;
-      if ((Reflect.get(current, symbols.original) ?? current) !== owner || current.browserPeer !== invocation.peer) {
+      if ((Reflect.get(current, symbols.original) ?? current) !== owner || !ownsOperatorPeer(this.ctx, current, invocation.peer)) {
         throw new DsmmProfileError("not-owned", "The operator connection changed before committing the profile operation.");
       }
     };
@@ -83,19 +84,19 @@ export class DsmmProfilesHost extends TypertRemoteService {
     return this.invoke(async () => {
       const invocation = this.ctx.invocation!;
       const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
-      if (connection === undefined || connection.browserPeer !== invocation.peer) {
+      if (!ownsOperatorPeer(this.ctx, connection, invocation.peer)) {
         throw new DsmmProfileError("not-owned", "The native Host operator must own this session profile operation.");
       }
       // Cordis rebinds Service projections for each accessing Context. Its
       // public original symbol identifies the exact native authority owner.
       const connectionOwner: unknown = Reflect.get(connection, symbols.original) ?? connection;
-      const signal = AbortSignal.any([invocation.signal, connection.browserPeer.signal, this.lifetime.signal]);
+      const signal = AbortSignal.any([invocation.signal, invocation.peer.signal, this.lifetime.signal]);
       const checkAuthority = (): DshAgentsRegistry => {
         if (signal.aborted) throw new DsmmProfileError("cancelled", "The session profile operation was cancelled; no late selection is allowed.");
         if (!readOnly) assertLocalSettingsOperator(this.ctx);
         const currentConnection = this.ctx.get("connection") as HostConnectionHandle | undefined;
         const currentOwner: unknown = currentConnection === undefined ? undefined : Reflect.get(currentConnection, symbols.original) ?? currentConnection;
-        if (currentOwner !== connectionOwner || currentConnection?.browserPeer !== invocation.peer) {
+        if (currentOwner !== connectionOwner || !ownsOperatorPeer(this.ctx, currentConnection, invocation.peer)) {
           throw new DsmmProfileError("not-owned", "The native Host operator connection is no longer active.");
         }
         const agents = this.ctx.get("agents") as DshAgentsRegistry | undefined;
@@ -159,7 +160,7 @@ export function assertLocalSettingsOperator(ctx: Context): void {
   const connection = ctx.get("connection") as HostConnectionHandle | undefined;
   const webServer = ctx.get("webServer") as { host?: string } | undefined;
   const settings = ctx.get("settings") as { writable?: boolean } | undefined;
-  if (invocation?.peer === undefined || connection?.browserPeer !== invocation.peer
+  if (invocation?.peer === undefined || !ownsOperatorPeer(ctx, connection, invocation.peer)
     || webServer?.host !== "127.0.0.1" || settings?.writable !== true) {
     throw new DsmmProfileError("not-owned", "Global deployment edits require the authenticated operator of a local writable native Host.");
   }

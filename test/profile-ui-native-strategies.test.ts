@@ -50,7 +50,7 @@ test("source role tools preserve selected profile strategies and correlate live 
         };
         try {
           await runFixtureTurn(child);
-          const expected = output === "none" ? strategy === "startup-lock" ? [primary, primary, primary] : [primary, primary, backup] : [primary];
+          const expected = output === "none" ? [primary, primary, primary] : [primary];
           assert.deepEqual(fixture.adapter.calls.slice(calls).map(call => call.model), expected);
           assert.deepEqual(headerRoutes(child).map(row => row.model), [...new Set(expected)]);
           assert.equal(downstream, 0);
@@ -58,7 +58,7 @@ test("source role tools preserve selected profile strategies and correlate live 
           assert.equal(foldSubagentDescriptor(events)?.provider, "dsmm-role-reviewer");
           assert.equal(foldSubagentDescriptor(events)?.mode, "continuable");
           assert.equal(events.some(event => event.type === "tool/call" || event.type === "tool/result"), false);
-          assert.equal(events.filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, output === "none" && strategy === "rate-limit-fallback" ? "completed" : "error");
+          assert.equal(events.filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "error");
           const starts = live.filter(frame => frame.type === "start");
           assert.equal(starts.length, expected.length);
           for (const start of starts) {
@@ -107,15 +107,15 @@ test("native role tools preserve startup availability, later-turn locks and inde
         await runFixtureTurn(child);
         if (name === "startup-primary-lock" || name === "startup-first-available" || name === "unavailable-later") await runFixtureTurn(child);
         const expected = name === "startup-primary-lock" || name === "unavailable-later" ? [name, name]
-          : name === "startup-first-available" ? [fallback, fallback] : name === "unavailable-partial" ? [name] : [name, fallback];
+          : name === "startup-first-available" ? [fallback, fallback] : [name];
         assert.deepEqual(fixture.adapter.calls.slice(calls).map(call => call.model), expected);
         assert.deepEqual(headerRoutes(child).map(row => row.model), [...new Set(expected)]);
         assert.equal(admission.profile?.id, name);
         assert.equal(runtime.admission(child as unknown as DshAgent), admission);
         assert.equal(child.session.header.parentSession, parent.id);
-        assert.equal(fixture.agents.isOwnedBy(child.id, parent), true);
+        assert.equal(fixture.subagents.rootOf(child), parent);
         assert.equal(child.session.snapshotEvents().some(event => event.type === "tool/call" || event.type === "tool/result"), false);
-        assert.equal(child.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, name === "unavailable-partial" || name === "unavailable-later" ? "error" : "completed");
+        assert.equal(child.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, name.startsWith("startup-") ? "completed" : "error");
       } finally { fixture.adapter.streamChunks = undefined; await fixture.releaseAuxiliary(child); }
     });
   } finally { await fixture.dispose(); }

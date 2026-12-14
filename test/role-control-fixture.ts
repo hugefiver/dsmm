@@ -4,7 +4,7 @@ import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { TypertRegistry } from "@deepseek-ai/dsh-typert-registry";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
 import * as Connection from "@deepseek-ai/dsh-client-connection";
-import { nativeFixturePlugin, nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture } from "./native-routing-fixture.ts";
 import type { DsmmPluginConfig } from "../src/settings.ts";
 export { remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
 export { ROLE_CONTROL_REMOTE } from "../lib/role-control-remote.js";
@@ -38,10 +38,10 @@ export async function nativeControlFixture(config: DsmmPluginConfig = {}) {
       namespace: "dsmmChildren", method, args, peer: f.ctx.connection.browserPeer, ...(signal === undefined ? {} : { signal }),
     });
     const start = async (parent: Agent, description = "Native control task") => {
-      const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_category", callId: ToolCallId(randomUUID()),
+      const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_category", callId: ToolCallId(randomUUID()),
         arguments: { category: "dsmm-coding", description, prompt: "Return a local answer", run_in_background: true }, signal: new AbortController().signal });
       if (result.isError) throw new Error(JSON.stringify(result));
-      const child = f.agents.list().filter(agent => f.agents.isOwnedBy(agent.id, parent)).at(-1);
+      const child = f.agents.list().filter(agent => agent.session.header.parentSession === parent.id && f.subagents.rootOf(agent) === f.subagents.rootOf(parent)).at(-1);
       if (!child) throw new Error("Native child was not published");
       return child;
     };

@@ -9,7 +9,8 @@ import type { Model, Provider, OpenAICompletionsOptions } from "@earendil-works/
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import { buildBaseOptions } from "@earendil-works/pi-ai/api/simple-options";
-import { LlmError, ReasoningEffortId, assertUsableApiKey, attributionHeaders, freezeMessage, resolveImageAttachmentAccess, resolveRetryPolicy } from "@deepseek-ai/dsh-llm";
+import { normalizeApiKey } from "@deepseek-ai/dsh-credentials";
+import { LlmError, ReasoningEffortId, attributionHeaders, freezeMessage, resolveImageAttachmentAccess, resolveRetryPolicy } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, PreparedAdapterCall, LlmAdapter } from "@deepseek-ai/dsh-llm";
 import type { DsmmEffortSource, DsmmLlmCallConfig, DsmmLlmGeneration } from "./host-llm.js";
 import { singleUsePreparedStream, snapshotDsmmCall } from "./host-llm.js";
@@ -39,29 +40,13 @@ interface DsmmPiAiHeaderEvents {
   waterfall(event: "llm-pi-ai/request-headers", request: DsmmPiAiRequestHeaderContext, headers: Headers, next: () => Headers): Headers;
 }
 
-/** 0.2.2 requires image-offload bounds the 0.2.1 profile schema does not declare. */
-interface DsmmImageOffloadProfileFields {
-  maxRequestImages: number;
-  imageOffloadCountQuantum: number;
-}
-
-function imageOffloadProfileFields(profile: object): DsmmImageOffloadProfileFields {
-  const extended = profile as { maxRequestImages?: number; imageOffloadCountQuantum?: number };
-  if (extended.maxRequestImages === undefined && extended.imageOffloadCountQuantum === undefined) {
-    // 0.2.1 profiles carry no image-offload fields and its adapter has no such contract.
-    return {} as DsmmImageOffloadProfileFields;
-  }
-  const maxRequestImages = extended.maxRequestImages ?? 50;
-  return { maxRequestImages, imageOffloadCountQuantum: extended.imageOffloadCountQuantum ?? Math.min(10, maxRequestImages) };
-}
-
 function normalizeDeclaredProfiles(config: Options): ReadonlyMap<string, ResolvedPiAiProviderProfile> {
   const profiles = new Map<string, ResolvedPiAiProviderProfile>();
   const normalized: Config = Config(config);
   for (const [provider, profile] of Object.entries(normalized.providers.get())) {
     if (profile.api !== "openai-completions" || !profile.baseURL || !profile.apiKeyEnv || !profile.models?.length
       || profile.modelOverrides !== undefined && Object.keys(profile.modelOverrides).length > 0) {
-      throw new LlmError("Raw execution requires an explicit completions endpoint, credential reference and finite model list without catalog overrides", "UNSUPPORTED_ROUTE_PARAMETERS");
+      throw LlmError.fromFailure({ message: "Raw execution requires an explicit completions endpoint, credential reference and finite model list without catalog overrides", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
     }
     const endpoint = new URL(profile.baseURL);
     if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw new LlmError("Invalid provider endpoint", "INVALID_CONFIG");
@@ -98,8 +83,11 @@ function normalizeDeclaredProfiles(config: Options): ReadonlyMap<string, Resolve
       ...(profile.websocketConnectTimeoutMs === undefined ? {} : { websocketConnectTimeoutMs: profile.websocketConnectTimeoutMs }),
       apiKeyEnv: brandString<NonNullable<ResolvedPiAiProviderProfile["apiKeyEnv"]>>(profile.apiKeyEnv),
       streamIdleTimeoutMs: profile.streamIdleTimeoutMs!, maxRequestImageBytes: profile.maxRequestImageBytes!,
-      requestImagePixelBudget: profile.requestImagePixelBudget!, requestImageMaxBytes: profile.requestImageMaxBytes!,
-      ...imageOffloadProfileFields(profile),
+      maxRequestImages: profile.maxRequestImages!,
+      imageOffloadCountQuantum: profile.imageOffloadCountQuantum ?? Math.min(10, profile.maxRequestImages!),
+      requestImagePixelBudget: profile.requestImagePixelBudget!, requestImageBudgetCount: profile.requestImageBudgetCount!,
+      ...(profile.requestImageMaxDimension === undefined ? {} : { requestImageMaxDimension: profile.requestImageMaxDimension }),
+      ...(profile.requestImageMaxBytes === undefined ? {} : { maxImageBytes: profile.requestImageMaxBytes }),
       retryPolicy: resolveRetryPolicy(profile.retryPolicy?.mode === "normal" ? { ...profile.retryPolicy,
         retryableCodes: profile.retryPolicy.retryableCodes === undefined ? undefined : [...profile.retryPolicy.retryableCodes] } : profile.retryPolicy, `dsmm.providers.${provider}.retryPolicy`), piProvider, modelErrors: new Map(),
       configuredMaxTokens: new Map(profile.models.flatMap(model => model.maxTokens === undefined ? [] : [[model.id, model.maxTokens]])),
@@ -206,7 +194,9 @@ export function createDsmmPiAiProviderOwner(ctx: Context, options: DsmmPiAiOwner
     const key = await options.resolveApiKey(provider, profile.apiKeyEnv, signal);
     signal.throwIfAborted(); assertCurrent();
     if (key === undefined) throw new LlmError("Provider credential is unavailable", "MISSING_CREDENTIAL");
-    return assertUsableApiKey(key, "dsmm", profile.apiKeyEnv);
+    const checked = normalizeApiKey(key);
+    if (!checked.ok) throw new LlmError("Invalid provider credential", "INVALID_CREDENTIAL");
+    return checked.value;
   };
   const resolveApiKey: PiAiAdapterOptions["resolveApiKey"] = (provider, profile) => resolveNamedKey(provider, profile, life.signal);
   const adapterOptions: PiAiAdapterOptions & DsmmPiAiHeaderOptions = { profiles: () => profiles, resolveApiKey, auth: options.auth,
@@ -254,7 +244,7 @@ export function createDsmmPiAiProviderOwner(ctx: Context, options: DsmmPiAiOwner
       } else {
         if (!ctx.llm.listProviders().some(provider => provider.id === route.provider)) throw new DsmmMissingProviderError();
         await ctx.llm.resolveCallConfig(call, signal);
-        if (call.customParameters !== undefined) throw new LlmError("Raw route parameters require their declared Host provider owner", "UNSUPPORTED_ROUTE_PARAMETERS");
+        if (call.customParameters !== undefined) throw LlmError.fromFailure({ message: "Raw route parameters require their declared Host provider owner", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
       }
       signal?.throwIfAborted(); assertCurrent();
       return route;
@@ -284,12 +274,12 @@ export function createDsmmPiAiProviderOwner(ctx: Context, options: DsmmPiAiOwner
               ...(request.stop === undefined ? {} : { stop: request.stop }),
               ...(extended.customParameters === undefined ? {} : { customParameters: extended.customParameters }),
             });
-            if (catalogModel) throw new LlmError("Raw execution cannot reproduce implicit catalog model semantics", "UNSUPPORTED_ROUTE_PARAMETERS");
+            if (catalogModel) throw LlmError.fromFailure({ message: "Raw execution cannot reproduce implicit catalog model semantics", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
             const source = effortSource?.() ?? "dsmm-config";
             if (source === "native") {
               if (prepared.model.reasoning !== undefined && models.getModel(provider, model)?.thinkingLevelMap === undefined
                 || Object.hasOwn(checked.customParameters ?? {}, "reasoning_effort")) {
-                throw new LlmError("Native raw execution requires its declared wire mapping and cannot replace native effort with raw effort", "UNSUPPORTED_ROUTE_PARAMETERS");
+                throw LlmError.fromFailure({ message: "Native raw execution requires its declared wire mapping and cannot replace native effort with raw effort", code: "UNSUPPORTED_ROUTE_PARAMETERS" });
               }
             }
             const projectedProfiles = new Map([...profiles].map(([id, item]) => [id, { ...item, reasoning: source === "native" ? item.reasoning : undefined,

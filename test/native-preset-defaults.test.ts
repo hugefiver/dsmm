@@ -8,6 +8,7 @@ import { Context, symbols } from "@deepseek-ai/cordis";
 import * as AgentInstructions from "@deepseek-ai/dsh-agent-instructions";
 import * as Persona from "@deepseek-ai/dsh-persona";
 import { createScope } from "@deepseek-ai/dsh-scope";
+import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
 import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
@@ -15,16 +16,15 @@ import { DSMM_ROLES, rolePluginRows, renderAgentCordis } from "../lib/roles.js";
 import { buildRoleIdentity } from "../src/prompt-content.js";
 import { registerRoleHarnessIdentity } from "../src/role-identity.js";
 import { agentScopeService } from "../src/native-scope.js";
-import { nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 test("native entry-list YAML parses nested role groups and agrees with the installed SDK's exported standard defaults", async () => {
   const sdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? import.meta.url);
   const include = await nativeFixturePlugin("@deepseek-ai/cordis-plugin-include", "@deepseek-ai/dsh-agent-preset-registry");
-  const yaml = createRequire(sdk.resolve("@deepseek-ai/dsh-agent-preset-registry"))("js-yaml");
   const registry = await nativeFixturePlugin("@deepseek-ai/dsh-agent-preset-registry");
-  const standard = yaml.load(readFileSync(sdk.resolve("@deepseek-ai/dsh-web-app/presets/standard.patch.yml"), "utf8"), { schema: include.entryListSchema })[0].insert[0].config.plugins;
+  const standard = include.parseEntryYaml(readFileSync(sdk.resolve("@deepseek-ai/dsh-web-app/presets/standard.patch.yml"), "utf8"))[0].insert[0].config.plugins;
   for (const role of DSMM_ROLES) {
-    const parsed = yaml.load(renderAgentCordis(role), { schema: include.entryListSchema });
+    const parsed = include.parseEntryYaml(renderAgentCordis(role));
     assert.equal(registry.entryListProblem(parsed), undefined, role.id);
     // Only the two renderer-owned platform expressions are normalized. No
     // arbitrary YAML expression or installed standard expression is evaluated.
@@ -81,9 +81,9 @@ test("first real DW compositions expose scoped native compact/plan/interaction w
     for (const agent of roots) {
       assert.equal((await presets.resolve(presets.composedPreset(agent.ctx))).broken, undefined);
       const tools = presets.serviceFor(agent, "tools") ?? agent.ctx.get("tools")!;
-      const names = tools.schemas(agent).map((schema) => schema.name);
+      const names = tools.getAll(agent).map((schema) => schema.name);
       assert.ok(names.includes("ask_user_question"));
-      assert.ok(names.includes("exit_plan_mode"));
+      assert.equal(names.includes("exit_plan_mode"), false);
       assert.equal(names.includes("todo_write"), presets.composedPreset(agent.ctx) !== "dsmm-planner");
       assert.equal(names.includes("compact"), false, "/compact is a human command, not a model tool");
       for (const name of ["plan", "compact"]) assert.equal(commands.list(agent).filter((command) => command.name === name).length, 1);
@@ -110,19 +110,21 @@ test("first real DW compositions expose scoped native compact/plan/interaction w
       { content: "[preset] [verify] to [retain authority] - expect [no mutation]", status: "in_progress" }
     ];
     const tools = presets.serviceFor(first, "tools") ?? first.ctx.get("tools")!;
-    const result = await tools.execute({ agent: first, name: "todo_write", arguments: { todos }, callId: ToolCallId("native-default-todo"), signal: new AbortController().signal });
+    const result = await executeFixtureTool(tools, { agent: first, name: "todo_write", arguments: { todos }, callId: ToolCallId("native-default-todo"), signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result));
     assert.deepEqual(first.session.snapshotEvents().filter((event) => event.type === "todo/write").at(-1)?.data.todos, todos);
     assert.equal(second.session.snapshotEvents().some((event) => event.type === "todo/write"), false, "shared preset never shares the session's todo list");
     await commands.execute(first, "/plan", [], new AbortController().signal);
     assert.equal(planners[0].get(first).active, true);
     assert.equal(planners[1].get(second).active, false);
+    assert.ok(tools.get("exit_plan_mode", first));
+    assert.equal(tools.get("exit_plan_mode", second), undefined);
     assert.equal(f.adapter.calls.length, 0, "human commands/pruning/todo do not invoke an LLM");
     const planner = await f.createAuxiliary("dsmm-planner", undefined, "one-shot", first);
     try {
       const plannerTools = presets.serviceFor(planner, "tools") ?? planner.ctx.get("tools")!;
       const sentinel = join(f.profileDir, "planner-denied-sentinel");
-      const denied = await plannerTools.execute({ agent: planner, name: "write", arguments: { file_path: sentinel, content: "must not execute" }, callId: ToolCallId("native-default-planner-denied"), signal: new AbortController().signal });
+      const denied = await executeFixtureTool(plannerTools, { agent: planner, name: "write", arguments: { file_path: sentinel, content: "must not execute" }, callId: ToolCallId("native-default-planner-denied"), signal: new AbortController().signal });
       assert.equal(denied.isError, true);
       assert.equal(existsSync(sentinel), false);
     } finally { await f.releaseAuxiliary(planner); }
@@ -131,12 +133,22 @@ test("first real DW compositions expose scoped native compact/plan/interaction w
       assert.equal(presets.composedPreset(quick.ctx), presets.composedPreset(first.ctx), "a delegation child shares its parent's standing composition");
       assert.notEqual(presets.serviceFor(quick, "compaction"), undefined, "the shared standing composition serves every delegated child alike");
       const path = join(f.profileDir, "quick-write-proof");
-      const written = await quick.ctx.get("tools")!.execute({ agent: quick, name: "write", arguments: { file_path: path, content: "QUICK_WRITE_PROOF" }, callId: ToolCallId("native-default-quick-write"), signal: new AbortController().signal });
+      const written = await executeFixtureTool(quick.ctx.tools, { agent: quick, name: "write", arguments: { file_path: path, content: "QUICK_WRITE_PROOF" }, callId: ToolCallId("native-default-quick-write"), signal: new AbortController().signal });
       assert.equal(written.isError, false, JSON.stringify(written));
       assert.equal(readFileSync(path, "utf8"), "QUICK_WRITE_PROOF");
       await runFixtureTurn(quick);
-      assert.equal(f.adapter.calls.length, 1, "only the explicitly invoked local mock child turn calls the adapter");
+      assert.deepEqual(f.adapter.calls.map(call => call.sessionId), [planner.id, quick.id]);
     } finally { await f.releaseAuxiliary(quick); }
+    const offers: boolean[] = [];
+    f.adapter.beforeStream = async () => {
+      planners[1].set(second, true);
+      offers.push(tools.get("exit_plan_mode", second) !== undefined);
+      planners[1].set(second, false);
+      offers.push(tools.get("exit_plan_mode", second) !== undefined);
+    };
+    await runFixtureTurn(second);
+    assert.deepEqual(offers, [true, false], "cancelling a pending first entry withdraws the native exit tool");
+    assert.ok(tools.get("exit_plan_mode", first));
   } finally { await f.dispose(); }
 });
 
@@ -188,7 +200,7 @@ test("globally disabled DW module adds no role presets or standard capability gr
   try {
     assert.deepEqual((await f.ctx.get("agentPresets")!.list()).map((preset) => preset.id), ["standard"]);
     const agent = await f.create({ agentPreset: "standard" });
-    const names = f.tools.schemas(agent).map((schema) => schema.name);
+    const names = f.tools.getAll(agent).map((schema) => schema.name);
     for (const name of ["todo_write", "ask_user_question", "exit_plan_mode"]) assert.equal(names.includes(name), false);
     assert.equal((f.ctx.get("commands") as NativeCommands).list(agent).some((command) => command.name === "compact" || command.name === "plan"), false);
     assert.equal(f.adapter.calls.length, 0);
@@ -197,10 +209,10 @@ test("globally disabled DW module adds no role presets or standard capability gr
 
 test("native role persona and instruction compositions accept required Config fields and assemble one shadowable identity", async () => {
   const ctx = new Context();
-  const promptFiber = ctx.plugin(SystemPrompt, {});
-  const projectionsFiber = ctx.plugin(SessionProjectionRegistry);
   try {
-    await Promise.all([promptFiber.await(), projectionsFiber.await()]);
+    await ctx.plugin(PersistedSessionDataService).await();
+    await ctx.plugin(SessionProjectionRegistry).await();
+    await ctx.plugin(SystemPrompt, {}).await();
     const ordinaryKey = {};
     const ordinary = createScope(ctx, ordinaryKey);
     await ordinary.ctx.plugin(Persona, { prefix: "Ordinary native persona" }).await();

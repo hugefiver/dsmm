@@ -5,7 +5,7 @@ import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { StreamChunk } from "@deepseek-ai/dsh-llm";
 import type { ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
-import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 function gate() {
   let release!: () => void;
@@ -67,7 +67,7 @@ test("native scheduler capacity refusal publishes no overflow child while the ad
     };
     const turn = runFixtureTurn(parent);
     await entered.promise; await rejected.promise;
-    assert.equal(f.agents.list().filter(agent => f.agents.isOwnedBy(agent.id, parent)).length, 1);
+    assert.equal(f.agents.list().filter(agent => agent !== parent && f.subagents.rootOf(agent) === parent).length, 1);
     assert.equal(f.adapter.calls.filter(call => call.sessionId !== parent.id).length, 1);
     assert.equal((nativeFailure as { code: string }).code, "ACTIVATION_LIMIT_REACHED");
     release.release(); await turn;
@@ -120,7 +120,7 @@ test("forced background refuses missing native persistence without caller fallba
   const f = await nativeRoutingFixture({ defaultActive: true, subagents: { forceBackground: true } }, { persistence: false });
   try {
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
-    const result = await parent.ctx.tools.execute({ agent: parent, name: "dsmm_code_search", callId: ToolCallId("no-persistence"),
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "dsmm_code_search", callId: ToolCallId("no-persistence"),
       arguments: { description: "No persistence", prompt: "Must refuse", run_in_background: false }, signal: new AbortController().signal });
     assert.equal(result.isError, true);
     if (result.isError) assert.equal(result.error.info?.code, "PERSISTENCE_UNAVAILABLE");
@@ -149,7 +149,7 @@ for (const row of forcedCases) test(`forced background ${row.topology} ${row.nam
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
     f.adapter.beforeStream = async options => { if (options.sessionId !== parent.id) { entered.release(); await hold(options.signal, release.promise); } };
     f.adapter.streamChunks = async function* (options) { yield* answer(options.sessionId === parent.id ? "PARENT_COMPLETED" : "FORCED_CHILD_PROOF"); };
-    const schema = parent.ctx.tools.schemas(parent).find(tool => tool.name === row.name)!;
+    const schema = parent.ctx.tools.getAll(parent).find(tool => tool.name === row.name)!;
     assert.ok((schema.parameters as { properties: Record<string, unknown> }).properties.run_in_background);
     const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: parent }));
     const lifecycle = JSON.parse(prompt.split("<dsmm-child-lifecycle-state>\n")[1].split("\n</dsmm-child-lifecycle-state>")[0]);
@@ -159,7 +159,7 @@ for (const row of forcedCases) test(`forced background ${row.topology} ${row.nam
     const exposed = admitted.delegation.find(entry => entry.tool === row.name)!;
     assert.ok(exposed.parameters.includes("run_in_background"));
     assert.equal(exposed.background, true); assert.equal(exposed.forceBackground, true);
-    const result = await parent.ctx.tools.execute({ agent: parent, name: row.name, callId: ToolCallId("forced-background"),
+    const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: row.name, callId: ToolCallId("forced-background"),
       arguments: { description: "Forced parent delivery", prompt: "Return a useful result", ...row.target,
         ...row.argument === undefined ? {} : { run_in_background: row.argument } }, signal: new AbortController().signal });
     assert.equal(result.isError, false, JSON.stringify(result));

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { LlmError, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import type { ModelSelection, ModelSelectionRef } from "@deepseek-ai/dsh-agent";
+import type { ModelSelection } from "@deepseek-ai/dsh-agent";
+import type { FixtureSelection } from "./native-routing-fixture.ts";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
@@ -13,12 +14,12 @@ const primary = { provider: "fixture", model: "configured-main", reasoningEffort
 const manual = { provider: "deepseek-official", model: "user-chosen", reasoningEffort: "low" };
 
 /** Public native write/cache seams used by selectModel, without its global default persistence. */
-async function nativeSelect(agent: Agent, selection: ModelSelectionRef, route: { provider: string; model: string; reasoningEffort?: string }): Promise<ModelSelection> {
+async function nativeSelect(agent: Agent, selection: FixtureSelection, route: { provider: string; model: string; reasoningEffort?: string }): Promise<ModelSelection> {
   const selected = await agent.ctx.get("llm")!.resolveCallConfig({ provider: route.provider, model: route.model,
     ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(route.reasoningEffort) }) });
   const value = { provider: selected.provider, model: selected.model,
     ...(selected.reasoningEffort === undefined ? {} : { reasoningEffort: selected.reasoningEffort }) };
-  agent.session.append("model/selection", value);
+  agent.model.select(value);
   selection.current = value;
   return value;
 }
@@ -26,7 +27,7 @@ async function nativeSelect(agent: Agent, selection: ModelSelectionRef, route: {
 test("native root model selection stays authoritative before and after explicit user changes", async () => {
   const fixture = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-orchestrator": { primary } } });
   try {
-    const selection: ModelSelectionRef = { current: { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("high") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("high") }, assembled: undefined };
     const initial = { ...selection.current! };
     const agent = await fixture.create({}, selection, { setup(scope) {
       scope.on("agent/request", async (_frame, next) => ({ ...await next(), temperature: 0, maxTokens: 80, stop: ["END"] }));
@@ -50,7 +51,7 @@ test("native effort-only and omitted-effort selections remain authoritative", as
   const route = { provider: "deepseek-official", model: "deepseek-v4-pro", reasoningEffort: "max" };
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-orchestrator": { primary: route } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...route, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...route, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection); await runFixtureTurn(agent);
     await nativeSelect(agent, selection, { ...route, reasoningEffort: "low" }); await runFixtureTurn(agent);
     await nativeSelect(agent, selection, { provider: route.provider, model: route.model }); await runFixtureTurn(agent);
@@ -62,7 +63,7 @@ test("native effort-only and omitted-effort selections remain authoritative", as
 test("a native selection committed during assembly applies only on the later step captured by native assembly", async () => {
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-orchestrator": { primary } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection);
     await nativeSelect(agent, selection, primary); await runFixtureTurn(agent);
     let switched = false;
@@ -83,7 +84,7 @@ for (const sameValue of [false, true]) test(`native ${sameValue ? "same-value re
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [{ provider: "fixture", model: "stale-fallback" }],
     strategy: "rate-limit-fallback", rateLimit: { maxRetries: 1, initialDelayMs: 40, maxDelayMs: 40, maxTotalDelayMs: 40, switchAfterRateLimits: 1, maxSwitches: 1 } } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection);
     await nativeSelect(agent, selection, primary);
     let failed!: () => void; const firstFailure = new Promise<void>((resolve) => { failed = resolve; });
@@ -97,7 +98,10 @@ for (const sameValue of [false, true]) test(`native ${sameValue ? "same-value re
     for (let tick = 0; tick < 20 && roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission).totalDelayMs === 0; tick++) await Promise.resolve();
     assert.equal(roleRouteRuntimeState(agent as unknown as DshAgent, admission.settings, "dsmm-orchestrator", admission).totalDelayMs, 40);
     const chosen = sameValue ? primary : manual;
-    await nativeSelect(agent, selection, chosen); await turn;
+    // AgentModel.select coalesces equal choices; a replayed explicit event still invalidates pending retries.
+    if (sameValue) agent.session.append("model/selection", selection.current!);
+    else await nativeSelect(agent, selection, chosen);
+    await turn;
     assert.equal(fixture.adapter.calls.length, 1); assert.equal(hostCalls, 0);
     assert.equal(agent.session.snapshotEvents().filter((event) => event.type === "model/selection").length, 2);
     fixture.adapter.beforeStream = undefined;
@@ -111,7 +115,7 @@ for (const rootModelPolicy of ["native", "configured"] as const) test(`${rootMod
   const fixture = await nativeRoutingFixture({ rootModelPolicy, roleRouting: { "dsmm-orchestrator": { primary, fallbackRoutes: [{ provider: "fixture", model: "stale-fallback" }],
     strategy: "rate-limit-fallback", rateLimit: { initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, maxRetries: 1, switchAfterRateLimits: 1, maxSwitches: 1 } } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection);
     if (rootModelPolicy === "native") await nativeSelect(agent, selection, primary);
     let requests = 0;
@@ -133,7 +137,7 @@ for (const rootModelPolicy of ["native", "configured"] as const) test(`${rootMod
 test("future profile defaults do not rewrite an admitted root's native user selection", async () => {
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-orchestrator": { primary } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection); await nativeSelect(agent, selection, manual); await runFixtureTurn(agent);
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;
     const next = await runtime.save({ id: "new-default", expectedRevision: null, content: JSON.stringify({ version: 1, id: "new-default", settings: {
@@ -149,24 +153,25 @@ test("future profile defaults do not rewrite an admitted root's native user sele
   } finally { await fixture.dispose(); }
 });
 
-test("an auxiliary manual native route retains its policy-authorized fallback until a fresh explicit selection event", async () => {
+test("fixed-step auxiliary manual selection retries only its current route and accepts a new explicit choice next turn", async () => {
   const backup = { provider: "fixture", model: "manual-route-backup", reasoningEffort: "high" };
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary, fallbackRoutes: [backup], strategy: "rate-limit-fallback",
     rateLimit: { initialDelayMs: 0, maxDelayMs: 0, maxTotalDelayMs: 0, maxRetries: 1, switchAfterRateLimits: 1, maxSwitches: 1 } } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const agent = await fixture.createAuxiliary("dsmm-reviewer", selection);
     await runFixtureTurn(agent);
     assert.deepEqual(headerRoutes(agent), [primary]);
     await nativeSelect(agent, selection, manual);
     fixture.adapter.beforeStream = async (call) => { if (call.model === manual.model) throw new LlmError("manual-route rate limit", "RATE_LIMIT", { status: 429 }); };
-    await runFixtureTurn(agent); await runFixtureTurn(agent);
-    assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, manual.model, backup.model, backup.model]);
-    assert.deepEqual(headerRoutes(agent), [primary, manual, backup]);
+    await runFixtureTurn(agent);
+    assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, manual.model, manual.model]);
+    assert.deepEqual(headerRoutes(agent), [primary, manual]);
+    assert.equal(agent.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "error");
     fixture.adapter.beforeStream = undefined;
-    await nativeSelect(agent, selection, manual); await runFixtureTurn(agent);
-    assert.deepEqual(headerRoutes(agent), [primary, manual, backup, manual]);
-    assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, manual.model, backup.model, backup.model, manual.model]);
+    await nativeSelect(agent, selection, backup); await runFixtureTurn(agent);
+    assert.deepEqual(headerRoutes(agent), [primary, manual, backup]);
+    assert.deepEqual(fixture.adapter.calls.map(({ model }) => model), [primary.model, manual.model, manual.model, backup.model]);
   } finally { await fixture.dispose(); }
 });
 
@@ -174,7 +179,7 @@ test("a parent's explicit native model choice does not replace auxiliary role de
   const reviewer = { provider: "fixture", model: "auxiliary-reviewer", reasoningEffort: "high" };
   const fixture = await nativeRoutingFixture({ defaultActive: true, subagents: { allowRouteOverride: true }, roleRouting: { "dsmm-orchestrator": { primary }, "dsmm-reviewer": { primary: reviewer } } });
   try {
-    const selection: ModelSelectionRef = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
+    const selection: FixtureSelection = { current: { ...primary, reasoningEffort: ReasoningEffortId("max") }, assembled: undefined };
     const parent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection); await nativeSelect(parent, selection, manual); await runFixtureTurn(parent);
     for (const overridden of [false, true]) {
       const childAgent = await fixture.createAuxiliary("dsmm-reviewer", undefined, "one-shot", parent,

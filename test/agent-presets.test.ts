@@ -7,7 +7,7 @@ import { DSMM_ROLES, allowedRoleChildren, renderAgentCordis, renderPresetMetadat
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import type { DshAgent } from "../lib/dsh-types.js";
-import { headerRoutes, nativeRoutingFixture } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture } from "./native-routing-fixture.ts";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
@@ -52,7 +52,7 @@ for (const toolTopology of ["per-role", "parameterized"] as const) {
       const enabled = allowedRoleChildren("dsmm-orchestrator").filter(id => admission.settings.roles[id]);
       const roles = enabled.filter(id => DSMM_ROLES.find(row => row.id === id)!.kind === "role");
       const categories = enabled.filter(id => DSMM_ROLES.find(row => row.id === id)!.kind === "category");
-      const tools = f.ctx.get("agentPresets")!.serviceFor(root, "tools") ?? root.ctx.tools, schemas = tools.schemas(root);
+      const tools = f.ctx.get("agentPresets")!.serviceFor(root, "tools") ?? root.ctx.tools, schemas = tools.getAll(root);
       assert.equal(f.ctx.get("goals"), undefined);
       assert.equal(schemas.some(row => ["get_goal", "create_goal", "update_goal"].includes(row.name)), false);
       const expectedNames = [...toolTopology === "per-role" ? roles.map(id => id.replace(/-/gu, "_")) : ["dsmm_role"], "dsmm_category"];
@@ -77,25 +77,25 @@ for (const toolTopology of ["per-role", "parameterized"] as const) {
       assert.equal(skill.provider, "dsmm");
       assert.equal(skill.source, "bundled");
       assert.equal(await skills.get("writing-plans", lookup), undefined);
-      const loaded = await tools.execute({ agent: root, name: "skill", arguments: { name: "debugging" },
+      const loaded = await executeFixtureTool(tools, { agent: root, name: "skill", arguments: { name: "debugging" },
         callId: ToolCallId(`skill-${toolTopology}`), signal: new AbortController().signal });
       assert.equal(loaded.isError, false);
       assert.deepEqual(loaded.value, { name: skill.name, provider: skill.provider, resourceBase: skill.resourceBase, content: skill.content });
       assert.ok(skill.content.length > 0);
       assert.equal(skill.resourceBase?.kind, "directory");
       if (skill.resourceBase?.kind !== "directory") throw new Error("bundled skill requires its resource directory");
-      const resource = await tools.execute({ agent: root, name: "read", arguments: { file_path: join(skill.resourceBase.path, "references/scripts/dap.mjs") },
+      const resource = await executeFixtureTool(tools, { agent: root, name: "read", arguments: { file_path: join(skill.resourceBase.path, "references/scripts/dap.mjs") },
         callId: ToolCallId(`resource-${toolTopology}`), signal: new AbortController().signal });
       assert.equal(resource.isError, false);
       assert.ok(resource.content.some(block => block.type === "text" && block.text.length > 0));
-      const result = await tools.execute({ agent: root, name: toolTopology === "per-role" ? "dsmm_reviewer" : "dsmm_role",
+      const result = await executeFixtureTool(tools, { agent: root, name: toolTopology === "per-role" ? "dsmm_reviewer" : "dsmm_role",
         arguments: { description: "Preset route delivery", prompt: "Return a local result", ...(toolTopology === "parameterized" ? { role: "dsmm-reviewer" } : {}) },
         callId: ToolCallId(`preset-${toolTopology}`), signal: new AbortController().signal });
       assert.equal(result.isError, false);
       assert.deepEqual(result.content, [{ type: "text", text: "fixture complete" }]);
       assert.deepEqual(f.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [primary]);
       assert.deepEqual(headerRoutes(root), [], "delegation cannot rewrite the root model");
-      const denied = await tools.execute({ agent: root, name: toolTopology === "per-role" ? "dsmm_oracle" : "dsmm_role",
+      const denied = await executeFixtureTool(tools, { agent: root, name: toolTopology === "per-role" ? "dsmm_oracle" : "dsmm_role",
         arguments: { description: "Disabled target", prompt: "Do not dispatch", role: "dsmm-oracle" },
         callId: ToolCallId(`disabled-${toolTopology}`), signal: new AbortController().signal });
       assert.equal(denied.isError, true);
@@ -107,14 +107,14 @@ for (const toolTopology of ["per-role", "parameterized"] as const) {
         const plannerTools = f.ctx.get("agentPresets")!.serviceFor(planner, "tools") ?? planner.ctx.tools;
         const sentinel = join(f.profileDir, "planner-denied-sentinel");
         const before = f.adapter.calls.length;
-        const write = await plannerTools.execute({ agent: planner, name: "write", arguments: { file_path: sentinel, content: "not permitted" },
+        const write = await executeFixtureTool(plannerTools, { agent: planner, name: "write", arguments: { file_path: sentinel, content: "not permitted" },
           callId: ToolCallId(`planner-write-${toolTopology}`), signal: new AbortController().signal });
         assert.equal(write.isError, true);
         assert.equal(existsSync(sentinel), false);
         assert.equal(f.adapter.calls.length, before, "a denied child write never reaches the model");
       } finally { await f.releaseAuxiliary(planner); }
       await assert.rejects(f.subagents.startActivation({ provider: "dsmm-role-oracle", label: "Disabled oracle", delivery: "caller",
-        request: { parent: root, prompt: [] }, signal: new AbortController().signal }), { code: "NO_PROVIDER" });
+        parent: root, prompt: [], signal: new AbortController().signal }), { code: "NO_PROVIDER" });
     } finally { await f.dispose(); }
   });
 }

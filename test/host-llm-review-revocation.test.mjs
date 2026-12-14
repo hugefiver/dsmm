@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyRoleProfile, fixture, startDoc } from "./host-llm-review-fixture.mjs";
 
-for (const passthrough of [true, false]) test(`a parent admission change cancels a real child's credential wait under policy ${passthrough} before HTTP`, async t => {
+for (const passthrough of [true, false]) test(`an active child blocks parent Apply and cancellation revokes its credential wait under policy ${passthrough} before HTTP`, async t => {
   const entered = Promise.withResolvers();
   let release;
   const f = await fixture(t, { production: true, cleanup: () => release?.(new Error("fixture closed")), resolveApiKey: async (provider, reference, signal) => {
@@ -13,16 +13,19 @@ for (const passthrough of [true, false]) test(`a parent admission change cancels
   } });
   const primary = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", original: false };
   await applyRoleProfile(f, "epoch-a", { primary, fallbackRoutes: [] }, { modelParameters: { passthrough } });
-  const { run, agent } = await startDoc(f, { prompt: [{ type: "text", text: "Wait for this exact admission" }] });
+  const { run, agent, invocation } = await startDoc(f, { prompt: [{ type: "text", text: "Wait for this exact admission" }] });
   try {
     const signal = await entered.promise;
     const admitted = f.ctx.dsmmProfileRuntime.admission(agent);
-    await applyRoleProfile(f, "epoch-b", { primary: { provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "high" }, fallbackRoutes: [] });
-    assert.equal(signal.aborted, true);
-    assert.equal((await run.result).stopReason, "aborted");
-    assert.equal(f.bodies.length, 0);
+    await assert.rejects(applyRoleProfile(f, "epoch-b", { primary: { provider: "apai", model: "gpt-5.6-terra", reasoningEffort: "high" }, fallbackRoutes: [] }), { code: "busy" });
     assert.equal(f.ctx.dsmmProfileRuntime.admission(agent), admitted);
-    assert.deepEqual(admitted.childCapture.invocation.requestedRoute, primary);
+    assert.equal(signal.aborted, false);
+    agent.cancel({ kind: "user" });
+    assert.equal(signal.aborted, true);
+    assert.equal((await run.result).isError, true);
+    assert.equal(agent.session.snapshotEvents().findLast(event => event.type === "turn/end").data.reason.kind, "aborted");
+    assert.equal(f.bodies.length, 0);
+    assert.deepEqual(invocation.requestedRoute, primary);
     assert.equal(agent.session.requestHeader().config.reasoningEffort, passthrough ? "medium" : undefined);
   } finally { await run.dispose(); }
 });
