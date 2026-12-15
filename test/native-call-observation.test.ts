@@ -6,13 +6,13 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import * as NativeSubagentTool from "@deepseek-ai/dsh-tool-subagent";
 import type { RoleCallObservation, RoleCallObservationFrame } from "../src/role-control-types.ts";
 import { parseRoleCallObservationFrame } from "../lib/role-control-remote.js";
-import { gate, nativeControlFixture } from "./role-control-fixture.ts";
-import { executeFixtureTool } from "./native-routing-fixture.ts";
+import { gate, nativeControlFixture, remoteErrorOf } from "./role-control-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin } from "./native-routing-fixture.ts";
 
 type Fixture = Awaited<ReturnType<typeof nativeControlFixture>>;
-async function open(fixture: Fixture, parent: Agent, signal = new AbortController().signal) {
+async function open(fixture: Fixture, parent: Agent, signal = new AbortController().signal, peer = fixture.ctx.connection.browserPeer) {
   const stream = await fixture.ctx.typertGateway.stream({ namespace: "dsmmChildren", method: "observe",
-    args: { sessionId: parent.id }, peer: fixture.ctx.connection.browserPeer, signal }) as AsyncIterable<RoleCallObservationFrame>;
+    args: { sessionId: parent.id }, peer, signal }) as AsyncIterable<RoleCallObservationFrame>;
   return stream[Symbol.asyncIterator]();
 }
 async function snapshot(fixture: Fixture, parent: Agent) {
@@ -41,6 +41,49 @@ async function install(fixture: Fixture, toolName = "subagent") {
   await fixture.ctx.plugin(NativeSubagentTool, { provider: "spawn", toolName }).await();
   return fixture.create({ agentPreset: "standard" });
 }
+
+test("Desktop operator reads the root profile and follows a named native reviewer", { timeout: 20000 }, async t => {
+  const desktop = await nativeFixturePlugin("@deepseek-ai/dsh-host-authentication-desktop").catch(error => {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+  });
+  if (!desktop) return t.skip("Desktop authentication provider not installed");
+  const f = await nativeControlFixture(), held = gate();
+  f.adapter.beforeStream = () => held.promise;
+  try {
+    const parent = await install(f), secret = "x".repeat(43);
+    const verifier = f.ctx.plugin(desktop, { readSecret: () => secret });
+    await verifier.await();
+    const admission = f.ctx.connection.authentication.authenticate({ headers: { cookie: `dsh-desktop-session=${secret}` } });
+    assert.ok("peer" in admission);
+    const { peer } = admission;
+    const describe = (caller: typeof peer) => f.ctx.typertGateway.invoke({ namespace: "dsmmProfiles", method: "describeSession", args: { sessionId: parent.id }, peer: caller });
+    const rejected = (error: unknown) => remoteErrorOf(error)?.code === "dsmm-profiles/refused";
+    await assert.rejects(describe({ ...peer, async dispose() {} }), rejected);
+    const lookalike = f.ctx.plugin({ name: desktop.name, inject: ["connection"], apply() {} });
+    await lookalike.await();
+    await assert.rejects(describe(lookalike.ctx.connection.createPeer({ principal: { kind: "owner" } })), rejected);
+    const iterator = await open(f, parent, undefined, peer);
+    try {
+      assert.equal((await iterator.next()).value?.type, "snapshot");
+      const snapshot = await describe(peer) as { sessionId: string };
+      assert.equal(snapshot.sessionId, parent.id);
+      const routing = await f.ctx.typertGateway.invoke({ namespace: "dsmmSubagentRouting", method: "describeSession",
+        args: { sessionId: parent.id }, peer }) as { sessionId: string };
+      assert.equal(routing.sessionId, parent.id);
+      const result = await executeFixtureTool(parent.ctx.tools, { agent: parent, name: "subagent", callId: ToolCallId("review-call"),
+        arguments: { name: "reviewer", description: "Review", prompt: "Review locally" }, signal: new AbortController().signal });
+      assert.equal(result.isError, false);
+      const active = await nextCall(iterator, call => call.callId === "review-call" && call.actualRoute.status === "known");
+      assert.ok(active.kind === "native" && active.nativeName === "reviewer" && active.phase === "active");
+      held.release();
+      const final = await nextCall(iterator, call => call.runId === active.runId && call.phase === "settled");
+      assert.equal(final.childId, active.childId);
+      assert.equal(final.stopReason, "completed");
+    } finally { await iterator.return?.(); }
+    await verifier.dispose();
+    await assert.rejects(describe(peer));
+  } finally { held.release(); await f.dispose(); }
+});
 
 test("native receipt binds the exact call after its own header, remains active and preserves native result", { timeout: 20000 }, async () => {
   const f = await nativeControlFixture(), entered = gate(), held = gate(), receipt = gate(), abort = new AbortController();

@@ -139,11 +139,9 @@ export class DsmmSubagentRoutingHost extends TypertRemoteService {
   @Remote
   describeSession(sessionId: string): Promise<SubagentRoutingSessionSnapshot> {
     return this.invokeSession(sessionId, agent => {
-      const connection = this.ctx.get("connection") as HostConnectionHandle | undefined;
       const webServer = this.ctx.get("webServer") as { host?: string } | undefined;
       const settings = this.ctx.get("settings") as { writable?: boolean } | undefined;
-      const canModify = ownsOperatorPeer(this.ctx, connection, this.ctx.invocation?.peer)
-        && webServer?.host === "127.0.0.1" && settings?.writable === true;
+      const canModify = webServer?.host === "127.0.0.1" && settings?.writable === true;
       return this.runtime.describeSession(agent, this.settings(agent), canModify);
     }, true);
   }
