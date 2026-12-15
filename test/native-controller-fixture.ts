@@ -2,8 +2,29 @@ import assert from "node:assert/strict";
 import type { Context } from "@deepseek-ai/cordis";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
-import { AttachmentStore } from "@deepseek-ai/dsh-attachment";
+import { AttachmentId, AttachmentStore, type ImageAttachmentRef, type SaveImageAttachment } from "@deepseek-ai/dsh-attachment";
 import { nativeFixturePlugin } from "./native-routing-fixture.ts";
+
+export const fixturePng = { type: "image", mediaType: "image/png", name: "pixel.png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } as const;
+
+export class FixtureAttachments extends AttachmentStore {
+  readonly imageLimits = { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 32, mediaTypes: ["image/png" as const] };
+  private pixel?: Uint8Array;
+  async validateImage(input: SaveImageAttachment) {
+    assert.equal(input.mediaType, fixturePng.mediaType);
+    assert.equal(Buffer.from(input.data).toString("base64"), fixturePng.data);
+  }
+  async saveImage({ data, mediaType, name }: SaveImageAttachment) {
+    this.pixel = data;
+    return { attachmentId: AttachmentId("pixel"), mediaType, bytes: data.length, width: 1, height: 1, ...(name === undefined ? {} : { name }) };
+  }
+  async readImage(ref: ImageAttachmentRef) {
+    assert.equal(ref.attachmentId, "pixel");
+    assert.ok(this.pixel);
+    return { ref, data: this.pixel };
+  }
+}
 
 /** Native controller services backed only by fixture-local memory. */
 export async function installFixtureController(ctx: Context): Promise<void> {
@@ -19,13 +40,7 @@ export async function installFixtureController(ctx: Context): Promise<void> {
     }
   }
   await ctx.plugin(MemoryCredentials).await();
-  class TextOnlyAttachments extends AttachmentStore {
-    readonly imageLimits = { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 32, mediaTypes: ["image/png" as const] };
-    async validateImage(): Promise<never> { throw new Error("Text fixture has no image decoder"); }
-    async saveImage(): Promise<never> { throw new Error("Text fixture has no image storage"); }
-    async readImage(): Promise<never> { throw new Error("Text fixture has no image storage"); }
-  }
-  await ctx.plugin(TextOnlyAttachments).await();
+  await ctx.plugin(FixtureAttachments).await();
   ctx.provide("remoteAccess", { decide() { return { kind: "deny", reason: "policy" }; } });
   for (const name of ["dsh-typert-registry", "dsh-api-gateway", "dsh-client-connection", "dsh-client-file-upload", "dsh-agent-default-model"]) {
     const module = await load(name);

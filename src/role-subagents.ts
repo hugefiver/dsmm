@@ -289,13 +289,17 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
         const teamGuidance = teams?.isEnabled(agent as Agent) ? buildDsmmTeamGuidance(visible.map(tool => tool.name)) : "";
         if (identity.role === undefined) return teamGuidance;
         const captured = capturedRoleInvocation(agent);
+        const runtime = ctx.get("subagents");
+        const endpoint = ctx.get("typert")?.local.get("subagents/prompt");
+        const browserPrompt = typeof ctx.get("typertGateway")?.invoke === "function" && endpoint?.service === "subagents"
+          && (endpoint.implementation ?? endpoint.method) === "prompt" && typeof runtime?.prompt === "function";
         const delegationGuidance = buildDsmmDelegationGuidance(settings, { scope: identity.child ? "child" : "root", tools: visible,
           delegation: tools === undefined ? [] : admittedCallableRoleInventory(agent, settings, policy, tools),
           // Pin prompt-facing invocation metadata to the captured initial observation so later turns do not flip routeKind or effort and invalidate prompt cache.
           ...(captured === undefined ? {} : { invocation: { view: invocationView(captured, DSMM_ROLES.find(role => role.id === captured.target)!.name, "continuable", { childId: agent.id }), routeKind: "initial" } }),
           runtimeAdmission: getSettings.subagentRuntime?.(), capabilities: { continuable: true, nativeChildDelivery: true,
-            nativeTree: typeof (ctx.get("subagents") as unknown as { rootOf?: unknown } | undefined)?.rootOf === "function",
-            ...(ctx.get("dsmmChildren") === undefined ? {} : { nativeBrowserPrompt: { surface: "conversation.dsmm-children" } }) } });
+            nativeTree: typeof runtime?.rootOf === "function",
+            ...(browserPrompt ? { nativeBrowserPrompt: { surface: "subagents.prompt" } } : {}) } });
         return [delegationGuidance, teamGuidance].filter(Boolean).join("\n\n");
       } });
       state.promptRealm = promptRealm;

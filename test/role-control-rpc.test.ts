@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import type { PromptContentPart } from "@deepseek-ai/dsh-attachment";
 import { SessionId } from "@deepseek-ai/dsh-session";
+import { TYPERT } from "@deepseek-ai/dsh-subagent/typert";
+import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import { nativeControlFixture, gate, remoteErrorOf, ROLE_CONTROL_REMOTE } from "./role-control-fixture.ts";
+import { FixtureAttachments, fixturePng } from "./native-controller-fixture.ts";
+import { VisionFixtureAdapter } from "./native-routing-fixture.ts";
 import type { ChildSessionSnapshot, RoleControlDescendantsSnapshot } from "../src/role-control-types.ts";
 
 const refused = (code: string) => (error: unknown) => {
@@ -61,6 +67,53 @@ test("native Gateway queue/steer preserve request identity and interrupt acknowl
     assert.equal(f.ctx.dsmmNativeAdmission.invocation(resumed)?.target, "dsmm-coding");
     await f.subagents.drainDescendants([root]);
   } finally { held.release(); await f.dispose(); }
+});
+
+for (const [initial, model] of [["text", "vision"], ["vision", "text"]]) test(`native cold child image prompt after ${initial} → ${model} selection`, async () => {
+  const f = await nativeControlFixture({ roleRouting: { "dsmm-coding": { primary: { provider: "fixture", model: initial } } } }, new VisionFixtureAdapter());
+  try {
+    await f.ctx.plugin(FixtureAttachments).await();
+    f.ctx.typert.register(TYPERT as TypertContribution);
+    const root = await f.create();
+    const child = await f.createAuxiliary("dsmm-coding", undefined, "continuable", root);
+    await f.releaseAuxiliary(child);
+    const parent = await f.restartRoot(root);
+    assert.equal(f.agents.get(child.id), undefined);
+    assert.equal(f.adapter.calls.find(call => call.sessionId === child.id)?.model, initial);
+    const before = f.adapter.calls.length;
+    const invoke = (method: string, request: Record<string, unknown>) => f.ctx.typertGateway.invoke({
+      namespace: "subagents", method, args: { request }, peer: f.ctx.connection.browserPeer,
+    });
+    const choice = { provider: "fixture", model };
+    assert.deepEqual(await invoke("selectModelByUser", { childSessionId: child.id, ...choice }), { selected: choice });
+    assert.equal(f.agents.get(child.id), undefined);
+    assert.equal(f.adapter.calls.length, before);
+    const text = { type: "text", text: "Continue the child task" } as const;
+    const prompt = (content: PromptContentPart[]) => invoke("prompt", { childSessionId: child.id, requestId: randomUUID(), delivery: "queue", content });
+    const withImage = prompt([text, fixturePng]);
+    if (model === "text") {
+      await assert.rejects(withImage, {
+        code: "subagent/attachment-invalid", details: { reason: "MODEL_DOES_NOT_SUPPORT_IMAGES" },
+      });
+      assert.equal(f.adapter.calls.length, before);
+      await prompt([text]);
+    } else await withImage;
+    const resumed = f.agents.get(child.id)!;
+    await resumed.whenIdle();
+    assert.equal(resumed.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
+    const calls = f.adapter.calls.slice(before).filter(call => call.sessionId === child.id);
+    assert.deepEqual(calls.map(call => call.model), [model]);
+    const message = calls[0].messages.filter(message => message.role === "user").at(-1);
+    assert.ok(message);
+    assert.deepEqual(message.content.filter(part => part.type === "text"), [text]);
+    const image = message.content.find(part => part.type === "image");
+    if (model === "vision") {
+      assert.ok(image && !image.offloaded);
+      const stored = await f.ctx.attachments.readImage(image.attachment);
+      assert.equal(Buffer.from(stored.data).toString("base64"), fixturePng.data);
+    } else assert.equal(image, undefined);
+    await f.subagents.drainDescendants([parent]);
+  } finally { await f.dispose(); }
 });
 
 test("native catalog projections bound labels and keep external entries and descendant queries read-only", { timeout: 20000 }, async t => {

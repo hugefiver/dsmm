@@ -7,7 +7,8 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-session-controller";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
-import { headerRoutes, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { headerRoutes, nativeRoutingFixture, runFixtureTurn, VisionFixtureAdapter } from "./native-routing-fixture.ts";
+import { fixturePng } from "./native-controller-fixture.ts";
 import { roleRouteRuntimeState } from "../lib/role-routing.js";
 
 const primary = { provider: "fixture", model: "configured-main", reasoningEffort: "max" };
@@ -45,6 +46,27 @@ test("native root model selection stays authoritative before and after explicit 
     assert.deepEqual(fixture.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [initial, manual, manual]);
     assert.ok(fixture.adapter.calls.every(call => call.temperature === 0 && call.maxTokens === 80));
   } finally { await fixture.dispose(); }
+});
+
+test("root image admission follows the current native selection in both directions", async () => {
+  const f = await nativeRoutingFixture({ defaultActive: true }, { controller: true, adapter: new VisionFixtureAdapter() });
+  try {
+    const agent = await f.create({}, undefined, { agentOptions: { provider: "fixture", model: "text" } });
+    const sessionId = agent.id, controller = f.ctx.sessionController;
+    const select = (model: string) => controller.selectModel({ sessionId, provider: "fixture", model });
+    const prompt = () => controller.prompt({ sessionId, mode: "queue", content: [fixturePng],
+      requestId: crypto.randomUUID() as Parameters<typeof controller.prompt>[0]["requestId"] }, new AbortController().signal);
+    await select("vision");
+    assert.deepEqual(await prompt(), { accepted: true });
+    await agent.whenIdle();
+    assert.deepEqual(f.adapter.calls.map(call => call.model), ["vision"]);
+    assert.ok(f.adapter.calls[0].messages.some(message => message.role === "user"
+      && message.content.some(part => part.type === "image" && part.attachment.name === fixturePng.name)));
+    await select("text");
+    await assert.rejects(prompt(), { code: "session/attachment-invalid", details: { reason: "MODEL_DOES_NOT_SUPPORT_IMAGES" } });
+    assert.equal(agent.inbox.nextTurn.length, 0);
+    assert.equal(f.adapter.calls.length, 1);
+  } finally { await f.dispose(); }
 });
 
 test("native effort-only and omitted-effort selections remain authoritative", async () => {

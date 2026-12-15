@@ -52,7 +52,7 @@ Fourteen skills use Agent-scoped metadata discovery and lazy bodies, preserving 
 
 ## Limits
 
-On DSH `0.2.1-rc.2`, native image preflight can still inspect old `agent.options` before request routing, both for root model switches and cold children reconstructed from historical descriptor models. Text restoration uses the refreshed DSMM route; image continuation may fail when the old model is unavailable or lacks image support. There is no public atomic preflight-route/options refresh interface. DSMM does not modify readonly options or falsify model capabilities. A later Host version must expose a supported route-aware preflight boundary, and upgrades must recheck root and child image behavior. Native persisted persona/toolFilter registrations and unresolved independent presets remain Host-owned; see [compatibility](compatibility.md#native-history-composition).
+DSH owns model selection and image admission for roots and continuable children. DSMM uses the native result without modifying Agent options or overriding model capabilities. Native persisted persona/toolFilter registrations and unresolved independent presets remain Host-owned; see [compatibility](compatibility.md#native-history-composition).
 
 Native approval remains final for its exact call/scope, not a reusable permission. Relevant policy changes coordinate revocation; unrelated display/model saves aren't second approval gates. See [native permissions](native-permissions.md).
 

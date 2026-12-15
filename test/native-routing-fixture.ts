@@ -103,6 +103,16 @@ export class RoutingFixtureAdapter extends LlmAdapter {
   }
 }
 
+export class VisionFixtureAdapter extends RoutingFixtureAdapter {
+  override async listModels(provider: string) {
+    return Promise.all(["text", "vision"].map(model => this.resolveModel(provider, model)));
+  }
+  override async resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    const info = await super.resolveModel(provider, model);
+    return model === "vision" ? { ...info, inputModalities: ["text", "image"] } : info;
+  }
+}
+
 let fixtureSequence = 0;
 const initialAuxiliaryTurns = new WeakMap<Agent, { release(): void; entered: Promise<void> }>();
 function holdAuxiliaryTurn(agent: Agent, selection?: FixtureSelection): void {

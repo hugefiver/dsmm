@@ -5,6 +5,9 @@ import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { StreamChunk } from "@deepseek-ai/dsh-llm";
 import type { ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
+import { TYPERT } from "@deepseek-ai/dsh-subagent/typert";
+import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
+import { nativeControlFixture } from "./role-control-fixture.ts";
 import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 function gate() {
@@ -40,6 +43,23 @@ function* answer(text: string): Generator<StreamChunk> {
   yield { type: "block-end", index: 0, block: { type: "text", text } };
   yield { type: "finish", reason: { kind: "stop" } };
 }
+
+test("browser prompt capability follows live native Gateway registration independently of DSMM controls", async () => {
+  const f = await nativeControlFixture();
+  try {
+    const parent = await f.create();
+    const surface = async () => {
+      const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: parent }));
+      return JSON.parse(prompt.split("<dsmm-child-lifecycle-state>\n")[1].split("\n</dsmm-child-lifecycle-state>")[0]).browserPromptSurface;
+    };
+    assert.ok(f.ctx.typert.local.get("dsmmChildren/prompt"));
+    assert.equal(await surface(), null);
+    const withdraw = f.ctx.typert.register(TYPERT as TypertContribution);
+    assert.equal(await surface(), "subagents.prompt");
+    await withdraw();
+    assert.equal(await surface(), null);
+  } finally { await f.dispose(); }
+});
 
 test("native scheduler capacity refusal publishes no overflow child while the admitted sibling is held", { timeout: 15000 }, async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, roleRouting: {
