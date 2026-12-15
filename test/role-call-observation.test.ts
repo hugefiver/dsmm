@@ -151,6 +151,42 @@ test("real stream and success meta whitelist route fields while the observation 
   } finally { abort.abort(); await fixture.dispose(); }
 });
 
+test("logged foreground reuse replaces a settled call before the next result but overlapping reuse removes it", { timeout: 20000 }, async () => {
+  const fixture = await nativeControlFixture(), abort = new AbortController(), held = gate();
+  try {
+    const root = await fixture.create(), callId = ToolCallId("logged-repeat");
+    const logged = async (step: number) => {
+      const batch = await root.ctx.tools.execute({ agent: root, signal: new AbortController().signal, log: { turn: 1, step },
+        calls: [{ type: "tool-call", id: callId, name: "dsmm_category", arguments: JSON.stringify({
+          category: "dsmm-coding", description: `Call ${step}`, prompt: "Return a local answer",
+        }) }] });
+      const result = batch.results[0].result;
+      assert.equal(result.isError, false);
+      return result.meta as { childId: string; routeComparison: { childId: string } };
+    };
+    const first = await logged(1);
+    const stream = await open(fixture, root, abort.signal), iterator = stream[Symbol.asyncIterator]();
+    const settled = await nextCall(iterator, call => call.callId === callId);
+    assert.equal(settled.phase, "settled");
+    assert.equal(settled.childId, first.childId);
+
+    fixture.adapter.beforeStream = () => held.promise;
+    const second = logged(2);
+    const live = await nextCall(iterator, call => call.callId === callId && call.actualRoute.status === "known");
+    assert.equal(live.phase, "active");
+    assert.notEqual(live.childId, first.childId);
+    assert.equal(root.session.snapshotEvents().filter(event => event.type === "tool/result" && event.data.message.toolCallId === callId).length, 1);
+
+    const overlapping = logged(3);
+    await nextRemoval(iterator, callId);
+    held.release();
+    const [secondMeta, thirdMeta] = await Promise.all([second, overlapping]);
+    assert.equal(secondMeta.childId, live.childId);
+    assert.notEqual(thirdMeta.childId, live.childId);
+    for (const meta of [first, secondMeta, thirdMeta]) assert.equal(meta.routeComparison.childId, meta.childId);
+  } finally { abort.abort(); held.release(); await fixture.dispose(); }
+});
+
 test("same-session repeated callId executes and removes ambiguous live projection while each result keeps exact child evidence", { timeout: 20000 }, async () => {
   const fixture = await nativeControlFixture(), abort = new AbortController();
   try {

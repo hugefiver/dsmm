@@ -1,12 +1,15 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type {} from "@deepseek-ai/dsh-client-locale/client";
 import type {} from "@deepseek-ai/dsh-client-ui-renderer/client";
+import type { HostObservable, InjectFace } from "@deepseek-ai/dsh-client-ui-slots";
+import type { SessionId } from "@deepseek-ai/dsh-session/types";
 import { useState } from "react";
 import { Button, CodeBlock, DisclosureRow, IconAgentPresetOutlineRegular, SegmentedControl, StateDot, TextShimmer } from "@deepseek-ai/dsh-client-ui-primitives";
 import { actualRoleTool, observedRoleTool, preparingRoleTool, requestedRoleTool, roleToolDisplay, roleToolKeys, technicalJsonData, technicalTableRows } from "./RoleToolView-data.js";
 import { ROLE_TOOL_NS, roleToolEn, roleToolZh } from "./RoleToolView-locales.js";
 import { registerNativeToolViews } from "./NativeToolView.js";
 import { childConversationAction, childConversationInjection, useCardObservation, type ChildConversationCardProps } from "./child-conversation.js";
+import { isSyntheticStaleInterrupted, parentCallWindowSource, resolveRoleCallSpan, type ParentCallWindowIndex } from "./parent-call-window.js";
 import type { RoleCallObservationController } from "./role-call-observations.js";
 const styles = `
 .dsmm-role-tool{min-width:0;color:var(--dsw-alias-label-primary);font-family:var(--dsw-font-family);font-size:14px;line-height:22px}
@@ -39,19 +42,35 @@ const styles = `
 .dsmm-role-tool :is(button,[role=button],summary):focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:2px}
 `;
 
-export function RoleToolView(props: ChildConversationCardProps) {
+type RoleConversationCardProps = ChildConversationCardProps & InjectFace<{
+  hooks: { parentCalls: HostObservable<ParentCallWindowIndex> };
+}>;
+
+export function RoleToolView(props: RoleConversationCardProps) {
   const { expanded, toggle } = props.useDisclosure();
   const partial = props.phase === "preparing" ? preparingRoleTool(props.toolName, props.block.args) : undefined;
   const { t } = props;
   const raw = props.phase === "preparing" ? partial!.preview : props.phase === "start" ? props.block.argsRaw : props.block.call?.argsRaw ?? "";
   const requested = partial?.requested ?? requestedRoleTool(props.toolName, raw);
-  const observation = useCardObservation(props);
+  const rawObservation = useCardObservation(props);
+  const roleObservation = props.phase === "preparing" || rawObservation?.kind === "native" ? undefined : rawObservation;
+  const cardTime = props.phase === "start" ? props.block.time : props.phase === "result" ? props.block.callTime ?? undefined : undefined;
+  const foregroundRoot = roleObservation?.delivery === "caller" && roleObservation.rootCallId === props.callId;
+  const matchedSpan = props.useParentCalls(index => foregroundRoot
+    ? resolveRoleCallSpan(index, props.callId, props.toolName, roleObservation.childId, cardTime) : undefined);
+  const observation = foregroundRoot && !matchedSpan ? undefined : roleObservation;
   const observationStatus = props.useRoleCalls(state => state.status);
   const observationIssue = props.useRoleCalls(state => state.issue);
-  const result = props.phase === "result" ? props.block : undefined;
+  const rawResult = props.phase === "result" ? props.block : undefined;
+  const observed = observation === undefined ? undefined : observedRoleTool(props.toolName, observation);
+  const suppressSyntheticInterrupted = rawResult !== undefined
+    && matchedSpan !== undefined && matchedSpan.resultSeq === undefined
+    && observationStatus === "live"
+    && (observed?.phase === "active" || observed?.phase === "settled" && observed.stopReason !== undefined)
+    && isSyntheticStaleInterrupted(rawResult, matchedSpan.seq);
+  const result = suppressSyntheticInterrupted ? undefined : rawResult;
   const failed = result !== undefined && (result.isError || result.error != null);
   const persisted = result === undefined ? undefined : actualRoleTool(props.toolName, result.meta, failed);
-  const observed = observation === undefined ? undefined : observedRoleTool(props.toolName, observation);
   const inactivePersisted = persisted === undefined || persisted.phase === "settled" ? persisted : persisted.childId === undefined
     ? { ...persisted, routeComparison: undefined }
     : { ...persisted, routeComparison: { childId: persisted.childId,
@@ -194,8 +213,13 @@ export function registerRoleToolViews(ctx: Context, observations: RoleCallObserv
     document.head.append(style); return () => style.remove();
   }, "dsmm: role tool styles");
   const inject = childConversationInjection(ctx, observations);
+  const parentCalls = parentCallWindowSource(ctx);
+  const roleInject = (sessionId: SessionId) => {
+    const base = inject(sessionId);
+    return { hooks: { ...base.hooks, parentCalls: parentCalls(sessionId) } };
+  };
   ctx.slots.inject("tool.call.toolview", () => {
-    const disposers = [...Object.keys(roleToolKeys), "dsmm_role", "dsmm_category"].map(key => ctx.slots.register({ name: "tool.call.toolview", key, locale: ROLE_TOOL_NS, inject }, RoleToolView));
+    const disposers = [...Object.keys(roleToolKeys), "dsmm_role", "dsmm_category"].map(key => ctx.slots.register({ name: "tool.call.toolview", key, locale: ROLE_TOOL_NS, inject: roleInject }, RoleToolView));
     disposers.push(registerNativeToolViews(ctx, inject));
     return () => { for (const dispose of disposers.reverse()) dispose(); };
   });

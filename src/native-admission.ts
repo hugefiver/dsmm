@@ -55,8 +55,17 @@ interface CallRecordBase {
   stopReason?: RoleCallStopReason;
 }
 
+interface LoggedCall {
+  readonly callId: string;
+  readonly name: string;
+  readonly seq: number;
+  readonly time: number;
+  readonly previousSeq?: number;
+  resultSeq?: number;
+}
 interface RoleCallRecord extends CallRecordBase {
   readonly kind: "role";
+  readonly logged?: LoggedCall;
   readonly invocation: ResolvedRoleInvocation;
   readonly role: Exclude<DsmmRoleId, "dsmm-orchestrator">;
   readonly label: string;
@@ -162,7 +171,8 @@ export class NativeAdmission {
   private readonly failedInstallations = new WeakSet<Agent>();
   private readonly blankUpdates = new WeakMap<Agent, Promise<void>>();
   private readonly getters = new WeakMap<Agent, DsmmSettingsGetter>();
-  private readonly executions = new WeakMap<Agent, Set<ToolExecution["token"]>>();
+  private readonly pendingCallLogs = new WeakMap<Agent, LoggedCall>();
+  private readonly executions = new WeakMap<Agent, Map<ToolExecution["token"], LoggedCall | undefined>>();
   private readonly observedCalls = new WeakMap<Agent, Map<string, CallRecord>>();
   private readonly observedCallRecords = new WeakMap<Agent, Set<CallRecord>>();
   private readonly ambiguousCallIds = new WeakMap<Agent, Set<string>>();
@@ -206,6 +216,22 @@ export class NativeAdmission {
     }, { global: true, prepend: true });
     ctx.on("session/event", (session, event) => {
       if (event.type === "request/header") this.observeCallRequestHeader(session, event.data.header.config);
+      if (event.type !== "tool/call" && event.type !== "tool/result") return;
+      const parent = this.ctx.agents.get(session.id);
+      if (!parent || parent.session !== session || !this.owns(parent)) return;
+      const callId = event.type === "tool/call" ? event.data.callId : event.data.message.toolCallId;
+      const record = this.observedCalls.get(parent)?.get(callId);
+      const logged = record?.kind === "role" && record.delivery === "caller" ? record.logged : undefined;
+      if (event.type === "tool/call") {
+        const previousSeq = logged?.resultSeq !== undefined && logged.resultSeq < event.seq && logged.time < event.time
+          ? logged.seq : undefined;
+        if (logged) delete logged.resultSeq;
+        this.pendingCallLogs.set(parent, { callId, name: event.data.name, seq: event.seq, time: event.time, previousSeq });
+      } else {
+        if (this.pendingCallLogs.get(parent)?.callId === callId) this.pendingCallLogs.delete(parent);
+        if (logged && record?.phase === "settled" && logged.seq < event.seq
+          && event.sourceEventSeqs?.length === 1 && event.sourceEventSeqs[0] === logged.seq) logged.resultSeq = event.seq;
+      }
     }, { global: true });
     ctx.on("agent/disposed", ({ agent }) => {
       void this.retireAgent(agent).catch(() => {});
@@ -807,8 +833,13 @@ export class NativeAdmission {
   }
   private trackExecution(exec: Readonly<ToolExecution>): void {
     if (!exec.agent || !this.owns(exec.agent)) return;
-    const active = this.executions.get(exec.agent) ?? new Set<ToolExecution["token"]>();
-    active.add(exec.token); this.executions.set(exec.agent, active);
+    const active = this.executions.get(exec.agent) ?? new Map<ToolExecution["token"], LoggedCall | undefined>();
+    if (active.has(exec.token)) return;
+    // The Host appends the root call immediately before ordered pre-execute, while bodies can overlap.
+    const logged = exec.parent === undefined && exec.callId === exec.rootCallId ? this.pendingCallLogs.get(exec.agent) : undefined;
+    if (logged) this.pendingCallLogs.delete(exec.agent);
+    active.set(exec.token, logged?.callId === exec.callId && logged.name === exec.name ? logged : undefined);
+    this.executions.set(exec.agent, active);
   }
   async reserve(exec: Readonly<ToolExecution>, invocation: ResolvedRoleInvocation, provider: SubagentProvider, label: string,
     delivery: RoleCallDelivery, maxDepth?: number): Promise<{ childId: SessionId; release(): Promise<void>; signal: AbortSignal; view(): DsmmInvocationView }> {
@@ -834,9 +865,12 @@ export class NativeAdmission {
       const callId = String(exec.callId), rootCallId = String(exec.rootCallId), calls = this.callsFor(parent);
       let ambiguous = this.ambiguousCallIds.get(parent);
       if (ambiguous === undefined) { ambiguous = new Set(); this.ambiguousCallIds.set(parent, ambiguous); }
-      const duplicate = calls.has(callId) || ambiguous.has(callId);
+      const logged = this.executions.get(parent)?.get(exec.token), previous = calls.get(callId);
+      const serial = delivery === "caller" && logged?.previousSeq !== undefined && previous?.kind === "role"
+        && previous.parentAdmission === parentAdmission && previous.logged?.seq === logged.previousSeq;
+      const duplicate = previous !== undefined && !serial || ambiguous.has(callId);
       if (duplicate) { ambiguous.add(callId); calls.delete(callId); }
-      const observation: RoleCallRecord = { kind: "role", parent, parentAdmission, token: exec.token, callId, rootCallId, childId, invocation, role,
+      const observation: RoleCallRecord = { kind: "role", parent, parentAdmission, token: exec.token, callId, rootCallId, childId, invocation, role, logged,
         label, provider: provider.name, delivery, phase: "reserved", actualRoute: Object.freeze({ status: "unknown", reason: "not-observed" }) };
       const pending: Pending = Object.freeze({ childId, parent, parentAdmission, callId: exec.callId, invocation, admission, provider, expectedPreset, presetScope, signal, maxDepth, toolFilter, observation });
       this.recordsFor(parent).add(observation);

@@ -47,6 +47,7 @@ test("native lazy argument reads update requested labels and preserve dispatched
   const workspace = { openSession: (target: SessionTarget) => { opened.push(target); } };
   const emptyObservation = { sessionId: "root", status: "live" as const, calls: new Map<string, RoleCallObservation>() };
   const common = { toolName: "dsmm_role", callId: "stream-call", sessionId: "root", useDisclosure: () => ({ expanded: true, setExpanded() {}, toggle() {} }),
+    useParentCalls: (select: (index: unknown) => unknown) => select(undefined),
     useRoleCalls: <T,>(selector: (state: typeof emptyObservation) => T) => selector(emptyObservation),
     useChildWorkspace: <T,>(selector: (value: typeof workspace) => T) => selector(workspace), useProjection: () => undefined,
     inspect: () => { inspect++; }, t: (key: keyof typeof roleToolEn) => roleToolEn[key] };
@@ -117,8 +118,9 @@ test("native lazy argument reads update requested labels and preserve dispatched
     phase: "result", block: confirmed } as Parameters<typeof module.exports.RoleToolView>[0])), undefined);
   const nativeView = () => createElement("native-original");
   const nativeT = (key: string) => key;
+  const { useParentCalls: _parentCalls, ...nativeCommon } = common;
   const renderNative = (record: object, overrides: object = {}) => module.exports.NativeToolView({
-    ...common, toolName: "subagent", nativeView, nativeT, phase: "result", block: record, ...overrides,
+    ...nativeCommon, toolName: "subagent", nativeView, nativeT, phase: "result", block: record, ...overrides,
   } as Parameters<typeof module.exports.NativeToolView>[0]);
   const openNative = (tree: ReturnType<typeof renderNative>) => {
     const original = tree.props.children[0];
@@ -266,12 +268,24 @@ test("native lazy argument reads update requested labels and preserve dispatched
   assert.equal(concurrentTreeB.props["data-phase"], "active");
   assert.equal(concurrentTreeB.props.children[0].props.running, true);
 
-  const registrations: Array<{ options: { key: string; inject(sessionId: string): { hooks: { roleCalls: object } } }; component: unknown }> = [];
+  const call = { callId: common.callId, name: common.toolName };
+  const entries = [
+    { type: "tool/call", seq: 1, time: 100, data: call },
+    { type: "subagent/catalog", seq: 2, data: { childId: "old" } },
+    { type: "tool/result", seq: 3, sourceEventSeqs: [1], data: { message: { toolCallId: common.callId } } },
+    { type: "tool/call", seq: 8, time: 200, data: call },
+  ].map(event => ({ type: "event", event }));
+  let window = { revision: 1, change: { kind: "replace", entries }, entries };
+  const sessions = { binding: () => ({ eventSource: { getSnapshot: () => window } }) };
+  type Registration = { key: string; inject(sessionId: string): { hooks: { roleCalls: object; parentCalls: { getSnapshot(): unknown } } } };
+  const registrations: Array<{ options: Registration; component: unknown }> = [];
   const sharedSource = { getSnapshot: () => observedState, subscribe: () => () => {} };
-  module.exports.registerRoleToolViews({ effect() {}, inject() {}, locale: { register() {} }, slots: {
+  module.exports.registerRoleToolViews({ effect() {}, inject(deps: string[], install: (scope: object) => void) {
+    if (deps.includes("sessions")) install({ get: () => sessions, effect() {} });
+  }, locale: { register() {} }, slots: {
     inject(_name: string, install: () => void) { install(); },
     entries() { return []; }, subscribe() { return () => {}; },
-    register(options: { key: string; inject(sessionId: string): { hooks: { roleCalls: object } } }, component: unknown) {
+    register(options: Registration, component: unknown) {
       registrations.push({ options, component }); return () => {};
     },
   } } as never, { source(sessionId: string) { assert.equal(sessionId, "root"); return sharedSource; } } as never);
@@ -279,6 +293,30 @@ test("native lazy argument reads update requested labels and preserve dispatched
   const registered = registrations.find(row => row.options.key === "dsmm_role")!;
   assert.equal(registered.component, module.exports.RoleToolView);
   assert.equal(registered.options.inject("root").hooks.roleCalls, sharedSource);
+  const source = registered.options.inject("root").hooks.parentCalls;
+  const synthetic = { ...result, seq: 3.2, callTime: 200, isError: true, meta: undefined, error: { code: "interrupted" } };
+  const current = { ...observedCall, rootCallId: common.callId };
+  const card = (observation: RoleCallObservation, record: object = synthetic, status = "live") => module.exports.RoleToolView({
+    ...common, phase: "result", block: record,
+    useParentCalls: (select: (index: unknown) => unknown) => select(source.getSnapshot()),
+    useRoleCalls: (select: (state: unknown) => unknown) => select({ ...observedState, status, calls: new Map([[common.callId, observation]]) }),
+  } as Parameters<typeof module.exports.RoleToolView>[0]);
+  assert.equal(openRole(card({ ...current, childId: "old" })), undefined);
+  assert.equal(openRole(card(current)), undefined, "wait for the matching child catalog event");
+  const added = [{ type: "event", event: { type: "subagent/catalog", seq: 9, data: { childId: current.childId } } }];
+  window = { revision: 2, change: { kind: "append", entries: added }, entries: [...entries, ...added] };
+  const active = card(current);
+  assert.equal(active.props["data-state"], "running");
+  assert.match(text(active), /fixture\/fallback/u);
+  assert.ok(!text(active).includes(roleToolEn.failure));
+  openRole(active)?.props.onClick();
+  assert.deepEqual(opened.at(-1), { parentSessionId: "root", childSessionId: "child", mode: "unknown" });
+  assert.equal(openRole(card(current, { ...synthetic, callTime: 100 })), undefined);
+  assert.equal(card(current, synthetic, "stale").props["data-state"], "stopped");
+  assert.equal(card(current, { ...synthetic, seq: 10.2 }).props["data-state"], "stopped");
+  for (const [stopReason, state] of [["completed", "result"], ["aborted", "stopped"], ["error", "error"]] as const) {
+    assert.equal(card({ ...current, phase: "settled", stopReason }).props["data-state"], state);
+  }
 });
 
 const available = process.env.DSMM_TEST_DSH_ENTRY && process.env.DSMM_TEST_PLAYWRIGHT_ENTRY;
