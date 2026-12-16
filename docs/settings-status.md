@@ -1,6 +1,6 @@
 # Deepwork settings and status
 
-DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`. The Host acceptance target is DSH `0.3.0-rc.1`. Named policy is covered in [profiles](profiles.md), routing in [model routing](model-routing.md), and child authority in [Agent presets](agent-presets.md).
+See [Host compatibility](compatibility.md) for the supported range and current acceptance target. Named policy is covered in [profiles](profiles.md), routing in [model routing](model-routing.md), and child authority in [Agent presets](agent-presets.md).
 
 ## Deployment layers and native editors
 
@@ -58,7 +58,7 @@ Only relevant effective permission changes coordinate revocation. Unrelated loca
 
 `/deepwork [off|message]` changes the receiving session's mode. Explicit intent, including a same-default choice, is separate from profile defaults. Official minimal conversations default off; DW presets and freshly admitted role children default on unless explicit intent says otherwise. Off hides common workflow/DSMM skills, not persona, read-only restrictions or host/Git permissions. Busy mutations refuse instead of queuing. Persisted mode/profile intent doesn't grant current DSMM role admission after reconstruction. Slash commands belong to the native command adapter, not headless task text.
 
-`canSelectModel`, `canToggleMode` and `canApplyOverlay` describe independent actions and refusal reasons. Live overlay Apply is unavailable (`new-session-required`); save/select a future default for a new session. This doesn't disable ordinary mode changes or **Use profile model** where their own native service, idle/session identity and manual-intent checks pass. Use profile model selects from admitted immutable configuration, doesn't write a profile pointer, and respects a newer manual choice even when its value is unchanged. The routing rows in the same menu are gated separately: they need an exact live ordinary root session that is idle and owned by the local writable operator, so a busy or not-owned session keeps them disabled with that reason.
+`canSelectModel`, `canToggleMode` and `canApplyOverlay` describe independent actions and refusal reasons. Apply switches a root with an idle native subtree, including a restored root. **Use profile model** selects from admitted configuration, doesn't write a profile pointer, and respects a newer manual choice even when its value is unchanged. The routing rows in the same menu require an idle ordinary root owned by the local writable operator. See [profile selection](profiles.md#four-independent-states).
 
 `/dsmm-status` reports normalized bounded state; `/dsmm-status json` returns a defensive version-1 snapshot. Status separates admitted profile/revision/epoch, actual route state, effective settings and captured module/runtime binding. Roots using `rootModelPolicy: "native"` report native-owned effort and keep the native model tab's route. Eligible `configured` roots report configuration-led routing and its bounded recovery state. `profileModel` is a declared route, not proof that selection or execution already happened.
 

@@ -1,0 +1,38 @@
+name: TUI and Host compatibility
+
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compatibility:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: corepack enable && corepack prepare pnpm@11.9.0 --activate
+      - run: pnpm install --frozen-lockfile
+      - id: candidate
+        run: pnpm run track:upstream
+      - run: pnpm run build
+      - name: Test the latest compatible pair outside the project SDK
+        env:
+          TUI: ${{ steps.candidate.outputs.tui }}
+          DSH: ${{ steps.candidate.outputs.dsh }}
+        run: |
+          target="$RUNNER_TEMP/upstream"
+          mkdir -p "$target"
+          npm install --prefix "$target" --no-audit --no-fund --ignore-scripts "@deepseek-harness-tui/dsh-tui@$TUI" "@deepseek-ai/dsh@$DSH"
+          export DSMM_TEST_TUI_PACKAGE_ROOT="$target/node_modules/@deepseek-harness-tui/dsh-tui"
+          export DSMM_TEST_DSH_ENTRY="$target/node_modules/@deepseek-ai/dsh/lib/bin.js"
+          node --test --test-concurrency=1 --import ./test/prompt-source-loader.mjs test/package-tui.test.ts
+          node --test --test-concurrency=1 --import ./test/host-llm-source-loader.mjs test/commands-tui-adapter.test.ts test/session-profile-tree-host.test.ts

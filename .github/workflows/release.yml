@@ -188,4 +188,4 @@ jobs:
             "$RUNNER_TEMP/dsmm-release/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "DSMM ${DSMM_VERSION}" \
-            --notes "DSMM ${DSMM_VERSION}. Requires a stable DSH version >=0.3.0 or DSH 0.3.0-rc.1 / 0.3.0-rc.2. The Host acceptance target is DSH 0.3.0-rc.1."
+            --notes "DSMM ${DSMM_VERSION}. See the [version policy](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/docs/roadmap.md#version-policy) for the Host and TUI acceptance targets."

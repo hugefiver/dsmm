@@ -1,6 +1,6 @@
 # DSMM native architecture
 
-DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`. The Host acceptance target is DSH `0.3.0-rc.1`. It supplies Core configuration and native permission integration plus optional Deepwork roles, routing and skills.
+DSMM supplies Core configuration and native permission integration plus optional Deepwork roles, routing and skills. See [Host compatibility](compatibility.md) for the supported range and current acceptance target.
 
 ## Native integration boundary
 
@@ -30,7 +30,7 @@ Core remains available without a session or active Deepwork. Desired source valu
 
 Global, native form, named document and selection pointer have independent CAS boundaries. Global/store writes retain prepare, atomic commit and observation stages; native writes retain the public ConfigEditor/form transaction. Operator, connection, entry and lifetime are checked after awaits and before irreversible writes. A committed write with failed notification/observation stays committed with refresh-required or unsynchronized status. An unconfirmed native mutation requires reread before retry.
 
-Named-profile Save and future-default selection don't apply to existing Agents or select a model. **Live overlay Apply is unavailable**. **Use profile model**, **Deepwork mode** and **Apply overlay** project separate capabilities and reasons; Apply's restriction doesn't disable ordinary model/mode actions. Use profile model invokes native selection against the admitted immutable revision and observed manual-intent watermark. Same-value manual reselection is still new intent. See [Profiles](profiles.md).
+Save and future-default selection leave resident Agents unchanged. **Apply overlay** switches an idle root in place. **Use profile model** and **Deepwork mode** have separate capabilities and refusal reasons. Use profile model invokes native selection against the admitted configuration and observed manual-intent watermark. Same-value manual reselection is still new intent. See [Profiles](profiles.md).
 
 ## Native client surfaces
 

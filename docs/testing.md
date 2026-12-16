@@ -76,6 +76,14 @@ coverage, not a pass, and must be reported as such. The wrapper files remain the
 entry points for their `.mjs` fixtures so the underlying Host, CLI, approval and
 browser scenarios are not orphaned.
 
+## TUI and Host tracking
+
+`pnpm run track:upstream` queries the two npm `latest` tags. It selects the latest DSH only if it satisfies all DSH SDK peer ranges of the latest TUI. Otherwise it tests the baseline SDK version against those ranges and reports a mismatch if neither works. This network operation is separate from offline builds and checks.
+
+The [upstream workflow](../.github/workflows/upstream.yml) runs weekly or on manual dispatch. It installs the selected pair outside the checkout, sets `DSMM_TEST_TUI_PACKAGE_ROOT` to the TUI package directory and `DSMM_TEST_DSH_ENTRY` to the Host CLI entry, and tests the published contracts, settings registration, managed commands and native session switching. It does not update dependency pins or publish packages.
+
+Before promoting a candidate, run `dsh-tui --backend dsh` in an isolated Home and profile containing the TUI and built DSMM bundles. Check the running TUI and Core versions. Use a loopback model and verify that `/dsmm status` returns local status, `/dsmm deepwork` changes the mode after confirmation and `/dsmm profiles` opens the profile selector. Check the DSMM section in `/settings`. Plugin diagnostics alone do not establish command admission. Update the SDK pins, lockfile, TUI baseline in the tracking script and version policy together after acceptance.
+
 ## Native composer and Profile acceptance
 
 Use an isolated Host home and browser context, a disposable workspace, a local image-capable model endpoint and a named Profile with an observable setting distinct from the default. The [first-request test](../test/session-profile-runtime.test.ts) covers the submitted payload; the browser check also needs the native editor, workspace navigation and upload controls.

@@ -1,6 +1,6 @@
 # DSMM Safety Guards
 
-DSMM 0.4.0 requires a stable DSH version `>=0.3.0` or DSH `0.3.0-rc.1` or `0.3.0-rc.2`. The Host acceptance target is DSH `0.3.0-rc.1`. Its guards use `tools/pre-execute` for allow, deny and ask decisions, and `tools/post-execute` for accepted-result truncation. They don't use OpenCode hook names or mutate tool arguments. Deployment overrides belong in the `id: dsmm` Loader entry's `config` object, not a settings.yaml namespace.
+DSMM guards use `tools/pre-execute` for allow, deny and ask decisions, and `tools/post-execute` for accepted-result truncation. They don't use OpenCode hook names or mutate tool arguments. Deployment overrides belong in the `id: dsmm` Loader entry's `config` object, not a settings.yaml namespace. See [Host compatibility](compatibility.md) for the supported range and current acceptance target.
 
 ## Scope
 

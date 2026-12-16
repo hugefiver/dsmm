@@ -8,5 +8,5 @@ allowBuilds:
   koffi@3.1.1: true
   '@google/genai@2.21.0': false
   protobufjs@7.6.6: false
-  '@deepseek-ai/dsh-subprocess-local@0.3.0-rc.1': true
+  '@deepseek-ai/dsh-subprocess-local@0.3.0-rc.2': true
   node-pty@1.2.0-beta.15: true

@@ -1,10 +1,12 @@
 # 在 dsh-TUI 中使用 DSMM
 
-TUI 适配基于 `@deepseek-harness-tui/dsh-tui` 0.16.1 的公开接口。实际运行的宿主须为 DSH 正式版 `>=0.3.0`、`0.3.0-rc.1` 或 `0.3.0-rc.2`。该 TUI 版本在验收目标 DSH `0.3.0-rc.1` 上的终端联调仍待验收，需要使用包含此适配的 DSMM 构建。
+当前适配基准是 `@deepseek-harness-tui/dsh-tui` `0.21.3` 搭配 DSH `0.3.0-rc.2`。DSMM 的最低兼容宿主仍为 DSH `0.3.0-rc.1`。新版本组合通过联测后才更新适配基准，见[版本政策](roadmap.md#version-policy)。
 
 ## 加载位置
 
-使用 TUI 的 **dsh 内核**，将 DSMM 安装并启用在 TUI 实际使用的原生 profile 中，默认名为 `dsh-tui`。Desktop 是另一套部署：装在 Desktop 中的插件不会自动出现在 TUI 中，也不要复制 Desktop 的凭据或整个 profile。
+使用 `dsh-tui --backend dsh` 启动，将 DSMM 安装并启用在 TUI 实际使用的原生 profile 中，默认名为 `dsh-tui`。用 `dsh-tui --version` 分别核对启动器与 profile 版本，用 `dsh --version` 核对内核。Desktop 是另一套部署：装在 Desktop 中的插件不会自动出现在 TUI 中，也不要复制 Desktop 的凭据或整个 profile。
+
+在此版本组合下，直接运行 `dsh --profile dsh-tui` 可能显示插件 `compatible`，但未完成命令准入。先确认命令菜单中有 `/dsmm`，再用 `/dsmm status` 查看状态。若菜单中没有该命令，请用 TUI 启动器重启；未注册的命令可能作为普通消息发给模型。
 
 DSMM 通过原生 bundle 加载核心服务，再通过 TUI 的托管接口注册命令和设置。仅把包放进依赖列表，不代表插件已经启用。Web 配置页不会转换成终端界面；TUI 不提供另一套复杂方案编辑器。
 
@@ -52,8 +54,8 @@ DSH 在请求路由前进行的历史图片能力检查等限制仍然存在；�
 
 ## 权限与验证边界
 
-TUI 的权限策略仍由它自己的 profile 决定。0.16.1 的 Windows 默认配置使用 `danger-full-access` 和审批 `never`；有审批界面不代表会话允许弹出审批。DSMM 不会为了适配自动改变这些设置，也不把子任务的审批限制解除。
+沙箱和审批策略以 TUI 当前 profile 的实际配置为准。DSMM 不会更改这些设置或解除子任务的审批限制。
 
 托管服务或命令权限失效后，DSMM 停止管理操作，不退回不受托管的命令入口。已生效的模型策略与管理界面分开：管理服务暂时不可用，不会自行取消仍有效的配置路由。
 
-真实 TUI 安装、终端交互、插件准入／卸载以及原生任务控制需要单独联调。类型检查、源码测试或 mock 对话框通过，不能证明这些界面已经可用。安装和启动测试应使用隔离的 Home/profile，不操作现有会话或复制用户凭据。
+升级验收使用隔离的 Home/profile 和本地测试模型，按[联测说明](testing.md#tui-and-host-tracking)检查真实终端命令及设置。

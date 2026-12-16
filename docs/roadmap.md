@@ -2,7 +2,9 @@
 
 ## Version policy
 
-**Current Host acceptance target: DSH `0.3.0-rc.1`.** The development SDK remains pinned to that version. Stage 1 also covers the `0.3.0-rc.2` Desktop runtime. The declared `engines.dsh` range, `>=0.3.0-rc.1`, covers stable DSH versions `>=0.3.0` and includes `0.3.0-rc.1` and `0.3.0-rc.2`. Where Host behavior differs, the acceptance target's contract takes precedence. Run older-Host compatibility checks once per target change; subsequent acceptance uses only the current target.
+**Current Host acceptance target and development SDK: DSH `0.3.0-rc.2`.** The TUI adaptation target is `@deepseek-harness-tui/dsh-tui` `0.21.3`, whose DSH peer ranges include RC2. The [declared Host range](compatibility.md) keeps `0.3.0-rc.1` as the minimum. Run the older-Host compatibility regression once per target change; subsequent acceptance uses the current target. Where behavior differs, use the current target's contract.
+
+Track the upstream npm `latest` tags for [`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh) and [`@deepseek-harness-tui/dsh-tui`](https://www.npmjs.com/package/@deepseek-harness-tui/dsh-tui). Move the adaptation target only after the exact candidate pair meets the TUI peer requirement and passes integration testing together. An upstream release or `latest` tag is not evidence of DSMM support. DSMM does not update anyone's installed Host or TUI.
 
 The native reader and validated continuation paths determine historical-session support. DSMM does not rewrite historical sessions or migrate Host storage.
 
@@ -72,7 +74,7 @@ The [installed Host test](../test/native-role-observation-integration.test.mjs) 
 
 ## Deferred: foreground delegation handoff
 
-Reassess after DSH updates. The pinned `0.2.1-rc.2` API fixes activation delivery to `caller` or `parent` at startup and exposes no public running-activation handoff. DSMM must not take over completion notification or patch Host internals to supply it.
+Reassess after DSH updates. The DSH `0.2.1-rc.2` API fixed activation delivery to `caller` or `parent` at startup and exposed no public running-activation handoff. DSMM must not take over completion notification or patch Host internals to supply it.
 
 - Allow users to click **Run in background** on an active DSMM delegation started without `run_in_background: true`. Continue the same activation without cancellation, restart or duplicate dispatch; DSH retains execution, cancellation and completion-delivery ownership.
 - Add an option extending manual handoff to foreground delegations involving non-DW Agents while Deepwork is enabled, covering both non-DW callers and non-DW targets. Dispatches that already run in the background need no change; the current native `subagent` tool already uses parent delivery and returns immediately.
@@ -106,7 +108,7 @@ Historical-session loading uses the existing native DSH reader, not a pending DS
 
 ## Delivered: Profile selection before the first request and on idle roots
 
-New sessions automatically use the saved future-default Profile, or the deployment baseline if no Profile is selected. Before the first request, the user can override that choice for just this session in the conversation header or Settings. The [header test](../test/client-profile-editor.test.ts) covers selection on a retained blank; the [runtime test](../test/session-profile-runtime.test.ts) checks that the first prompt uses the selected settings, delegated requests use its role route, and the native model and future default remain unchanged.
+New roots and reactivated roots without an explicit choice use the current default. A manual choice survives restart as a profile ID or explicit deployment baseline. An unavailable named document falls back temporarily without overwriting the choice. The [header test](../test/client-profile-editor.test.ts) covers selection on a retained blank; the [runtime test](../test/session-profile-runtime.test.ts) checks first prompts, role routes, cold continuation and native model intent.
 
 - The header menu and Settings session scope accept an explicit workspace and Profile choice when no session exists. Browsing or refreshing does not create a session, and no workspace is inferred from list order or process cwd.
 - The current DSH `uiWorkspace.connectWorkspace()` service obtains a native blank without opening it. DSMM retains that exact session, occupies an empty composer block, performs the existing describe/select transaction and opens the session only after its selection and admission match. Profile-first interaction waits for an explicit workspace choice. No native model or future-default setting is changed.

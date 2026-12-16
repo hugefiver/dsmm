@@ -238,6 +238,12 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
   }
 
   private async reconcileSettings(hostOwner: object, generationId: string): Promise<void> {
+    // SettingsForms only describes ACTIVE entries; activation does not replace the settings service.
+    const fiber = this.options.deployment.nativeEntry?.fiber;
+    if (fiber?.state === 1) {
+      await fiber.await();
+      if (this.disposed || !this.currentHost(hostOwner, generationId)) return;
+    }
     const sections = softGet<TuiSettingsSectionsLike>(this.ctx, "tuiSettingsSections");
     const settings = softGet<TuiSettingsLike>(this.ctx, "settings");
     if (sections === undefined || settings === undefined || typeof sections.register !== "function" || typeof settings.describe !== "function") {

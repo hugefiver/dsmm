@@ -162,6 +162,28 @@ test("TUI settings use the exact native namespace and typed inherit clears", () 
   assert.deepEqual(nativeRouting.parse?.("inherit"), { kind: "clear" });
 });
 
+test("TUI mounts settings once the native entry becomes active without a service change", async t => {
+  const f = fixture();
+  const active = gate();
+  const fiber = { state: 1, await: () => active.promise };
+  Object.assign(f.deployment, { nativeEntry: { fiber } });
+  const registered: string[] = [];
+  f.services.set("tuiPluginHost", new FakeHost("generation-1"));
+  f.services.set("settings", { describe: () => fiber.state === 2 ? [{ ns: "dsmm", revision: 0 }] : [] });
+  f.services.set("tuiSettingsSections", { register(section: { ns: string }) {
+    registered.push(section.ns);
+    return () => registered.pop();
+  } });
+  const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
+  t.after(() => adapter.dispose());
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(registered, []);
+  fiber.state = 2;
+  active.release();
+  await adapter.settled();
+  assert.deepEqual(registered, ["dsmm"]);
+});
+
 test("late TUI ownership disposes raw commands and never restores them after service loss", async () => {
   const f = fixture();
   const sections = { registered: undefined as ReturnType<typeof createDsmmTuiSettingsSection> | undefined,
