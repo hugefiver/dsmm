@@ -87,7 +87,7 @@ test("toDshMcpClientConfig omits dsmm-only enabled flag", () => {
     env: { A: "B" },
     cwd: "",
     toolCallTimeoutMs: 60000,
-    failOnStartupError: true
+    failOnStartupError: false
   });
   assert.equal("enabled" in config, false);
 });

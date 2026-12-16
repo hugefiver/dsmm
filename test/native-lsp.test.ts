@@ -200,6 +200,15 @@ test("native LSP activation honors a disabled startup Deepwork module", async ()
   } finally { await f.dispose(); }
 });
 
+test("an unavailable LSP bridge leaves legacy Core and session creation usable by default", async () => {
+  const f = await nativeRoutingFixture({ lsp: { enabled: true, command: process.execPath, args: [fixtureScript] } });
+  try {
+    assert.equal(f.ctx.get("dsmmLspState")!().state, "unavailable");
+    const agent = await f.create();
+    assert.equal(agent.ctx.tools.get("mcp__dsmm_lsp__status", agent), undefined);
+  } finally { await f.dispose(); }
+});
+
 test("failed strict LSP activation leaves Core running and never starts the legacy bridge", async () => {
   const f = await lspEntryFixture({ enabled: true, command: process.execPath, args: [fixtureScript], failOnStartupError: true });
   try {

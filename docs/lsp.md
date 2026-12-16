@@ -16,7 +16,7 @@ For the DSMM bridge, put connection parameters in `lsp` in the [global deploymen
 - `command: ocmm-lsp`
 - `args: ["mcp"]`, equivalent to running `ocmm-lsp mcp`
 - `transport: stdio`
-- `failOnStartupError: true`
+- `failOnStartupError: false` — if the bridge cannot start, its status is `unavailable` and sessions remain usable. Set this to `true` to require startup of the bridge's owning entry.
 - `toolCallTimeoutMs: 60000`
 
 `ocmm-lsp` above is the npm package's declared executable. An explicit absolute command override may be used by the Host, but DSMM does not discover a sibling checkout, compile the binary, or publish an alternative LSP artifact.

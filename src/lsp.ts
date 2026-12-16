@@ -156,7 +156,7 @@ export const DEFAULT_DSMM_LSP_SETTINGS: DsmmLspSettings = {
   cwd: "",
   env: {},
   toolCallTimeoutMs: 60000,
-  failOnStartupError: true
+  failOnStartupError: false
 };
 
 const SERVER_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/u;

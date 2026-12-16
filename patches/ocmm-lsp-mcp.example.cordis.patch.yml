@@ -12,4 +12,4 @@
         env: {}
         cwd: ""
         toolCallTimeoutMs: 60000
-        failOnStartupError: true
+        failOnStartupError: false
