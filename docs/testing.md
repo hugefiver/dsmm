@@ -76,6 +76,16 @@ coverage, not a pass, and must be reported as such. The wrapper files remain the
 entry points for their `.mjs` fixtures so the underlying Host, CLI, approval and
 browser scenarios are not orphaned.
 
+## Native composer and Profile acceptance
+
+Use an isolated Host home and browser context, a disposable workspace, a local image-capable model endpoint and a named Profile with an observable setting distinct from the default. The [first-request test](../test/session-profile-runtime.test.ts) covers the submitted payload; the browser check also needs the native editor, workspace navigation and upload controls.
+
+1. In a blank session, note its ID, enter unsent text, choose a file from the `@` menu and attach a PNG. Check that the reference is a chip, not typed path text.
+2. Apply the Profile with **Keep model**. Verify the same blank ID, text, reference chip and attachment preview. No generation should have started.
+3. Repeat with another blank. Switch away and return using **New Session** in the same workspace. Confirm that the Host reuses the blank and keeps its contents. A different target must not receive the draft.
+4. Leave the blank again. Archive the active disposable conversation to reach a view without a session. Choose the same workspace and named Profile from the header, then repeat separately from Settings. Each path should open the original blank with the draft intact.
+5. Send once. Inspect the first generation request for the chosen Profile's setting, unchanged model, original text, resolved file reference and image content.
+
 ## Selecting affected coverage
 
 Run the module containing the changed implementation and every module whose public

@@ -45,6 +45,7 @@ const { ProfilesController } = controllerModule.exports;
 type ProfilesController = Controller;
 
 const revision = "a".repeat(64), otherRevision = "b".repeat(64);
+const snapshotId = "snapshot-v1-00000000-0000-4000-8000-000000000001";
 const content = `{
   // untouched document comment
   "version": 1, "id": "p", "label": "P",
@@ -65,6 +66,10 @@ const snapshot: ProfileSnapshot = { profiles: [{ id: "p", label: "P", revision }
 function session(id: string, epoch = "epoch-1"): SessionProfileSnapshot {
   return { sessionId: id, globalDefault: { selectedId: null, appliedRevision: null, selectionRevision: "absent" }, selection: { selectedId: null, appliedRevision: null, selectionRevision: "absent" }, scope: "global-default", admissionEpoch: epoch, switchAllowed: true,
     canSelectModel: true, canToggleMode: true, canApplyOverlay: true };
+}
+function appliedSelection({ id, expectedRevision }: SessionProfileSelectRequest) {
+  return id === null ? { selectedId: null, appliedRevision: null, selectionRevision: otherRevision }
+    : { selectedId: id, sourceRevision: expectedRevision, appliedRevision: snapshotId, selectionRevision: otherRevision };
 }
 function success<T>(value: T): RemoteResult<T> { return { ok: true, value }; }
 const translate: PropsLocale<"settings.dsmm-profiles">["t"] = (key, values) => {
@@ -90,7 +95,11 @@ function fixture(overrides: Partial<DsmmProfilesRemote> = {}) {
     save: async (request) => { calls.push("save"); return success({ id: request.id, content: request.content, revision: otherRevision }); },
     select: async (request) => { calls.push("select"); return success({ ...snapshot, selectedId: request.id, appliedRevision: request.id === null ? null : request.expectedRevision! }); },
     describeSession: async (id) => { calls.push(`describeSession:${id}`); return success(session(id)); },
-    selectSession: async (id, request) => { calls.push(`selectSession:${id}`); selections.push(request); const selection = { selectedId: request.id, appliedRevision: request.expectedRevision ?? null, selectionRevision: otherRevision }; return success({ ...session(id, "epoch-2"), selection, admittedSelection: selection, scope: "session-override" }); },
+    selectSession: async (id, request) => {
+      calls.push(`selectSession:${id}`); selections.push(request);
+      const selection = appliedSelection(request);
+      return success({ ...session(id, "epoch-2"), selection, admittedSelection: selection, scope: request.id === null ? "deployment-baseline" : "session-override" });
+    },
     ...overrides,
   };
   const controller = new ProfilesController(remote), observation = modelObservation();
@@ -356,16 +365,41 @@ test("profile control is an icon-only native portaled menu with no standalone vi
   f.controller.dispose();
 });
 
-test("sessionless welcome without native preparation keeps the control inspectable without enabling mutation", async () => {
-  const component = await nativeHeaderComponent(), f = fixture(); await f.controller.refresh();
-  const tree = component({ ...f.controller.actions, readProfileView: f.controller.store.getSnapshot, sessionId: undefined, useProfiles: (select) => select(f.controller.store.getSnapshot()), t: translate });
-  assert.notEqual(tree, null, "undefined native identity and null controller identity are the same honest sessionless state");
-  const menu = elements(tree).find((node) => node.type === NativeProfileMenu); assert.ok(menu);
-  const entries = menu.props.items as MenuEntry[];
-  assert.ok(entries.some((entry) => "type" in entry && entry.type === "label" && entry.id === "@status" && entry.text.length > 0));
-  assert.ok(entries.filter((entry) => !("type" in entry)).every((entry) => "disabled" in entry && entry.disabled));
-  assert.equal(f.controller.store.getSnapshot().currentSessionId, null); assert.deepEqual(f.selections, []);
-  f.controller.dispose();
+test("root menu without native preparation rejects stale welcome actions and applies only to the bound session", async () => {
+  const component = await nativeHeaderComponent(), f = fixture();
+  try {
+    await f.controller.refresh();
+    const welcome = headerMenu(headerTree(component, f.controller));
+    const entries = welcome.props.items;
+    assert.ok(entries.some(entry => "type" in entry && entry.type === "label" && entry.id === "@status" && entry.text.length > 0));
+    assert.ok(entries.filter(entry => !("type" in entry)).every(entry => "disabled" in entry && entry.disabled));
+    assert.equal(f.controller.store.getSnapshot().currentSessionId, null);
+
+    await f.controller.open("p");
+    f.controller.setSession("header-root"); await settle(f.controller);
+    const blank = headerTree(component, f.controller, null);
+    assert.equal(menuRowDisabled(blank, "p"), false, "the root header follows the binding without a session prop");
+    welcome.props.onSelect("p"); await settle(f.controller);
+    assert.equal(f.selections.length, 0);
+
+    headerMenu(blank).props.onSelect("p"); await settle(f.controller);
+    assert.deepEqual(f.selections, [{ sessionId: "header-root", id: "p", expectedRevision: revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "epoch-1" }]);
+    const applied = headerTree(component, f.controller);
+    assert.equal(headerMenu(applied).props.selectedId, "p");
+    assert.equal(f.controller.store.getSnapshot().sessionChoice, "p");
+    assert.equal(f.controller.store.getSnapshot().session!.admissionEpoch, "epoch-2");
+    assert.equal(menuRowDisabled(applied, ""), false);
+
+    headerMenu(applied).props.onSelect(""); await settle(f.controller);
+    assert.equal(f.selections.length, 2);
+    assert.deepEqual(f.selections[1], { sessionId: "header-root", id: null, expectedSelectionRevision: otherRevision, expectedAdmissionEpoch: "epoch-2" });
+    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "");
+    const state = f.controller.store.getSnapshot();
+    assert.equal(state.sessionChoice, null);
+    assert.equal(state.snapshot!.selectedId, null);
+    assert.equal(state.editor!.content, content);
+    assert.equal(f.calls.includes("select"), false);
+  } finally { f.controller.dispose(); }
 });
 
 test("sessionless header keeps a Profile choice until the user explicitly chooses its workspace", async () => {
@@ -393,19 +427,6 @@ test("sessionless header keeps a Profile choice until the user explicitly choose
   } finally { f.controller.dispose(); }
 });
 
-test("the same root menu enables on an owned blank binding and rejects a retained sessionless action", async () => {
-  const component = await nativeHeaderComponent(), f = fixture(); await f.controller.refresh();
-  const props: HeaderInput = { ...f.controller.actions, readProfileView: f.controller.store.getSnapshot, useProfiles: (select) => select(f.controller.store.getSnapshot()), t: translate };
-  const sessionless = headerMenu(component(props));
-  f.controller.setSession("owned-native-blank"); await settle(f.controller);
-  const blank = component(props); assert.notEqual(blank, null);
-  assert.equal(menuRowDisabled(blank), false, "root placement needs no session-only header prop to follow a real current binding");
-  sessionless.props.onSelect("p"); await settle(f.controller);
-  assert.equal(f.selections.length, 0, "stale sessionless menu must not act after a new view binds");
-  headerMenu(blank).props.onSelect("p"); await settle(f.controller);
-  assert.equal(f.selections.length, 1); assert.equal(f.selections[0].sessionId, "owned-native-blank");
-  f.controller.dispose();
-});
 function headerMenu(tree: unknown) {
   const menu = elements(tree).find((element) => element.type === NativeProfileMenu); assert.ok(menu);
   return menu as ReactElement<{ selectedId: string; selectedIds?: readonly string[]; items: MenuEntry[]; footer: { id: string; disabled?: boolean }[]; onSelect(id: string): void; onClose(): void }>;
@@ -571,19 +592,6 @@ test("manual medium and fallback routes pass unchanged through save and both pro
   }
 });
 
-test("current-session Apply uses session CAS/epoch without selecting the global default or changing the draft", async () => {
-  const f = fixture();
-  await f.controller.refresh(); await f.controller.open("p");
-  f.controller.setSession("native-root-one"); await settle(f.controller);
-  f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.applySession();
-  assert.deepEqual(f.selections, [{ sessionId: "native-root-one", id: "p", expectedRevision: revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "epoch-1" }]);
-  assert.equal(f.controller.store.getSnapshot().snapshot!.selectedId, null);
-  assert.equal(f.controller.store.getSnapshot().editor!.content, content);
-  assert.equal(f.controller.store.getSnapshot().session!.admissionEpoch, "epoch-2");
-  assert.equal(f.calls.includes("select"), false);
-  f.controller.dispose();
-});
-
 test("session labels keep captured profile A distinct from future global B without changing CAS or a dirty draft", async () => {
   const captured: SessionProfileSnapshot = {
     ...session("native-admitted-a"),
@@ -628,29 +636,6 @@ test("native profile menu keeps an admitted but unavailable identity as the sele
   assert.equal(menuRowDisabled(tree, "missing-pinned"), true);
   assert.deepEqual(f.selections, []);
   f.controller.dispose();
-});
-
-test("native menu applies an enabled profile and baseline with existing CAS and updates the current selection", async t => {
-  const component = await nativeHeaderComponent();
-  const f = fixture();
-  const choose = t.mock.method(f.controller.actions, "chooseSessionProfile");
-  const apply = t.mock.method(f.controller.actions, "applySession");
-  try {
-    await f.controller.refresh(); f.controller.setSession("header-root"); await settle(f.controller);
-    assert.equal(menuRowDisabled(headerTree(component, f.controller), "p"), false);
-    headerMenu(headerTree(component, f.controller)).props.onSelect("p"); await settle(f.controller);
-    assert.deepEqual(f.selections, [{ sessionId: "header-root", id: "p", expectedRevision: revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "epoch-1" }]);
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "p");
-    assert.equal(f.controller.store.getSnapshot().sessionChoice, "p");
-    assert.equal(menuRowDisabled(headerTree(component, f.controller), ""), false);
-    headerMenu(headerTree(component, f.controller)).props.onSelect(""); await settle(f.controller);
-    assert.deepEqual(f.selections[1], { sessionId: "header-root", id: null, expectedSelectionRevision: otherRevision, expectedAdmissionEpoch: "epoch-2" });
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "");
-    assert.equal(f.controller.store.getSnapshot().sessionChoice, null);
-    assert.deepEqual(choose.mock.calls.map(call => call.arguments[0]), ["p", null]);
-    assert.equal(apply.mock.callCount(), 2);
-    assert.equal(f.calls.includes("select"), false);
-  } finally { f.controller.dispose(); }
 });
 
 test("header refusal retains admitted selection and dirty drafts disable selection without automatic discard", async () => {
@@ -1175,7 +1160,7 @@ test("saved profile state uses recorded source version and keeps missing source 
   const component = await nativeHeaderComponent("ProfilesSection");
   const observed = "stat-v1-123456789-123456790", changed = "stat-v1-123456791-123456792";
   let sourceRevision: string | undefined = observed;
-  const f = fixture({ describe: async () => success({ ...snapshot, profiles: [{ id: "p", revision: observed }], selectedId: "p", appliedRevision: "snapshot-v1-00000000-0000-4000-8000-000000000001", selectionRevision: changed, ...(sourceRevision === undefined ? {} : { sourceRevision }) }),
+  const f = fixture({ describe: async () => success({ ...snapshot, profiles: [{ id: "p", revision: observed }], selectedId: "p", appliedRevision: snapshotId, selectionRevision: changed, ...(sourceRevision === undefined ? {} : { sourceRevision }) }),
     read: async id => success({ id, content, revision: observed }) });
   try {
     await f.controller.refresh(); await f.controller.open("p");
@@ -1196,7 +1181,7 @@ test("new-session page selects the retained native blank's profile and baseline 
   const f = fixture({ describe: async () => success({ ...snapshot, ...future, profiles: [...snapshot.profiles, { id: "q", label: "Q", revision: otherRevision }] }),
     describeSession: async () => success(accepted), selectSession: async (id, request) => {
       selections.push(request);
-      const selection = { selectedId: request.id, appliedRevision: request.expectedRevision ?? null, selectionRevision: otherRevision };
+      const selection = appliedSelection(request);
       accepted = { ...accepted, selection, admittedSelection: selection, admissionEpoch: `epoch-${selections.length + 1}`, scope: request.id === null ? "deployment-baseline" : "session-override" };
       return success(accepted);
     } });
@@ -1374,19 +1359,19 @@ test("returning to a blank with an in-flight selection waits for completion and 
 });
 
 test("version presentation exposes metadata state while CAS keeps its actual observation token", () => {
-  const observed = "stat-v1-123456789-123456790", pin = "snapshot-v1-00000000-0000-4000-8000-000000000001";
+  const observed = "stat-v1-123456789-123456790";
   assert.equal(configurationVersionState(observed), "versionObserved"); assert.equal(writableSelectionVersion(observed), true);
   assert.equal(configurationVersionState(revision), "versionObserved"); assert.equal(configurationVersionState("native-v1-17"), "versionObserved");
   assert.equal(configurationVersionState("absent"), "versionAbsent"); assert.equal(writableSelectionVersion("absent"), true);
   assert.equal(configurationVersionState(null), "versionUnknown"); assert.equal(configurationVersionState("unavailable"), "versionUnknown");
-  assert.equal(configurationVersionState(pin), "versionUnknown"); assert.equal(writableSelectionVersion(pin), false); assert.equal(writableSelectionVersion("unavailable"), false);
+  assert.equal(configurationVersionState(snapshotId), "versionUnknown"); assert.equal(writableSelectionVersion(snapshotId), false); assert.equal(writableSelectionVersion("unavailable"), false);
 });
 
 test("committed session selection awaiting reread blocks profile and mode replay even with an observed stat version", async () => {
-  const observed = "stat-v1-123456789-123456790", pin = "snapshot-v1-00000000-0000-4000-8000-000000000001";
+  const observed = "stat-v1-123456789-123456790";
   let refreshRequired = true, modeWrites = 0; const selections: SessionProfileSelectRequest[] = [];
   const frame = (id: string): SessionProfileSnapshot => ({ ...session(id, "c".repeat(64)),
-    selection: { selectedId: "p", appliedRevision: pin, selectionRevision: observed, sourceRevision: observed, ...(refreshRequired ? { refreshRequired: true } : {}) },
+    selection: { selectedId: "p", appliedRevision: snapshotId, selectionRevision: observed, sourceRevision: observed, ...(refreshRequired ? { refreshRequired: true } : {}) },
     deepwork: { active: false, explicit: false, locked: false, revision } });
   const f = fixture({ describe: async () => success({ ...snapshot, profiles: [{ id: "p", revision: observed }] }),
     describeSession: async id => success(frame(id)), selectSession: async (id, request) => { selections.push(request); return success(frame(id)); },

@@ -25,6 +25,7 @@ const module = { exports: {} as { ProfilesController: typeof Controller; profile
 runInThisContext(`(function(require,module,exports){${compiled.outputFiles[0].text}\n})`)(createRequire(import.meta.url), module, module.exports);
 const { ProfilesController, profileBlankNative } = module.exports;
 const revision = "a".repeat(64), selectionRevision = "b".repeat(64);
+const blankId = SessionId("actual-host-blank");
 function success<T>(value: T): RemoteResult<T> { return { ok: true, value }; }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 function baseline(id: string): SessionProfileSnapshot {
@@ -32,7 +33,8 @@ function baseline(id: string): SessionProfileSnapshot {
     selection: { selectedId: null, appliedRevision: null, selectionRevision: "absent" }, scope: "global-default", switchAllowed: true, canApplyOverlay: true, canSelectModel: false, canToggleMode: false };
 }
 function selected(id: string, profile: string | null = "p"): SessionProfileSnapshot {
-  const selection = { selectedId: profile, appliedRevision: profile === null ? null : revision, selectionRevision };
+  const selection = { selectedId: profile, selectionRevision, ...(profile === null ? { appliedRevision: null }
+    : { sourceRevision: revision, appliedRevision: "snapshot-v1-00000000-0000-4000-8000-000000000001" }) };
   return { ...baseline(id), selection, admittedSelection: selection, admissionEpoch: "epoch-2", scope: profile === null ? "deployment-baseline" : "session-override" };
 }
 function composerBlocks(): ComposerBlocks {
@@ -41,7 +43,7 @@ function composerBlocks(): ComposerBlocks {
   return { storeFor, set: (id, block) => storeFor(id).set(block), forget: id => { stores.delete(id); } };
 }
 async function fixture(overrides: Partial<DsmmProfilesRemote> = {}, nativeOverrides: Partial<ProfileBlankNative> = {}) {
-  const id = SessionId("actual-host-blank"), calls: string[] = [], selections: SessionProfileSelectRequest[] = [], blocks = composerBlocks();
+  const id = blankId, calls: string[] = [], selections: SessionProfileSelectRequest[] = [], blocks = composerBlocks();
   let actual = baseline(id), releases = 0, opened = 0;
   const workspaces = createSnapshotStore<readonly ProfileWorkspace[]>([{ id: "first", label: "First" }, { id: "chosen", label: "Chosen" }]);
   const navigation = new AbortController();
@@ -119,15 +121,25 @@ test("slow CAS cannot steal navigation; connection replacement, disposal and ser
 });
 
 test("unknown or refresh-required commit is reconciled by describe, without replaying create or select", async t => {
-  for (const response of ["transport", "refresh-required", "wrong-profile", "wrong-target", "missing-admission"] as const) await t.test(response, async () => {
-    const f = await fixture({ selectSession: async () => response === "transport" ? { ok: false, error: new RemoteError("gateway/cancelled", "lost", {}) }
-      : success(response === "refresh-required" ? { ...selected("actual-host-blank"), refreshRequired: true } : response === "missing-admission" ? { ...selected("actual-host-blank"), admittedSelection: undefined }
-        : selected(response === "wrong-target" ? "foreign" : "actual-host-blank", response === "wrong-profile" ? "q" : "p")) });
+  const accepted = selected(blankId);
+  const responses: Record<string, RemoteResult<SessionProfileSnapshot>> = {
+    transport: { ok: false, error: new RemoteError("gateway/cancelled", "lost", {}) },
+    "refresh-required": success({ ...accepted, refreshRequired: true }),
+    "wrong-profile": success(selected(blankId, "q")),
+    "wrong-target": success(selected("foreign")),
+    "missing-admission": success({ ...accepted, admittedSelection: undefined }),
+    "wrong-source": success({ ...accepted, selection: { ...accepted.selection, sourceRevision: selectionRevision } }),
+    "different-snapshot": success({ ...accepted, selection: { ...accepted.selection, appliedRevision: "snapshot-v1-00000000-0000-4000-8000-000000000002" } }),
+  };
+  for (const [name, response] of Object.entries(responses)) await t.test(name, async () => {
+    let writes = 0;
+    const f = await fixture({ selectSession: async () => { writes++; return response; } });
     try {
       await f.controller.actions.chooseSessionWorkspace("chosen"); f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.applySession();
       assert.equal(f.opened, 0); assert.equal(f.controller.store.getSnapshot().sessionUnconfirmed, true); assert.ok(f.blocks.storeFor(f.id).getSnapshot());
       const calls = [...f.calls]; await f.controller.actions.applySession(); assert.deepEqual(f.calls, calls);
-      f.setActual(selected(f.id)); await f.controller.actions.refreshSession(); await settle(f.controller);
+      f.setActual(accepted); await f.controller.actions.refreshSession(); await settle(f.controller);
+      assert.equal(writes, 1);
       assert.equal(f.opened, 1); assert.equal(f.calls.filter(call => call.startsWith("connect:")).length, 1);
       assert.equal(f.releases, 1); assert.equal(f.blocks.storeFor(f.id).getSnapshot(), undefined);
     } finally { f.controller.dispose(); }
@@ -136,7 +148,7 @@ test("unknown or refresh-required commit is reconciled by describe, without repl
 
 test("refresh mismatch keeps the same target for an explicit retry and never opens an unconfirmed selection", async () => {
   let writes = 0;
-  const f = await fixture({ selectSession: async () => { writes++; return writes === 1 ? { ok: false, error: new RemoteError("gateway/cancelled", "lost", {}) } : success(selected("actual-host-blank")); } });
+  const f = await fixture({ selectSession: async () => { writes++; return writes === 1 ? { ok: false, error: new RemoteError("gateway/cancelled", "lost", {}) } : success(selected(blankId)); } });
   try {
     await f.controller.actions.chooseSessionWorkspace("chosen"); f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.applySession();
     await f.controller.actions.refreshSession(); assert.equal(writes, 1); assert.equal(f.opened, 0); assert.equal(f.controller.store.getSnapshot().sessionUnconfirmed, false);
@@ -351,7 +363,7 @@ test("same-binding open failure retains the exact session block across a delayed
 
 test("same-binding open failure retains an accepted refresh-required selection block until safe confirmation", async t => {
   for (const pending of ["session", "selection"] as const) await t.test(pending, async () => {
-    const accepted = selected("actual-host-blank");
+    const accepted = selected(blankId);
     const f = await fixture({ describeSession: async id => success(baseline(id)), selectSession: async () => success(pending === "session"
       ? { ...accepted, refreshRequired: true } : { ...accepted, selection: { ...accepted.selection, refreshRequired: true } }) });
     const source = sessionSource(f.id, false);

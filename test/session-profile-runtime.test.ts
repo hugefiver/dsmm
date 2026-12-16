@@ -12,6 +12,7 @@ import { ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import { SessionId, SessionLogOffset } from "@deepseek-ai/dsh-session";
 import { AgentRegistry } from "@deepseek-ai/dsh-agent";
 import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { SessionRequestId } from "@deepseek-ai/dsh-api-session-controller";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
 import type { SubagentActivation, SubagentProvider } from "@deepseek-ai/dsh-subagent";
 import type { FixtureSelection as ModelSelectionRef } from "./native-routing-fixture.ts";
@@ -22,7 +23,8 @@ import type { SessionProfileSelectRequest } from "../src/profile-types.js";
 import { resolveConfig } from "../src/settings.js";
 import { DsmmProfileError } from "../src/profiles.js";
 import { DsmmDeploymentConfig } from "../src/deployment-config.js";
-import { executeFixtureTool, headerRoutes, nativeRoutingFixture as nativeHostFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, headerRoutes, nativeRoutingFixture as nativeHostFixture, runFixtureTurn, VisionFixtureAdapter } from "./native-routing-fixture.ts";
+import { assertFixtureImage, fixturePng } from "./native-controller-fixture.ts";
 
 function nativeRoutingFixture(...[config, options]: Parameters<typeof nativeHostFixture>) {
   return nativeHostFixture(config, { nativePermissionSettings: true, ...options });
@@ -58,7 +60,7 @@ async function residentChild(f: Awaited<ReturnType<typeof nativeRoutingFixture>>
     await f.releaseAuxiliary(child);
     id = child.id;
   }
-  // RC1 unloads settled activations. An interrupted turn with queued input stays resident.
+  // An interrupted turn with queued input stays resident after the Host unloads settled activations.
   f.adapter.beforeStream = async options => {
     if (options.sessionId !== id) return;
     const child = f.agents.get(id)!;
@@ -520,6 +522,26 @@ test("blank A/B/default choices drive the first native prompt and delegated rout
   } finally { await f.dispose(); }
 });
 
+test("a blank Profile switch preserves the native vision choice and the first text and image payload", async () => {
+  const f = await nativeRoutingFixture({}, { controller: true, adapter: new VisionFixtureAdapter() });
+  try {
+    const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const sessionId = agent.id, controller = f.ctx.sessionController, runtime = runtimeOf(f);
+    await controller.selectModel({ sessionId, provider: "fixture", model: "vision" });
+    const saved = await runtime.save({ id: "review", content: profile("review", "text"), expectedRevision: null });
+    const selected = await runtime.selectSession(await request(runtime, agent, saved.id, saved.revision), structural(agent));
+    assert.equal(selected.admittedSelection?.selectedId, saved.id);
+    assert.equal(f.adapter.calls.length, 0);
+    const text = { type: "text", text: "Review @example.ts\nCompare with the attached image." } as const;
+    await controller.prompt({ sessionId, mode: "queue", requestId: crypto.randomUUID() as SessionRequestId,
+      content: [text, fixturePng] }, new AbortController().signal);
+    await agent.whenIdle();
+    assert.deepEqual(f.adapter.calls.map(call => [call.sessionId, call.model]), [[sessionId, "vision"]]);
+    const input = await assertFixtureImage(f.ctx.attachments, f.adapter.calls[0]);
+    assert.deepEqual(input.content.filter(part => part.type === "text"), [text]);
+  } finally { await f.dispose(); }
+});
+
 test("blank selection cannot cross a native preset reservation, cancelled request or disposed exact owner", async t => {
   for (const race of ["preset", "cancelled", "disposed"] as const) await t.test(race, async () => {
     const f = await nativeRoutingFixture(), entered = gate(), blocked = gate();
@@ -607,8 +629,9 @@ test("tool occupancy covers out-of-turn execution and awaited admission guard be
 
 test("resident child maintenance preserves captured admission and ceilings and releases queued input after publication or rollback", async t => {
   for (const failure of [false, true]) await t.test(failure ? "rollback" : "publication", async () => {
-    const f = await nativeRoutingFixture({ defaultActive: true, locale: "en" });
+    const f = await nativeRoutingFixture({ defaultActive: true, locale: "en" }, { nativeFs: true });
     const entered = gate(), blocked = gate();
+    const childStarted = gate(), finishChild = gate();
     let interception: ReturnType<typeof mock.method> | undefined;
     try {
       const runtime = runtimeOf(f), parent = await f.create({ agentPreset: "dsmm-orchestrator" });
@@ -629,26 +652,51 @@ test("resident child maintenance preserves captured admission and ceilings and r
       const failed = failure ? assert.rejects(selecting, { code: "not-owned" }) : undefined;
       await entered.promise;
       const requestsBefore = f.adapter.calls.length;
+      // A settled child can be unloaded and wake its parent before both whenIdle() calls resolve.
+      f.adapter.beforeStream = async options => {
+        if (options.sessionId !== child.id) return;
+        childStarted.release();
+        await finishChild.promise;
+      };
       parent.followup(createUserMessage({ content: [{ type: "text", text: "Queued parent" }], source: { kind: "user" } }));
       child.steer(createUserMessage({ content: [{ type: "text", text: "Queued child" }], source: { kind: "user" } }));
       assert.equal(parent.status, "idle"); assert.equal(child.status, "idle");
       assert.equal(f.adapter.calls.length, requestsBefore);
-      const direct = await executeFixtureTool(child.ctx.tools, { agent: child, name: "read", arguments: {}, callId: ToolCallId("resident-direct-maintenance"), signal: new AbortController().signal });
-      assert.equal(direct.isError, true);
+      const file_path = join(f.profileDir, "review.txt");
+      writeFileSync(file_path, "review fixture");
+      const runTool = (name: "read" | "write", id: string) => executeFixtureTool(child.ctx.tools, {
+        agent: child, name, arguments: name === "read" ? { file_path } : { file_path, content: "replacement" },
+        callId: ToolCallId(id), signal: new AbortController().signal });
+      assert.equal((await runTool("read", "during-maintenance")).isError, true);
       if (failure) authorized = false;
       blocked.release();
       if (failed) await failed; else await selecting;
-      await Promise.all([parent.whenIdle(), child.whenIdle()]);
+      await Promise.race([childStarted.promise, child.whenIdle()]);
+      assert.equal(child.status, "running", "queued child did not start");
+      await parent.whenIdle();
       assert.equal(runtime.admission(structural(child)), captured);
       assert.deepEqual(child.session.snapshotEvents().slice(0, events.length), events);
       assert.equal(runtime.admission(structural(parent)) === before, failure);
-      const parentCall = f.adapter.calls.filter(call => call.sessionId === parent.id).at(-1)!;
-      const childCall = f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)!;
-      assert.match(JSON.stringify(parentCall.messages.filter(message => message.role === "system")), failure ? /capturedLocale\\":\\"en/u : /capturedLocale\\":\\"ja/u);
-      assert.match(JSON.stringify(childCall.messages.filter(message => message.role === "system")), /capturedLocale\\":\\"en/u);
-      assert.equal(f.adapter.calls.length, requestsBefore + 2, "queued child must execute, not fail against its parent's selection gate");
-      assert.equal((await executeFixtureTool(child.ctx.tools, { agent: child, name: "write", arguments: {}, callId: ToolCallId("resident-readonly"), signal: new AbortController().signal })).isError, true);
-    } finally { blocked.release(); interception?.mock.restore(); await f.dispose(); }
+      const queued = f.adapter.calls.slice(requestsBefore);
+      assert.equal(queued.length, 2);
+      for (const [agent, text, locale] of [[parent, "Queued parent", failure ? "en" : "ja"], [child, "Queued child", "en"]] as const) {
+        const call = queued.find(call => call.sessionId === agent.id);
+        assert.ok(call);
+        const parts = (role: "user" | "system") => call.messages.filter(message => message.role === role).flatMap(message => message.content);
+        assert.ok(parts("user").some(part => part.type === "text" && part.text === text));
+        assert.ok(parts("system").some(part => part.type === "text" && part.text.includes(`"capturedLocale":"${locale}"`)));
+      }
+      const read = await runTool("read", "after-maintenance");
+      assert.equal(read.isError, false, JSON.stringify(read));
+      assert.equal((await runTool("write", "resident-readonly")).isError, true);
+      finishChild.release();
+      await f.subagents.waitForTreeWork(parent);
+      await parent.whenIdle();
+      const notices = parent.session.snapshotEvents().flatMap(event => event.type === "user/message" && event.data.source.kind === "subagent-settled"
+        ? [[event.data.source.senderSessionId, event.data.source.stopReason]] : []);
+      assert.deepEqual(notices, [[child.id, "completed"]]);
+      assert.deepEqual(f.adapter.calls.slice(requestsBefore + queued.length).map(call => call.sessionId), [parent.id]);
+    } finally { blocked.release(); finishChild.release(); f.adapter.beforeStream = undefined; interception?.mock.restore(); await f.dispose(); }
   });
 });
 

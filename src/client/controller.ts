@@ -285,10 +285,12 @@ export class ProfilesController {
     return this.preparationOwned(task) && !task.navigation.aborted;
   }
   private preparationConfirmed(task: BlankPreparation, session: SessionProfileSnapshot): boolean {
-    const selection = session.admittedSelection;
-    return selection !== undefined && !selection.refreshRequired && session.sessionId === task.id && !session.refreshRequired && !session.selection.refreshRequired
-      && writableSelectionVersion(session.selection.selectionRevision) && selection.selectedId === task.selectedId && selection.appliedRevision === task.revision
-      && session.selection.selectedId === task.selectedId && session.selection.appliedRevision === task.revision;
+    const { admittedSelection: admitted, selection } = session;
+    if (!admitted || admitted.refreshRequired || session.sessionId !== task.id || session.refreshRequired || selection.refreshRequired
+      || !writableSelectionVersion(selection.selectionRevision) || admitted.selectedId !== task.selectedId || selection.selectedId !== task.selectedId
+      || admitted.appliedRevision !== selection.appliedRevision) return false;
+    return task.selectedId === null ? selection.appliedRevision === null
+      : selection.appliedRevision !== null && admitted.sourceRevision === task.revision && selection.sourceRevision === task.revision;
   }
   private openPrepared(task: BlankPreparation, explicit = false): void {
     if (!this.preparationOwned(task) || !explicit && task.navigation.aborted || task.id === null || this.current.busy !== null || this.current.dirty || this.current.invalidFields.length > 0 || this.current.pendingEditor !== null) return;
