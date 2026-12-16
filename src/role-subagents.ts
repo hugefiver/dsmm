@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import { defineTool } from "@deepseek-ai/dsh-tools";
+import { defineTool, ToolRegistryUnavailableError } from "@deepseek-ai/dsh-tools";
 import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 import type { ToolRuntime, ToolDefinition, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { SubagentError } from "@deepseek-ai/dsh-subagent";
@@ -324,8 +324,13 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
     state.restriction?.(); state.guard?.();
     state.tools = tools;
     state.guard = tools.guard((execution) => execution.agent === agent ? policy.toolDenial(agent, execution.name, tools, execution) : undefined);
-    // AgentToolRegistry providers can reveal inherited tools after this scope is installed.
-    const candidates = new Set([...tools.getAll(), ...policy.visibleDefinitions(agent, tools)].map(tool => tool.name));
+    const candidates = new Set(policy.visibleDefinitions(agent, tools).map(tool => tool.name));
+    // Global providers can reveal inherited tools later, but isolated presets may have only a scoped root.
+    try {
+      for (const tool of tools.getAll()) candidates.add(tool.name);
+    } catch (error) {
+      if (!(error instanceof ToolRegistryUnavailableError)) throw error;
+    }
     const forbidden = [...candidates].filter(name => name !== "run_code" && policy.toolDenial(agent, name) !== undefined);
     if (forbidden.length > 0) state.restriction = tools.restrict({ deny: forbidden });
     else state.restriction = undefined;

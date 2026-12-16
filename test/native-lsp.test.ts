@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, mock } from "node:test";
 import childProcess from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRequire, registerHooks, syncBuiltinESMExports } from "node:module";
@@ -221,7 +221,8 @@ for (const readonlyMode of [false, true]) test(readonlyMode
   timeout: 60_000,
 }, async t => {
   const [command, ...args] = parseLspSmokeCommand(process.env.DSMM_LSP_SMOKE_COMMAND, ["ocmm-lsp", "mcp"]);
-  const root = mkdtempSync(join(tmpdir(), "dsmm-native-lsp-"));
+  // gopls rejects Windows 8.3 aliases in workspace folder paths.
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "dsmm-native-lsp-"));
   const home = join(root, "home");
   mkdirSync(home);
   mkdirSync(join(root, "broken"));
