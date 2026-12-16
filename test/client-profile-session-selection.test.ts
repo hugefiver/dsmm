@@ -292,6 +292,26 @@ test("native adapter passes only the explicitly chosen real workspace, never a P
   await assert.rejects(native.connectWorkspace("unknown")); assert.equal(calls.length, 1);
 });
 
+test("late subagent identity releases the composer and fences a pending write without creating a blank", async () => {
+  const mutation = deferred<RemoteResult<SessionProfileSnapshot>>();
+  let reads = 0;
+  const f = await fixture({ describeSession: async id => { reads++; return success(baseline(id)); }, selectSession: () => mutation.promise });
+  const source = sessionSource(f.id, false);
+  try {
+    f.controller.attachSessionSource(f.id, source); f.controller.setSession(f.id); await settle(f.controller);
+    const applying = f.controller.actions.applySession();
+    assert.ok(f.blocks.storeFor(f.id).getSnapshot());
+    source.set({ ...source.getSnapshot(), subagent: { address: { mode: "continuable", childSessionId: f.id, parentSessionId: SessionId("parent") } } });
+    assert.equal(f.blocks.storeFor(f.id).getSnapshot(), undefined);
+    mutation.resolve(activationFailure()); await applying;
+    await f.controller.actions.chooseSessionWorkspace("chosen"); await f.controller.actions.applySession(); await f.controller.actions.refreshSession();
+    assert.equal(f.controller.store.getSnapshot().sessionIssue, null); assert.deepEqual(f.calls, []); assert.equal(reads, 1);
+    await f.controller.actions.create(); const draft = f.controller.store.getSnapshot().editor;
+    source.set({ ...source.getSnapshot(), subagent: null }); await settle(f.controller);
+    assert.equal(reads, 2); assert.equal(f.controller.store.getSnapshot().editor, draft); assert.ok(f.controller.store.getSnapshot().dirty);
+  } finally { f.controller.dispose(); }
+});
+
 test("running transitions during describe coalesce a follow-up without clearing dirty editor or native state", async () => {
   const reading = deferred<RemoteResult<SessionProfileSnapshot>>(); let reads = 0, writes = 0;
   const f = await fixture({ describeSession: async id => ++reads === 1 ? reading.promise : success(baseline(id)), selectSession: async id => { writes++; return success(selected(id)); } });
@@ -727,7 +747,7 @@ test("readiness during a Profile CAS coalesces one read without clearing indepen
     mutation.resolve({ ok: false, error: new RemoteError("dsmm-profiles/refused", "conflict", { code: "conflict", message: "conflict" }) });
     await applying; await settle(f.controller);
     assert.equal(reads, 2); assert.equal(f.controller.store.getSnapshot().sessionIssue?.code, "conflict");
-    await f.controller.actions.refreshSession(); assert.equal(f.controller.store.getSnapshot().sessionIssue?.code, "conflict");
+    await f.controller.actions.refreshSession(); assert.equal(f.controller.store.getSnapshot().sessionIssue, null);
   } finally { f.controller.dispose(); }
 });
 

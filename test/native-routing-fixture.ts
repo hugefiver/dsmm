@@ -27,7 +27,7 @@ import { JobRegistry } from "@deepseek-ai/dsh-jobs";
 import type { ToolDefinition, ToolExecutionInput, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { AgentPresetRegistry } from "@deepseek-ai/dsh-agent-preset-registry";
 import DsmmPlugin from "../lib/index.js";
-import type { DsmmPluginConfig } from "../src/settings.ts";
+import type { DsmmInvocationLevel, DsmmPluginConfig } from "../src/settings.ts";
 import type { DshContext } from "../lib/dsh-types.js";
 import type { DsmmRoleId } from "../lib/roles.js";
 import * as NativeSessionPersistence from "@deepseek-ai/dsh-session-persistence-jsonl";
@@ -156,6 +156,7 @@ async function copyCompiledCore(dir: string): Promise<typeof import("../lib/inde
 
 export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, options: { headless?: boolean; spawn?: boolean; profileDir?: string; home?: string; nativePresets?: boolean; isolatedPrompt?: boolean; persistence?: boolean | "sqlite";
   withoutSubagents?: boolean;
+  withoutSkills?: boolean;
   harnessIdentity?: string;
   persistenceRoot?: string;
   dsmmLlm?: boolean;
@@ -216,7 +217,8 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
     const fibers = [
       ctx.plugin(AgentRegistry), ctx.plugin(SessionStore), ctx.plugin(SessionProjectionRegistry),
       ctx.plugin(options.dsmmLlm ? compiled?.DsmmNativeLlmRuntime ?? DsmmNativeLlmRuntime : LlmRuntime), ctx.plugin(SystemPrompt, { includeHarnessIdentity: options.harnessIdentity === undefined }), ctx.plugin(ToolRuntime),
-      ...options.withoutSubagents ? [] : [ctx.plugin(SubagentRuntime, options.nativeSubagents ?? {})], ctx.plugin(SkillRegistry, {})
+      ...options.withoutSubagents ? [] : [ctx.plugin(SubagentRuntime, options.nativeSubagents ?? {})],
+      ...options.withoutSkills ? [] : [ctx.plugin(SkillRegistry, {})]
     ];
     await Promise.all(fibers.map((fiber) => fiber.await()));
     if (options.mountToolRoot) await options.mountToolRoot(ctx);
@@ -471,7 +473,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
       },
       /** A real native provider owns publication, capture and the initial queued turn. */
       async createAuxiliary(role: DsmmRoleId = "dsmm-reviewer", selection?: FixtureSelection, mode: "one-shot" | "continuable" = "one-shot", existingParent?: Agent,
-        request: Partial<Pick<SubagentStartRequest, "agentOptions" | "prompt">> = {}): Promise<Agent> {
+        request: Partial<Pick<SubagentStartRequest, "agentOptions" | "prompt">> & { level?: DsmmInvocationLevel } = {}): Promise<Agent> {
         if (mode === "continuable" && ctx.get("sessionPersistence") === undefined) {
           await ctx.plugin(NativeSessionPersistence, { root: join(fixtureDir, "auxiliary-sessions"), compression: "none" }).await();
         }
@@ -491,6 +493,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
           const prompt = request.prompt?.map(block => { assert.ok(block.type === "text"); return block.text; }).join("\n") ?? "Complete this local fixture";
           const started = executeFixtureTool(parent.ctx.tools, { agent: parent, name, callId: ToolCallId(randomUUID()), signal: new AbortController().signal,
             arguments: { description: `Native routing ${role}`, prompt, ...(category ? { category: role } : merged ? { role } : {}),
+              ...(request.level === undefined ? {} : { level: request.level }),
               ...(request.agentOptions === undefined ? {} : { route: request.agentOptions }) } });
           const child = await Promise.race([published, started.then(result => { throw new Error(`Child was not created: ${JSON.stringify(result)}`); })]);
           assert.ok(child && initialAuxiliaryTurns.has(child));

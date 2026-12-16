@@ -104,7 +104,7 @@ test("Host restart restores the original root and continuable child with latest 
     const store = ProfileStore.fromCentral(home, profileDir, "include:permission-core");
     // The Host fixture uses the permission core's stable entry identity.
     const latest = await store.read("chosen");
-    await store.save({ id: "chosen", expectedRevision: latest.revision, content: document("new-role") });
+    const edited = await store.save({ id: "chosen", expectedRevision: latest.revision, content: document("new-role") });
     const other = await store.save({ id: "other", expectedRevision: null, content: JSON.stringify({ version: 1, id: "other", settings: { defaultActive: true } }) });
     await store.select({ id: "other", expectedRevision: other.revision, expectedSelectionRevision: "absent" });
     unlinkSync(join(store.profileDir, ".revisions", `${chosen.selection.appliedRevision}.jsonc`));
@@ -156,7 +156,10 @@ test("Host restart restores the original root and continuable child with latest 
     }, { global: true });
     await runFixtureTurn(resumedParent);
     assert.equal(asksB, 1); assert.equal(shellBodies, 2, "no old once/rule approval reaches the restored Agent");
-    assert.equal((await (b.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).getSession(resumedParent as unknown as DshAgent)).configuration?.named?.id, "chosen");
+    const restoredSession = await (b.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime).getSession(resumedParent as unknown as DshAgent);
+    assert.equal(restoredSession.configuration?.named?.id, "chosen");
+    assert.equal(restoredSession.admittedSelection?.sourceRevision, edited.revision);
+    assert.deepEqual(restoredSession.selection, chosen.selection);
     assert.ok(resumedParent.ctx.tools.getAll(resumedParent).some(schema => schema.name === "dsmm_role"));
     assert.equal(b.agents.get(childId), undefined);
     const children = await b.subagents.listDescendants(parentId, new AbortController().signal);
@@ -236,12 +239,18 @@ test("startup and selection CAS use pointer identity without interpreting retire
     assert.equal(runtime.getSettings().defaultActive, true);
     assert.equal(runtime.admission().profile?.revision, current.revision);
     writeFileSync(join(store.profileDir, "selected.jsonc"), "{ invalid latest content");
-    await assert.rejects(new ProfileRuntime({}, resolveConfig(), store).initialize(), { code: "validation" });
+    const degraded = new ProfileRuntime({}, resolveConfig(), store);
+    await degraded.initialize();
+    assert.equal(degraded.admission().profile, null);
+    const snapshot = await degraded.describe();
+    assert.equal(snapshot.selectionError?.code, "validation");
+    assert.equal(snapshot.selectionRevision, selected.selection.selectionRevision);
     assert.equal(runtime.getSettings().defaultActive, true, "a resident admission does not reload a changed document");
     assert.equal((await store.loadSessionSelectionIdentity("historical")).selectedId, "selected");
     await assert.rejects(store.select({ id: null, expectedSelectionRevision: "absent" }), { code: "conflict" });
     await store.selectSession({ sessionId: "historical", id: null, expectedSelectionRevision: choice.selection.selectionRevision, expectedAdmissionEpoch: "b".repeat(64) }, "c".repeat(64), () => {}, { assertCurrent() {}, committed() {} });
-    await store.select({ id: null, expectedSelectionRevision: selected.selection.selectionRevision });
+    const reset = await degraded.select({ id: null, expectedSelectionRevision: snapshot.selectionRevision });
+    assert.equal(reset.selectionError, undefined);
     assert.equal((await store.loadSessionSelectionIdentity("historical")).selectedId, null);
     assert.equal((await store.loadSelectionIdentity()).selectedId, null);
   } finally { rmSync(root, { recursive: true, force: true }); }
@@ -283,8 +292,8 @@ test("fixed-step owner with zero retries terminates on rate limit without dispat
   } finally { await f.dispose(); }
 });
 
-test("native independent child composition cold-resumes with current role policy and its own tool realm", async () => {
-  let originalParent!: Agent, originalChild!: Agent;
+test("native independent child composition cold-resumes with current role policy and its own tool realm", async t => {
+  let originalParent!: Agent, originalChild!: Agent, ordinary!: Agent;
   const f = await nativeRoutingFixture({ defaultActive: true, lsp: { enabled: false },
     roleRouting: { "dsmm-code-search": { primary: { provider: "fixture", model: "independent-current" } } }
   }, { controller: true, nativePermissionSettings: true,
@@ -295,6 +304,10 @@ test("native independent child composition cold-resumes with current role policy
         parent: originalParent, agentPreset: "dsmm-code-search", agentOptions: { provider: "fixture", model: "independent-old" }, prompt: [{ type: "text", text: "Preserve independent native task" }] });
       originalChild = ctx.agents.get(run.childId)!;
       await originalChild.whenIdle(); await run.dispose(); await ctx.sessionPersistence.flush();
+      const plain = await ctx.subagents.startActivation({ provider: "spawn", label: "Ordinary task", delivery: "caller", signal: new AbortController().signal,
+        parent: originalParent, agentPreset: "standard", prompt: [{ type: "text", text: "Preserve native task" }] });
+      ordinary = ctx.agents.get(plain.childId)!;
+      await ordinary.whenIdle(); await plain.dispose(); await ctx.sessionPersistence.flush();
     }
   });
   try {
@@ -313,6 +326,13 @@ test("native independent child composition cold-resumes with current role policy
     await f.ctx.get("agentPresets")!.select(parent, "dsmm-orchestrator");
     await f.ctx.dsmmNativeAdmission.ensure(parent);
     assert.equal(f.ctx.dsmmNativeAdmission.policy.identity(parent).role, "dsmm-orchestrator");
+    const identity = t.mock.method(f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime, "readChildIdentity", async () => ({
+      childSessionId: ordinary.id, parentSessionId: parent.id, role: "dsmm-coding", profileId: null, level: "normal"
+    }));
+    await assert.rejects(f.subagents.sendMessage(parent, ordinary.id, [{ type: "text", text: "Conflicting historical role" }], { signal: new AbortController().signal }), { code: "UNAUTHORIZED" });
+    assert.equal(identity.mock.callCount(), 1);
+    identity.mock.restore();
+    assert.equal(f.adapter.calls.length, calls);
     await f.subagents.sendMessage(parent, originalChild.id, [{ type: "text", text: "Continue independent task" }], { signal: new AbortController().signal });
     const child = f.agents.get(originalChild.id)!; await child.whenIdle();
     assert.equal(f.ctx.dsmmNativeAdmission.invocation(child)?.target, "dsmm-code-search");

@@ -76,7 +76,7 @@ export function ProfilesSection(props: ProfilesSectionProps) {
   const readOnly = snapshot?.readOnly === true;
   const editorDisabled = disabled || readOnly || editor?.refreshRequired === true || editor?.revision === "unavailable";
   const reconcilable = canReconcileSelection(snapshot);
-  const selectionConflict = reconcilable && snapshot?.selectionError?.code === "conflict";
+  const repairSelection = reconcilable && snapshot?.selectionError !== undefined;
   const invalid = state.issue?.kind === "domain" && state.issue.code === "validation";
   const idInvalid = invalid && state.issue?.field === "id" && state.issue.location === undefined && editor?.revision === null && !editorDisabled;
   const structuredDoc = editor === null ? null : structuredDocument(editor.content);
@@ -194,7 +194,7 @@ export function ProfilesSection(props: ProfilesSectionProps) {
   const relationship = editor?.revision != null && editor.id === snapshot?.selectedId ? sourceRelationship(snapshot, editor.revision) : "changed";
   const applied = relationship === "current";
   let selection = t(snapshot === null ? "unavailable" : "baseline");
-  if (snapshot?.selectionError !== undefined && !selectionConflict) selection = t("appliedInvalid");
+  if (snapshot?.selectionError !== undefined && !repairSelection) selection = t("appliedInvalid");
   else if (snapshot?.selectedId !== null && snapshot?.selectedId !== undefined) selection = t("appliedProfile", { id: snapshot.selectedId, revision: t(configurationVersionState(snapshot.sourceRevision)) });
   const notice = state.notice === null ? "" : t(state.notice.key === "reset" ? "resetDone" : state.notice.key, { id: state.notice.id });
   useEffect(() => {
@@ -263,13 +263,13 @@ export function ProfilesSection(props: ProfilesSectionProps) {
     <div className="dsmm-effective-summary" data-dsmm-effective-summary>
       <div className="dsmm-summary-row">
         <div><span className="dsmm-summary-label">{t("futureDefaultSummary")}</span> <span className="dsmm-summary-val" data-dsmm-selection>{selection}</span></div>
-        <Button type="button" variant="primary" size="sm" disabled={editorDisabled || state.dirty || state.invalidFields.length > 0 || editor?.revision == null || !reconcilable || (applied && !selectionConflict)} onClick={() => { void props.apply(); }}>{t(state.busy === "apply" ? "applying" : "apply")}</Button>
+        <Button type="button" variant="primary" size="sm" disabled={editorDisabled || state.dirty || state.invalidFields.length > 0 || editor?.revision == null || !reconcilable || (applied && !repairSelection)} onClick={() => { void props.apply(); }}>{t(state.busy === "apply" ? "applying" : "apply")}</Button>
       </div>
       {snapshot?.refreshRequired && <p role="status">{t("savedRefreshRequired")}</p>}
       {snapshot?.selectedWarnings?.length ? <div><p>{t("futureWarnings")}</p><ProfileWarnings warnings={snapshot.selectedWarnings} t={t} /></div> : null}
-      {snapshot?.selectionError !== undefined && <div className="dsmm-issue"><p>{t(selectionConflict ? "selectionConflict" : "retry")}</p><IssueDetails issue={snapshot.selectionError} t={t} /></div>}
+      {snapshot?.selectionError !== undefined && <div className="dsmm-issue"><p>{t(!repairSelection ? "retry" : snapshot.selectionError.code === "conflict" ? "selectionConflict" : "selectionRepair")}</p><IssueDetails issue={snapshot.selectionError} t={t} /></div>}
 
-      <div className="dsmm-summary-row">
+      {state.childSession ? <p className="dsmm-hint">{t("sessionChild")}</p> : <div className="dsmm-summary-row">
         <div><span className="dsmm-summary-label">{t("currentSessionSummary")}</span> <span className="dsmm-summary-val">{state.session === null ? t(state.sessionReadinessPending ? "sessionWaitingReady" : "sessionUnavailable") : sessionProfileLabels(state.session, t).admitted}</span></div>
         <Button type="button" variant="outline" size="sm" onClick={() => {
           if (moreActionsRef.current !== null) {
@@ -279,14 +279,14 @@ export function ProfilesSection(props: ProfilesSectionProps) {
           const reducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
           sessionScopeRef.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth" });
         }}>{t("locateSessionScope")}</Button>
-      </div>
+      </div>}
 
       <SessionScopeFeedback state={state} t={t} />
       <details ref={moreActionsRef} className="dsmm-more-actions" open={moreActionsOpenRef.current || undefined} onToggle={e => { moreActionsOpenRef.current = e.currentTarget.open; }}>
         <summary>{t("moreActions")}</summary>
         <div>
           <div>
-            <Button type="button" variant="outline" disabled={editorDisabled || !reconcilable || (snapshot?.selectedId === null && !selectionConflict)} onClick={() => { void props.reset(); }}>{t(state.busy === "reset" ? "resetting" : "reset")}</Button>
+            <Button type="button" variant="outline" disabled={editorDisabled || !reconcilable || (snapshot?.selectedId === null && !repairSelection)} onClick={() => { void props.reset(); }}>{t(state.busy === "reset" ? "resetting" : "reset")}</Button>
             <p className="dsmm-hint">{t("futureResetHint")}</p>
           </div>
           <div ref={sessionScopeRef}><SessionScope state={state} actions={props} t={t} showFeedback={false} /></div>

@@ -35,6 +35,7 @@ export interface ProfilesViewSnapshot {
   catalogBusy: boolean;
   catalogUnavailable: boolean;
   currentSessionId: string | null;
+  childSession?: boolean;
   sessionViewEpoch: number;
   sessionUnconfirmed: boolean;
   sessionReadinessPending: boolean;
@@ -115,16 +116,17 @@ interface BlankPreparation {
 }
 export const NEW_PROFILE_CONTENT = '{\n  "version": 1,\n  "id": "new-profile",\n  "label": "New profile",\n  "settings": {\n    // Runtime overlay only. Omitted fields inherit the deployment baseline.\n    "defaultActive": true\n  }\n}\n';
 
-/** A valid external CAS conflict is reconcilable; corruption is never reset implicitly. */
+/** A broken target can be replaced only with the observed pointer revision. */
 export function canReconcileSelection(snapshot: ProfileSnapshot | null): boolean {
-  return snapshot !== null && !snapshot.refreshRequired && writableSelectionVersion(snapshot.selectionRevision)
-    && (snapshot.selectionError === undefined || snapshot.selectionError.code === "conflict");
+  if (!snapshot || snapshot.readOnly || snapshot.refreshRequired || !writableSelectionVersion(snapshot.selectionRevision)) return false;
+  const code = snapshot.selectionError?.code;
+  return code === undefined || code === "conflict" || isConfigRevision(snapshot.selectionRevision) && ["not-found", "validation", "limit", "io"].includes(code);
 }
 
 /** Stable native Store seat, with no filesystem or transport authority. */
 export class ProfilesController {
   private current: ProfilesViewSnapshot = { snapshot: null, editor: null, dirty: false, busy: null, issue: null, notice: null, pendingEditor: null,
-    catalog: null, catalogBusy: false, catalogUnavailable: true, currentSessionId: null, sessionViewEpoch: 0, sessionUnconfirmed: false, sessionReadinessPending: false, session: null, sessionChoice: null, sessionWorkspaces: [], sessionWorkspaceId: null, sessionPreparationAvailable: false, sessionPreparationPending: false, sessionBusy: null, sessionIssue: null, sessionNotice: null, invalidFields: [], editorEpoch: 0, validationEpoch: 0 };
+    catalog: null, catalogBusy: false, catalogUnavailable: true, currentSessionId: null, childSession: false, sessionViewEpoch: 0, sessionUnconfirmed: false, sessionReadinessPending: false, session: null, sessionChoice: null, sessionWorkspaces: [], sessionWorkspaceId: null, sessionPreparationAvailable: false, sessionPreparationPending: false, sessionBusy: null, sessionIssue: null, sessionNotice: null, invalidFields: [], editorEpoch: 0, validationEpoch: 0 };
   private accepted: ProfileEditor | null = null;
   private listeners = new Set<() => void>();
   private generation = 0;
@@ -158,6 +160,7 @@ export class ProfilesController {
   private sessionSource: HostObservable<SessionSnapshot> | null = null;
   private sessionSourceId: string | null = null;
   private sessionBinding: object | null = null;
+  private subagentOrigin = false;
   private agentAvailable: boolean | undefined;
   private availabilityEpoch = 0;
   private availabilityReadSucceeded = false;
@@ -443,17 +446,24 @@ export class ProfilesController {
     this.modelSelectionSource = source;
     this.stopModelSelection = source?.subscribe(() => { this.modelSelectionGeneration += 1; }) ?? null;
   }
-  attachSessionSource(sessionId: string | null, source: HostObservable<SessionSnapshot> | null, binding: object | null = source): void {
-    if (this.disposed || sessionId === this.sessionSourceId && source === this.sessionSource && binding === this.sessionBinding) return;
+  attachSessionSource(sessionId: string | null, source: HostObservable<SessionSnapshot> | null, binding: object | null = source, subagentOrigin = false): void {
+    if (this.disposed || sessionId === this.sessionSourceId && source === this.sessionSource && binding === this.sessionBinding && subagentOrigin === this.subagentOrigin) return;
     this.resetReadiness();
     this.stopSessionSource?.();
     this.sessionSourceId = sessionId;
     this.sessionSource = source;
     this.sessionBinding = binding;
+    this.subagentOrigin = subagentOrigin;
     let running = source?.getSnapshot().running;
     const current = () => !this.disposed && sessionId !== null && sessionId === this.current.currentSessionId && source === this.sessionSource && binding === this.sessionBinding;
     this.stopSessionSource = source?.subscribe(() => {
       if (!current()) return;
+      if (this.current.childSession !== this.isChildSession(sessionId)) {
+        running = source.getSnapshot().running;
+        this.setSession(sessionId);
+        return;
+      }
+      if (this.current.childSession) return;
       if (this.connectionCurrent() && this.sessionSourceFailed()) return;
       const next = source.getSnapshot().running;
       if (next === running) return;
@@ -464,10 +474,11 @@ export class ProfilesController {
       this.refreshObservedMode();
     }) ?? null;
     if (current()) {
+      if (this.current.childSession !== this.isChildSession(sessionId)) { this.setSession(sessionId); return; }
       this.sessionGeneration += 1;
-      this.modeRefreshPending = source !== null;
+      this.modeRefreshPending = source !== null && !this.current.childSession;
       this.publish({ session: null, sessionBusy: null, sessionIssue: null, sessionNotice: null, sessionViewEpoch: this.current.sessionViewEpoch + 1,
-        sessionUnconfirmed: this.pendingSessionSelections.has(sessionId!) });
+        sessionUnconfirmed: !this.current.childSession && this.pendingSessionSelections.has(sessionId!) });
       this.refreshObservedMode();
     }
   }
@@ -503,7 +514,7 @@ export class ProfilesController {
     return true;
   }
   observeSessionAvailability(id: string, source: HostObservable<SessionSnapshot>, available: boolean): void {
-    if (this.disposed || !this.connectionCurrent() || id !== this.current.currentSessionId || id !== this.sessionSourceId || source !== this.sessionSource || this.sessionSourceFailed()) return;
+    if (this.disposed || this.current.childSession || !this.connectionCurrent() || id !== this.current.currentSessionId || id !== this.sessionSourceId || source !== this.sessionSource || this.sessionSourceFailed()) return;
     const changed = available !== this.agentAvailable;
     this.agentAvailable = available;
     if (!available) {
@@ -553,8 +564,12 @@ export class ProfilesController {
     this.publish({ catalogBusy: false, catalogUnavailable: remote === null });
     if (remote !== null) void this.refreshCatalog();
   }
+  private isChildSession(id: string | null): boolean {
+    return id !== null && id === this.sessionSourceId && (this.subagentOrigin || this.sessionSource?.getSnapshot().subagent != null);
+  }
   setSession(id: string | null): void {
-    if (this.disposed || id === this.current.currentSessionId) return;
+    const childSession = this.isChildSession(id);
+    if (this.disposed || id === this.current.currentSessionId && childSession === this.current.childSession) return;
     this.resetReadiness();
     const task = this.preparation;
     const preparationUnconfirmed = task?.id === id && this.current.sessionUnconfirmed;
@@ -571,8 +586,8 @@ export class ProfilesController {
     if (id !== this.modelSelectionSessionId) this.attachModelSelectionSource(null, null);
     if (id !== this.modelEventsSessionId) this.attachModelEventSource(null, null);
     if (id !== this.modelInteractionSessionId) this.attachModelInteractionSource(null, null);
-    this.publish({ currentSessionId: id, sessionViewEpoch: this.current.sessionViewEpoch + 1, sessionPreparationPending: false, sessionUnconfirmed: id !== null && (preparationUnconfirmed || this.pendingSessionSelections.has(id)), session: null, sessionChoice: null, sessionBusy: null, sessionIssue: null, sessionNotice: null });
-    if (id !== null) void this.refreshSession();
+    this.publish({ currentSessionId: id, childSession, sessionViewEpoch: this.current.sessionViewEpoch + 1, sessionPreparationPending: false, sessionUnconfirmed: !childSession && id !== null && (preparationUnconfirmed || this.pendingSessionSelections.has(id)), session: null, sessionChoice: null, sessionBusy: null, sessionIssue: null, sessionNotice: null });
+    if (id !== null && !childSession) void this.refreshSession();
   }
   async refreshCatalog(): Promise<void> {
     if (this.disposed || this.current.catalogBusy || this.catalogRemote === null) return;
@@ -591,7 +606,7 @@ export class ProfilesController {
   async refreshSession(preserveFeedback = false): Promise<void> {
     const id = this.current.currentSessionId;
     if (id === null && this.preparation !== null) { await this.prepareSession(true); return; }
-    if (this.disposed || !this.connectionCurrent() || id === null || this.current.sessionBusy !== null || this.sessionSourceId === id && this.sessionSource === null) return;
+    if (this.disposed || this.current.childSession || !this.connectionCurrent() || id === null || this.current.sessionBusy !== null || this.sessionSourceId === id && this.sessionSource === null) return;
     if (this.sessionSourceFailed()) return;
     const initial = this.initialSessionRead;
     const availabilityEpoch = this.availabilityEpoch;
@@ -607,7 +622,7 @@ export class ProfilesController {
         if (availabilityEpoch === this.availabilityEpoch && this.agentAvailable !== false) this.availabilityReadSucceeded = true;
         this.endReadiness();
         this.publish({ session, sessionChoice: (session.admittedSelection ?? session.selection).selectedId, sessionUnconfirmed: this.pendingSessionSelections.has(id),
-          ...(this.current.sessionIssue === this.sessionReadIssue ? { sessionIssue: null } : {}) });
+          ...(this.current.sessionIssue === this.sessionReadIssue || !preserveFeedback && this.current.sessionIssue?.code === "conflict" ? { sessionIssue: null } : {}) });
         this.sessionReadIssue = null;
       }
     } catch (error) { if (live()) {

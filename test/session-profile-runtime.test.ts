@@ -23,6 +23,7 @@ import type { SessionProfileSelectRequest } from "../src/profile-types.js";
 import { resolveConfig } from "../src/settings.js";
 import { DsmmProfileError } from "../src/profiles.js";
 import { DsmmDeploymentConfig } from "../src/deployment-config.js";
+import { readDelegationCeiling } from "../src/session-metadata.js";
 import { executeFixtureTool, headerRoutes, nativeRoutingFixture as nativeHostFixture, runFixtureTurn, VisionFixtureAdapter } from "./native-routing-fixture.ts";
 import { assertFixtureImage, fixturePng } from "./native-controller-fixture.ts";
 
@@ -114,6 +115,49 @@ test("started idle root switches A to B and baseline for actual requests and new
     await runFixtureTurn(baselineChild);
     assert.equal(headerRoutes(baselineChild).at(-1)?.model, "native-default");
     await f.releaseAuxiliary(baselineChild);
+  } finally { await f.dispose(); }
+});
+
+test("the same cold reviewer follows manual root A, B and baseline without changing its original ceiling", async () => {
+  const f = await nativeRoutingFixture({ locale: "en" }, { nativeFs: true });
+  try {
+    const runtime = runtimeOf(f);
+    const document = JSON.parse(profile("cold-a", "a-model"));
+    document.settings.roleRouting["dsmm-reviewer"].levels = { high: route("a-high") };
+    const a = await runtime.save({ id: "cold-a", content: JSON.stringify(document), expectedRevision: null });
+    const b = await runtime.save({ id: "cold-b", content: profile("cold-b", "b-model"), expectedRevision: null });
+    await runtime.select({ id: a.id, expectedRevision: a.revision, expectedSelectionRevision: "absent" });
+    let root = await f.create({ agentPreset: "dsmm-orchestrator" });
+    await runtime.selectSession(await request(runtime, root, a.id, a.revision), structural(root));
+    const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", root, { level: "high" });
+    await runFixtureTurn(child);
+    const ceiling = readDelegationCeiling(child.session);
+    assert.equal(ceiling?.level, "high");
+    assert.equal(ceiling?.profileId, a.id); assert.equal(ceiling?.readOnly, true);
+    await f.releaseAuxiliary(child);
+    const probe = join(f.profileDir, "cold-review.txt");
+    writeFileSync(probe, "original");
+    const observed: (string | null)[] = [];
+    f.ctx.on("agent/request", async (frame, next) => {
+      if (frame.agent.id === child.id) {
+        observed.push(runtime.admission(structural(frame.agent)).profile?.id ?? null);
+        assert.deepEqual(readDelegationCeiling(frame.agent.session), ceiling);
+        const write = await executeFixtureTool(frame.agent.ctx.tools, { agent: frame.agent, name: "write", arguments: { file_path: probe, content: "changed" },
+          callId: ToolCallId(`readonly-${observed.length}`), signal: frame.signal });
+        assert.equal(write.isError, true);
+      }
+      return next();
+    }, { global: true });
+    for (const choice of [b, null]) {
+      await runtime.selectSession(await request(runtime, root, choice?.id ?? null, choice?.revision), structural(root));
+      root = await f.restartRoot(root);
+      assert.equal(f.agents.get(child.id), undefined);
+      await f.subagents.sendMessage(root, child.id, [{ type: "text", text: "Continue review" }], { signal: new AbortController().signal });
+      await f.subagents.waitForTreeWork(root); await root.whenIdle();
+    }
+    assert.deepEqual(observed, [b.id, null]);
+    assert.deepEqual(f.adapter.calls.filter(call => call.sessionId === child.id).map(call => call.model), ["a-high", "b-model-review", "native-default"]);
+    assert.equal(readFileSync(probe, "utf8"), "original");
   } finally { await f.dispose(); }
 });
 
@@ -321,8 +365,8 @@ test("native cold resume and agents.resume persistence windows admit after commi
         assert.deepEqual(admitted, []);
         assert.equal(f.adapter.calls.length, calls);
       } else {
-        assert.deepEqual(admitted, ["en"], "cold activation retains its captured deployment baseline");
-        assert.equal(f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)?.model, "native-default");
+        assert.deepEqual(admitted, ["ja"]);
+        assert.equal(f.adapter.calls.filter(call => call.sessionId === child.id).at(-1)?.model, "resume-b-review");
       }
       allowSelect.release();
       const selected = await selecting;
@@ -779,6 +823,45 @@ test("an idle resident descendant with a parked inbox after parent interrupt doe
   } finally { f.adapter.beforeStream = undefined; await f.dispose(); }
 });
 
+test("profile changes expose only available DSMM providers and refuse replacement at dispatch", async t => {
+  const f = await nativeRoutingFixture();
+  try {
+    const runtime = runtimeOf(f), root = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const saved = await runtime.save({ id: "partial", expectedRevision: null, content: JSON.stringify({ version: 1, id: "partial", settings: {
+      locale: "ja", subagents: { toolTopology: "parameterized" }, roleRouting: { "dsmm-reviewer": { primary: route("partial-review") } },
+    } }) });
+    const get = f.subagents.getProvider.bind(f.subagents);
+    const foreign = { ...get("dsmm-role-code-search")! };
+    let replaceReviewer = false, missingSpawn = false;
+    const lookup = t.mock.method(f.subagents, "getProvider", (name: string) => {
+      if (name === "dsmm-role-doc-search" || missingSpawn && name === "spawn") return undefined;
+      if (name === foreign.name) return foreign;
+      if (replaceReviewer && name === "dsmm-role-reviewer") return { ...get(name)! };
+      return get(name);
+    });
+    await runtime.selectSession(await request(runtime, root, saved.id, saved.revision), structural(root));
+    const schema = root.ctx.tools.get("dsmm_role", root)!;
+    const roles = (schema.parameters as { properties: { role: { enum: string[] } } }).properties.role.enum;
+    assert.ok(roles.includes("dsmm-reviewer"));
+    assert.equal(roles.includes("dsmm-doc-search"), false);
+    assert.equal(roles.includes("dsmm-code-search"), false);
+    const child = await f.createAuxiliary("dsmm-reviewer", undefined, "continuable", root);
+    await runFixtureTurn(child); await f.releaseAuxiliary(child);
+    assert.equal(headerRoutes(child).at(-1)?.model, "partial-review");
+    replaceReviewer = true;
+    const calls = f.adapter.calls.length;
+    const denied = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_role", arguments: { role: "dsmm-reviewer", description: "Replaced provider", prompt: "Must not execute" },
+      callId: ToolCallId("replaced-provider"), signal: new AbortController().signal });
+    assert.equal(denied.isError, true); assert.equal(f.adapter.calls.length, calls);
+    missingSpawn = true;
+    await runtime.selectSession(await request(runtime, root, null), structural(root));
+    assert.equal(root.ctx.tools.get("dsmm_reviewer", root), undefined);
+    assert.equal(root.ctx.tools.get("dsmm_category", root), undefined);
+    await runFixtureTurn(root); assert.equal(headerRoutes(root).at(-1)?.model, "native-default");
+    lookup.mock.restore();
+  } finally { await f.dispose(); }
+});
+
 test("native services without provider enumeration switch idle roots to B and baseline for subsequent requests", async t => {
   for (const service of ["resolved", "isolated"] as const) await t.test(service, async () => {
     const f = await nativeRoutingFixture({ defaultActive: true }, { async beforeDsmm(ctx) {
@@ -1055,8 +1138,8 @@ test("failed restoration on a started root keeps execution fail-closed without a
   } finally { fault?.mock.restore(); await f.dispose(); }
 });
 
-test("idle transaction reports durable observation failure honestly and rolls back rename/operator failures", async t => {
-  for (const failure of ["rename", "observe", "operator"] as const) await t.test(failure, async () => {
+test("idle transaction reports durable observation failure and rolls back rename, operator or provider failures", async t => {
+  for (const failure of ["rename", "observe", "operator", "provider"] as const) await t.test(failure, async t => {
     const f = await nativeRoutingFixture({ defaultActive: true, locale: "en" });
     let interception: ReturnType<typeof mock.method> | undefined;
     try {
@@ -1081,6 +1164,10 @@ test("idle transaction reports durable observation failure honestly and rolls ba
         return original.call(store, _request, epoch, validate, { ...commit, async prepare(selection, prepared) {
           await commit.prepare?.(selection, prepared);
           if (failure === "operator") authorized = false;
+          if (failure === "provider") {
+            const get = f.subagents.getProvider.bind(f.subagents);
+            t.mock.method(f.subagents, "getProvider", (name: string) => name === "dsmm-role-doc-search" ? undefined : get(name));
+          }
         } });
       });
       const choice = await request(runtime, agent, saved.id, saved.revision);
@@ -1096,11 +1183,12 @@ test("idle transaction reports durable observation failure honestly and rolls ba
         assert.equal(confirmed.admittedSelection?.selectionRevision, confirmed.selection.selectionRevision);
         await assert.rejects(runtime.selectSession(choice, structural(agent)), { code: "conflict" });
       } else {
-        await assert.rejects(selecting, { code: failure === "rename" ? "io" : "not-owned" });
+        await assert.rejects(selecting, { code: failure === "rename" ? "io" : failure === "provider" ? "conflict" : "not-owned" });
         assert.equal(runtime.admission(structural(agent)), before);
         assert.equal((await store.loadSessionSelection(agent.id)).admissionEpoch, null);
         assert.equal(agent.ctx.tools.get("dsmm_reviewer", agent)?.name, "dsmm_reviewer");
         assert.equal(agent.ctx.tools.get("dsmm_role", agent), undefined);
+        if (failure === "provider") assert.equal(agent.ctx.tools.get("dsmm_doc_search", agent), undefined);
       }
       await runFixtureTurn(agent);
       assert.match(JSON.stringify(f.adapter.calls.at(-1)?.messages.filter(message => message.role === "system")), failure === "observe" ? /capturedLocale\\":\\"ja/u : /capturedLocale\\":\\"en/u);

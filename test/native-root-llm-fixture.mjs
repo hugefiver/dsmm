@@ -89,6 +89,8 @@ export async function nativeRootLlmFixture(t, config = {}, controls = {}) {
         }
       }
       if (packageRoot === undefined) {
+        // Headless CLI sessions do not load the Web client entry.
+        if (controls.cli && name.startsWith("@deepseek-ai/dsh-client-")) continue;
         assert.equal(Object.hasOwn(manifest.peerDependencies, name), false, `The native runtime must supply peer ${name}`);
         packageRoot = dirname(findPackageJSON(name, import.meta.url));
       }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, renameSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
@@ -152,6 +152,72 @@ test("root publication retains candidate revisions, startup ceiling and replacem
   } finally { rmSync(rootDir, { recursive: true, force: true }); }
 });
 
+test("cold roots retain their choice through fallback, repair and child reactivation", async t => {
+  const rootDir = mkdtempSync(join(tmpdir(), "dsmm-profile-repair-"));
+  const live = liveRoots(), store = new ProfileStore(join(rootDir, "dsmm-profiles"));
+  const warnings: unknown[][] = [];
+  live.context.logger = { warn(...args) { warnings.push(args); } };
+  const restart = async () => {
+    const runtime = new DsmmProfileRuntime(live.context, resolveConfig({ roles: { "dsmm-builder": false } }), store);
+    await runtime.initialize();
+    return runtime;
+  };
+  try {
+    const a = await store.save({ id: "a", content: profile("a", { defaultActive: true }), expectedRevision: null });
+    const b = await store.save({ id: "b", content: profile("b", { workflow: { reviewCap: 4 } }), expectedRevision: null });
+    const global = await store.select({ id: "b", expectedRevision: b.revision, expectedSelectionRevision: "absent" });
+    const select = async (sessionId: string, draft: typeof a | null) => store.selectSession({ sessionId, expectedAdmissionEpoch: "a".repeat(64),
+      expectedSelectionRevision: "absent", ...(draft ? { id: draft.id, expectedRevision: draft.revision } : { id: null }) }, "b".repeat(64), () => {}, { assertCurrent() {}, committed() {} });
+    const choice = await select("manual", a);
+    await select("child", b); await select("baseline", null);
+    const path = join(store.profileDir, "a.jsonc");
+    unlinkSync(path);
+    const first = await restart();
+    const degraded = await live.admit(first, "manual");
+    const session = await first.getSession(degraded);
+    assert.equal(session.scope, "session-override");
+    assert.equal(session.selection.selectedId, "a");
+    assert.equal(session.selection.selectionRevision, choice.selection.selectionRevision);
+    assert.equal(session.admittedSelection?.selectedId, "b");
+    assert.equal(first.getSettings(degraded).workflow.reviewCap, 4);
+    const signal = new AbortController().signal;
+    const baseline = first.admission(await live.admit(first, "baseline"));
+    assert.equal((await first.prepareChild(mockAgent("child"), baseline, signal, { profileId: "b" })).profile, null);
+    const inherited = first.admission(await live.admit(first, "global"));
+    assert.equal((await first.prepareChild(mockAgent("other"), inherited, signal, { profileId: "a" })).profile?.id, "b");
+    writeFileSync(path, profile("a", { roles: { "dsmm-builder": true } }));
+    const incompatible = await live.admit(first, "manual");
+    assert.equal(first.admission(incompatible).profile?.id, "b");
+    assert.equal(first.getSettings(incompatible).roles["dsmm-builder"], false);
+    writeFileSync(path, '{ "private-value":');
+    writeFileSync(join(store.profileDir, "b.jsonc"), "{}");
+    const second = await restart();
+    const bothInvalid = await second.getSession(await live.admit(second, "manual"));
+    assert.equal(bothInvalid.scope, "session-override");
+    assert.equal(bothInvalid.admittedSelection?.selectedId, null);
+    assert.equal((await second.describe()).selectionRevision, global.selection.selectionRevision);
+    const read = t.mock.method(store, "read");
+    await live.admit(second, "child");
+    assert.equal(read.mock.callCount(), 1, "the same unavailable ID is not retried as the global default");
+    read.mock.restore();
+    assert.ok(warnings.length > 0);
+    assert.ok(!JSON.stringify(warnings).includes("private-value"));
+    writeFileSync(path, profile("a", { workflow: { reviewCap: 3 } }));
+    writeFileSync(join(store.profileDir, "b.jsonc"), b.content);
+    const third = await restart();
+    const repaired = third.admission(await live.admit(third, "manual"));
+    assert.equal(repaired.settings.workflow.reviewCap, 3);
+    assert.equal((await store.loadSessionSelectionIdentity("manual")).selectionRevision, choice.selection.selectionRevision);
+    const parent = third.admission(await live.admit(third, "global"));
+    assert.equal((await third.prepareChild(mockAgent("child"), parent, signal, { profileId: "b" }, repaired)).profile?.id, "a");
+    assert.equal((await third.prepareChild(mockAgent("other"), parent, signal, { profileId: "a" })).profile?.id, "a");
+    unlinkSync(path); mkdirSync(path);
+    await assert.rejects(live.admit(third, "manual"), { code: "unsafe-path" });
+    writeFileSync(join(store.stateDir, ".selection.json"), "{}");
+    await assert.rejects(restart(), { code: "corrupt-selection" });
+  } finally { rmSync(rootDir, { recursive: true, force: true }); }
+});
+
 test("session observation rejects an externally replaced admission epoch", async () => {
   const rootDir = mkdtempSync(join(tmpdir(), "dsmm-profile-session-"));
   const live = liveRoots(), store = new ProfileStore(join(rootDir, "dsmm-profiles"));
@@ -264,17 +330,42 @@ test("session action capabilities separate native model selection, mode maintena
   } finally { rmSync(rootDir, { recursive: true, force: true }); }
 });
 
-test("a ready stock runtime validates root presets before committing a future default", async () => {
+test("an incompatible global profile preserves its CAS and does not enable a disabled root", async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), "dsmm-profile-ceiling-"));
+  const live = liveRoots(), store = new ProfileStore(join(rootDir, "dsmm-profiles"));
+  try {
+    const stale = await store.save({ id: "stale", expectedRevision: null, content: profile("stale", { roles: { "dsmm-orchestrator": true } }) });
+    const { selection } = await store.select({ id: stale.id, expectedRevision: stale.revision, expectedSelectionRevision: "absent" });
+    const runtime = new DsmmProfileRuntime(live.context, resolveConfig({ roles: { "dsmm-orchestrator": false } }), store);
+    await runtime.initialize();
+    const snapshot = await runtime.describe();
+    assert.equal(snapshot.selectedId, null);
+    assert.equal(snapshot.appliedRevision, null);
+    assert.equal(snapshot.selectionError?.code, "validation");
+    assert.equal(snapshot.selectionRevision, selection.selectionRevision);
+    assert.equal((await store.loadSelectionIdentity()).selectedId, stale.id);
+    await assert.rejects(runtime.select({ id: stale.id, expectedRevision: stale.revision, expectedSelectionRevision: snapshot.selectionRevision }), { code: "validation" });
+    const safe = await runtime.save({ id: "safe", expectedRevision: null, content: profile("safe", { defaultActive: true }) });
+    const selected = await runtime.select({ id: safe.id, expectedRevision: safe.revision, expectedSelectionRevision: snapshot.selectionRevision });
+    assert.equal(selected.selectionError, undefined);
+    await assert.rejects(live.admit(runtime, "disabled", "dsmm-orchestrator"), { code: "activation" });
+    const ordinary = await live.admit(runtime, "ordinary", "standard");
+    assert.equal(runtime.admission(ordinary).profile?.id, safe.id);
+    assert.equal(runtime.getSettings(ordinary).roles["dsmm-orchestrator"], false);
+  } finally { rmSync(rootDir, { recursive: true, force: true }); }
+});
+
+test("a broken root preset blocks its own admission, not ordinary roots or default selection", async () => {
   const rootDir = mkdtempSync(join(tmpdir(), "dsmm-profile-native-audit-"));
   const live = liveRoots(new Map([["agentPresets", { resolve: async () => ({ broken: "unavailable" }) }]]));
   const store = new ProfileStore(join(rootDir, "dsmm-profiles"));
   const runtime = new DsmmProfileRuntime(live.context, resolveConfig(), store, { runtimeView: () => ({ binding: "stock", deliveryFenceReady: true, restartRequired: false }) });
   try {
     await runtime.initialize();
-    const admitted = runtime.admission();
-    await assert.rejects(runtime.select({ id: null, expectedSelectionRevision: "absent" }), { code: "activation" });
-    assert.equal(runtime.admission(), admitted);
-    assert.equal((await store.loadSelection()).selectionRevision, "absent");
+    const selected = await runtime.select({ id: null, expectedSelectionRevision: "absent" });
+    assert.equal((await store.loadSelection()).selectionRevision, selected.selectionRevision);
+    await live.admit(runtime, "ordinary", "standard");
+    await assert.rejects(live.admit(runtime, "broken", "dsmm-orchestrator"), { code: "activation" });
   } finally { rmSync(rootDir, { recursive: true, force: true }); }
 });
 

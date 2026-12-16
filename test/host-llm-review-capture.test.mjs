@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { applyRoleProfile, fixture, startDoc } from "./host-llm-review-fixture.mjs";
 import { readDelegationCeiling } from "../src/session-metadata.ts";
 
-for (const passthrough of [true, false]) test(`fresh Host continuation retains captured parameter policy ${passthrough} after its parent changes profile`, async t => {
+for (const passthrough of [true, false]) test(`cold continuation adopts the root's new route and parameter policy ${!passthrough} without changing the child ceiling`, async t => {
   const f = await fixture(t, { production: true, dsmm: { subagents: { enableRunInBackground: true, backgroundMode: "continuable", allowRouteOverride: true } } });
   const primary = { provider: "apai", model: "gpt-6.1-sol", reasoningEffort: "medium", temperature: 0, maxTokens: 128, route_marker: "original", customParameters: [false, 0, null, {}] };
   await applyRoleProfile(f, "capture-a", { primary, fallbackRoutes: [] }, { modelParameters: { passthrough } });
@@ -14,7 +14,10 @@ for (const passthrough of [true, false]) test(`fresh Host continuation retains c
   assert.equal(receipt.value.subagentId, child.id);
   await child.whenIdle();
   assert.equal(child.session.snapshotEvents().findLast(event => event.type === "turn/end").data.reason.kind, "completed");
-  assert.ok(f.bodies.some(isChildBody));
+  const original = f.bodies.findLast(isChildBody);
+  assert.ok(original);
+  assert.equal(original.reasoning_effort, passthrough ? primary.reasoningEffort : undefined);
+  assert.deepEqual(original.customParameters, passthrough ? primary.customParameters : undefined);
   const originalHeader = child.session.requestHeader();
   const ceiling = readDelegationCeiling(child.session);
   assert.equal(ceiling.profileId, "capture-a");
@@ -25,19 +28,24 @@ for (const passthrough of [true, false]) test(`fresh Host continuation retains c
   await applyRoleProfile(f, "capture-b", { primary: replacement, fallbackRoutes: [] }, { modelParameters: { passthrough: !passthrough } });
   await f.restart();
   assert.equal(f.ctx.agents.get(child.id), undefined);
-  const before = f.bodies.filter(isChildBody).length;
-  await f.ctx.subagents.sendMessage(f.agent, child.id, [{ type: "text", text: "Resume the original captured documentation route" }], { signal: new AbortController().signal });
+  const before = f.bodies.length;
+  await f.ctx.subagents.sendMessage(f.agent, child.id, [{ type: "text", text: "Continue the documentation review" }], { signal: new AbortController().signal });
   const cold = f.ctx.agents.get(child.id);
   assert.notEqual(cold, child);
   await cold.whenIdle();
   await f.agent.whenIdle();
-  const body = f.bodies.findLast(isChildBody);
-  assert.equal(f.bodies.filter(isChildBody).length, before + 1, f.errors.map(error => error.stack).join("\n"));
-  assert.equal(body.model, primary.model);
-  assert.equal(body.reasoning_effort, passthrough ? primary.reasoningEffort : undefined);
-  assert.deepEqual(body.customParameters, passthrough ? primary.customParameters : undefined);
-  assert.equal(Object.hasOwn(body, "new_only"), false);
+  const sent = f.bodies.slice(before);
+  assert.equal(sent.some(isChildBody), false);
+  const migrated = sent.filter(body => body.model === replacement.model);
+  assert.equal(migrated.length, 1, f.errors.map(error => error.stack).join("\n"));
+  const [body] = migrated;
+  assert.equal(body.reasoning_effort, passthrough ? undefined : replacement.reasoningEffort);
+  assert.equal(body.new_only, passthrough ? undefined : true);
+  assert.equal(body.route_marker, passthrough ? undefined : replacement.route_marker);
+  assert.equal(Object.hasOwn(body, "customParameters"), false);
   assert.deepEqual(readDelegationCeiling(cold.session), ceiling);
-  assert.deepEqual(f.ctx.dsmmNativeAdmission.invocation(cold).requestedRoute, primary);
+  const resumed = f.ctx.dsmmNativeAdmission.invocation(cold);
+  assert.deepEqual(resumed.requestedRoute, replacement);
+  assert.equal(resumed.modelParameterPolicy.mode, passthrough ? "native-defaults" : "passthrough");
   assert.deepEqual(child.session.requestHeader(), originalHeader);
 });

@@ -57,6 +57,25 @@ for (const section of [undefined, "Custom common workflow {{literal}}"] as const
   } finally { await f.dispose(); }
 });
 
+test("a missing skill catalog leaves ordinary turns and Deepwork prompts available", async () => {
+  const f = await nativeRoutingFixture({ defaultActive: true, section: "Custom workflow" }, { withoutSkills: true });
+  try {
+    const agent = await f.create({ agentPreset: "standard" });
+    assert.equal(agent.ctx.get("skills"), undefined);
+    const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: agent }));
+    assert.ok(prompt.includes("Custom workflow"));
+    assert.equal(guidanceCount(prompt), 0);
+    const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
+    const before = await runtime.getSession(adapterAgent(agent));
+    assert.equal(before.canApplyOverlay, true);
+    const result = await runtime.selectSession({ id: null, sessionId: agent.id, expectedSelectionRevision: before.selection.selectionRevision,
+      expectedAdmissionEpoch: before.admissionEpoch }, adapterAgent(agent));
+    assert.equal(result.scope, "deployment-baseline");
+    await runFixtureTurn(agent);
+    assert.equal(f.adapter.calls.length, 1);
+  } finally { await f.dispose(); }
+});
+
 test("disabled skill cannot inject the avoid-ai-slop brief or load its bundled skill", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, skills: { "avoid-ai-slop": false } }, { nativePresets: true, spawn: false, managedRuntime: true });
   try {

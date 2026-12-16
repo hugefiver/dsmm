@@ -87,6 +87,7 @@ export interface DeepworkPromptOptions {
   /** Existing effective-role resolver supplies content identity, not route authority. */
   roleId?: string | null;
   overrideSection?: string;
+  skillCatalogAvailable?: boolean;
 }
 
 /** Host observations for this exact admitted Agent, not editor drafts or preset metadata. */
@@ -210,7 +211,8 @@ export function buildDeepworkPrompt(
   const family = role === undefined ? generalModelCalibration(model) : roleModelCalibration(role, model);
   const calibration = family === "" ? "" : role === undefined ? `<model-behavior-calibration>\n${family}\n</model-behavior-calibration>`
     : `<workflow-model-calibration>\nThe role prompt is authoritative for scope, permissions and output. Model calibration never grants tools or changes the native route.\n\n${family}\n</workflow-model-calibration>`;
-  const base = [options.overrideSection?.trim() || common, settings.skills["avoid-ai-slop"] ? readSharedPromptAsset("avoid-ai-slop.md") : "", calibration].filter(Boolean).join("\n\n---\n\n").replaceAll("{{modeName}}", settings.modeName);
+  const brief = options.skillCatalogAvailable !== false && settings.skills["avoid-ai-slop"] ? readSharedPromptAsset("avoid-ai-slop.md") : "";
+  const base = [options.overrideSection?.trim() || common, brief, calibration].filter(Boolean).join("\n\n---\n\n").replaceAll("{{modeName}}", settings.modeName);
   const workflowPolicy = settings.workflow.policy === "legacy" ? `<dsmm-workflow-policy>
 policy: legacy
 strictGates: ${String(settings.workflow.strictGates)}

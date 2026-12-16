@@ -87,8 +87,9 @@ function epoch(value: unknown): string {
   if (typeof value !== "string" || !revisionPattern.test(value)) fail("epoch");
   return value;
 }
-function reference(value: unknown): string {
-  if (!isProfileReference(value)) fail("reference");
+// Apply returns an archival reference; a cold activation observes the current saved file.
+function appliedRevision(value: unknown): string {
+  if (!isProfileReference(value) && !isConfigRevision(value)) fail("appliedRevision");
   return value;
 }
 function modeRevision(value: unknown): string {
@@ -206,7 +207,7 @@ function snapshot(value: unknown): ProfileSnapshot {
       return { id: text(row.id, "id", 64), revision: row.revision === null ? null : revision(row.revision), ...optional(row, "label", (input) => text(input, "label", 120)), ...optional(row, "error", errorInfo), ...optional(row, "warnings", warnings) };
     }),
     selectedId: item.selectedId === null ? null : id(item.selectedId),
-    appliedRevision: item.appliedRevision === null ? null : reference(item.appliedRevision),
+    appliedRevision: item.appliedRevision === null ? null : appliedRevision(item.appliedRevision),
     selectionRevision: item.selectionRevision === "unavailable" && Object.hasOwn(item, "selectionError") ? "unavailable" : observedRevision(item.selectionRevision, item),
     ...optional(item, "sourceRevision", revision), ...optional(item, "refreshRequired", refresh),
     ...optional(item, "selectionError", errorInfo),
@@ -296,7 +297,7 @@ export function parseDsmmInvocationView(value: unknown): DsmmInvocationView {
 }
 function selectionState(value: unknown): ProfileSelectionState {
   const item = object(value, ["selectedId", "appliedRevision", "selectionRevision"], ["sourceRevision", "refreshRequired"]);
-  return { selectedId: item.selectedId === null ? null : id(item.selectedId), appliedRevision: item.appliedRevision === null ? null : reference(item.appliedRevision), selectionRevision: observedRevision(item.selectionRevision, item), ...optional(item, "sourceRevision", revision), ...optional(item, "refreshRequired", refresh) };
+  return { selectedId: item.selectedId === null ? null : id(item.selectedId), appliedRevision: item.appliedRevision === null ? null : appliedRevision(item.appliedRevision), selectionRevision: observedRevision(item.selectionRevision, item), ...optional(item, "sourceRevision", revision), ...optional(item, "refreshRequired", refresh) };
 }
 function actionUnavailableReason(value: unknown): NonNullable<SessionProfileSnapshot["selectModelUnavailableReason"]> {
   if (typeof value !== "string" || !["busy", "maintenance", "module-off", "runtime-unavailable", "model-unconfigured", "model-service-unavailable", "new-session-required"].includes(value)) fail("actionUnavailableReason");
@@ -397,7 +398,7 @@ function admissionView(value: unknown): DeploymentAdmissionView {
   const named = row.named === null ? null : object(row.named, ["id", "revision"]);
   return { ...optional(row, "modelParameterPolicy", value => parseModelParameterPolicy(jsonData(value))), settings: readOnlySettingsData(row.settings), sources: jsonData(row.sources) as Record<string, string>,
     captures: jsonData(row.captures) as Record<string, string>, restartRequired: row.restartRequired.map(value => text(value, "field", 256)),
-    named: named === null ? null : { id: id(named.id), revision: reference(named.revision) } };
+    named: named === null ? null : { id: id(named.id), revision: appliedRevision(named.revision) } };
 }
 function readOnlySettingsData(value: unknown): Record<string, unknown> {
   const settings = jsonData(value) as Record<string, unknown>;

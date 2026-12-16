@@ -487,6 +487,37 @@ test("unloading the client cancels a namespace-owned pending settings declaratio
   } finally { await f.dispose(); }
 });
 
+test("native child identity suppresses both root-only reads while fork lineage alone does not", async () => {
+  const id = SessionId("native-current"), parentId = SessionId("native-parent");
+  const subagent = { address: { parentSessionId: parentId, childSessionId: id, mode: "continuable" as const } };
+  const session = createSnapshotStore<SessionSnapshot>({ sessionId: id, running: false, pendingSubmissions: [], subagent, removed: false,
+    openState: "open", openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false });
+  const current = createSnapshotStore<StandardSourceBinding>({ key: id, hooks: {}, keyedHooks: {}, props: {} });
+  const binding = { sessionId: id, session };
+  const catalog = (origin: string) => ({ ids: [id], byId: { [id]: { origin, parentId } } });
+  const list = createSnapshotStore(catalog("fork"));
+  const f = await fixture();
+  try {
+    f.client.provide("sessions", { binding: () => binding, list } as unknown as Context["sessions"]);
+    f.client.provide("uiSession", { adapter: { current } } as unknown as Context["uiSession"]);
+    f.declareSettings(); await f.entry.await(); await namespaceChild(f).await();
+    const face = profilesFace(f), state = face.hooks.profiles.getSnapshot;
+    const reads = () => f.requests.filter(endpoint => endpoint.endsWith("/describeSession")).sort();
+    const pair = ["dsmmProfiles/describeSession", "dsmmSubagentRouting/describeSession"];
+    await face.refreshSession(); await setImmediate();
+    assert.equal(state().currentSessionId, id); assert.equal(state().childSession, true);
+    assert.deepEqual(reads(), []);
+    session.set({ ...session.getSnapshot(), subagent: null });
+    await setImmediate(); assert.deepEqual(reads(), pair);
+    list.set(catalog("subagent"));
+    assert.equal(state().childSession, true); assert.equal(state().sessionIssue, null);
+    session.set({ ...session.getSnapshot(), running: true });
+    await face.refresh(); assert.deepEqual(reads(), pair);
+    list.set(catalog("fork")); await setImmediate();
+    assert.deepEqual(reads(), [...pair, ...pair].sort()); assert.equal(state().childSession, false);
+  } finally { await f.dispose(); }
+});
+
 test("current native Session running transition rereads stale busy capability before allowing Profile CAS", async () => {
   const id = SessionId("started-native-root"), writes: SessionProfileSelectRequest[] = [];
   const selection = { selectedId: null, appliedRevision: null, selectionRevision: "absent" } as const;
@@ -663,7 +694,8 @@ test("historical open idle binding recovers after native Agent admission through
    const summaries: { available: boolean; admitted: boolean }[] = [];
    native.ctx.on("api-session/status", () => { statuses++; }, { global: true });
   try {
-    f.client.provide("sessions", { binding: (key: string) => key === id ? binding : undefined } as unknown as Context["sessions"]);
+    f.client.provide("sessions", { binding: (key: string) => key === id ? binding : undefined,
+      list: createSnapshotStore({ ids: [id], byId: { [id]: {} } }) } as unknown as Context["sessions"]);
     f.client.provide("uiSession", { adapter: { current } } as unknown as Context["uiSession"]);
     f.declareSettings(); await f.entry.await(); await namespaceChild(f).await();
     const face = profilesFace(f);

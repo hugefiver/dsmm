@@ -29,6 +29,11 @@ export interface LoadedSessionProfileSelection extends LoadedProfileSelection {
   admissionEpoch: string | null;
 }
 
+export function isProfileContentError(error: unknown): error is DsmmProfileError {
+  return error instanceof DsmmProfileError && (error.code === "not-found" || error.code === "validation"
+    || (error.code === "limit" || error.code === "io") && error.field === "content");
+}
+
 export const MAX_SESSION_PROFILE_CHOICES = 1024;
 
 export interface SessionProfileCommit<T> {
@@ -161,11 +166,14 @@ export class ProfileStore {
           return { id: safeInventoryId(id), revision: null, error: profileErrorInfo(error) };
         }
       });
+      let selected: ProfileSelectionState | undefined;
       try {
-        const selected = this.selection(true);
-        const current = selected.selectedId === null ? undefined : this.draft(selected.selectedId, entries);
-        return { ...this.metadata(), profiles, selectedId: selected.selectedId, appliedRevision: selected.appliedRevision, selectionRevision: selected.selectionRevision, ...(selected.sourceRevision === undefined ? {} : { sourceRevision: selected.sourceRevision }), ...(current?.warnings === undefined ? {} : { selectedWarnings: current.warnings }) };
+        const { selectedId, appliedRevision, selectionRevision, sourceRevision } = this.selection(true);
+        selected = { selectedId, appliedRevision, selectionRevision, ...(sourceRevision === undefined ? {} : { sourceRevision }) };
+        const current = selectedId === null ? undefined : this.draft(selectedId, entries);
+        return { ...this.metadata(), profiles, ...selected, ...(current?.warnings === undefined ? {} : { selectedWarnings: current.warnings }) };
       } catch (error) {
+        if (selected && isProfileContentError(error)) return { ...this.metadata(), profiles, ...selected, selectionError: profileErrorInfo(error) };
         // An error is not a successful fallback to the baseline.
         return { ...this.metadata(), profiles, selectedId: null, appliedRevision: null, selectionRevision: "unavailable", selectionError: profileErrorInfo(error, "corrupt-selection") };
       }
@@ -346,7 +354,14 @@ export class ProfileStore {
     validateProfileId(id);
     const name = this.draftName(id, entries);
     if (name === undefined) throw new DsmmProfileError("not-found", "The requested Deepwork profile does not exist.");
-    const file = regularFile(join(this.profileDir, name), MAX_PROFILE_BYTES);
+    const path = join(this.profileDir, name);
+    let file: ProfileFile;
+    try { file = regularFile(path, MAX_PROFILE_BYTES); }
+    catch (error) {
+      if (error instanceof DsmmProfileError && error.code === "limit") throw new DsmmProfileError("limit", error.message, "content");
+      if (!(error instanceof Error) || !("path" in error) || error.path !== path || !["EIO", "EACCES", "EPERM", "ENOENT", "EBUSY"].includes(errorCode(error) ?? "")) throw error;
+      throw new DsmmProfileError("io", "The saved profile could not be read.", "content");
+    }
     return { ...file, ...validatedProfile(file.content, id) };
   }
 

@@ -8,7 +8,7 @@ import { AgentToolRegistry } from "@deepseek-ai/dsh-tools/pipeline";
 import type { ToolRuntime, ToolDefinition, ToolExecutionResult } from "@deepseek-ai/dsh-tools";
 import { SubagentError } from "@deepseek-ai/dsh-subagent";
 import { HarnessError, type ContentBlock } from "@deepseek-ai/dsh-llm";
-import type { SubagentStartRequest } from "@deepseek-ai/dsh-subagent";
+import type { SubagentProvider, SubagentStartRequest } from "@deepseek-ai/dsh-subagent";
 import type { DshAgent, DshContext } from "./dsh-types.js";
 import { DSMM_ROLES } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
@@ -31,7 +31,7 @@ import { startNativeActivation, supportsNativeNames } from "./native-subagents.j
 // Team tools stay in their native Agent registry so membership changes take effect.
 const hostControls = ["send_message", "interrupt_agent", "list_agents", "wait_agent", "exit_plan_mode", "ask_user_question", "todo_write", "job_output", "job_list", "job_kill"];
 const admittedRealms = new WeakMap<Context, () => void>();
-const callableDefinitions = new WeakMap<ToolDefinition, { entry: DsmmCallableEntry; providers: ReadonlyMap<DsmmRoleId, object | undefined> }>();
+const callableDefinitions = new WeakMap<ToolDefinition, { entry: DsmmCallableEntry; providers: ReadonlyMap<DsmmRoleId, SubagentProvider> }>();
 
 /** Keep native controls on the frozen startup substrate, not desired-save reconciliation. */
 export async function registerNativeSubagentControls(ctx: Context): Promise<void> {
@@ -161,14 +161,13 @@ export function admittedCallableRoleInventory(agent: DshAgent, settings: DsmmSet
   });
 }
 
-function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, registry: AgentToolRegistry, entry: DsmmCallableEntry, getSettings: DsmmSettingsGetter, policy: DsmmRolePolicy, admission: NativeAdmission): () => void {
+function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, registry: AgentToolRegistry, entry: DsmmCallableEntry, getSettings: DsmmSettingsGetter, policy: DsmmRolePolicy, admission: NativeAdmission, admittedProviders: ReadonlyMap<DsmmRoleId, SubagentProvider>): () => void {
   const settings = getSettings(agent);
   const subagents = ctx.get("subagents");
   if (subagents === undefined) throw new Error("DSMM role tools require native subagents");
   const named = supportsNativeNames(subagents);
   const forcedBackground = settings.subagents.forceBackground;
   const background = settings.subagents.enableRunInBackground || forcedBackground;
-  const admittedProviders = new Map(entry.targets.map(target => [target, subagents.getProvider(roleProviderName(target))]));
   const incomplete = new Map<import("@deepseek-ai/dsh-tools").ToolExecutionToken, { output: readonly ContentBlock[]; stopReason: string; diagnostic?: string }>();
   const definition = defineTool({
     name: entry.name, description: `Delegate a bounded ${entry.kind} task through native activation.${forcedBackground ? " Deployment forces background parent delivery even when run_in_background is omitted or false. Returns an accepted child/message receipt; native completion notifies the parent." : ` Waits for the useful result by default.${background ? " Set run_in_background to receive an accepted child/message receipt; native completion notifies the parent." : " Background execution is disabled."}`}`,
@@ -209,7 +208,7 @@ function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, reg
        const provider = subagents.getProvider(roleProviderName(role.id));
        if (provider === undefined || provider !== admittedProviders.get(role.id)) throw new SubagentError("DSMM exact admitted role provider is unavailable", "NO_PROVIDER");
        const source = subagents.getProvider("spawn");
-       if (!source?.continuable || source.inheritsParentContext !== false) throw new SubagentError("Role delegation requires a local, fresh-context provider", "UNSUPPORTED_CAPABILITY");
+       if (!source?.continuable || source.inheritsParentContext !== false || !provider.capabilities.depthLimit) throw new SubagentError("Role delegation requires a local, fresh-context provider with depth support", "UNSUPPORTED_CAPABILITY");
        return admission.duringCall(parent, exec.signal, async (signal): Promise<Extract<ToolExecutionResult, { isError: false }>["value"]> => {
        const invocation = await resolveRoleInvocation(parent, role.id, current, signal, { ...(args.level === undefined ? {} : { level: args.level }), ...(args.route === undefined ? {} : { route: args.route }) } as DsmmInvocationOptions);
        const capturedProvider = provider;
@@ -218,7 +217,7 @@ function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, reg
         agentOptions: invocationAgentOptions(invocation, undefined, parent.ctx.get("dsmmLlmRoutes") !== undefined), maxDepth: policy.maximumDepth(parent as DshAgent, subagents.resolveMaxDepth(current.subagents.maxDepth)) };
       const assertCurrent = (): void => {
         if (policy.assertDelegation(parent as unknown as DshAgent, role.id).epoch !== admitted.epoch) throw new SubagentError("DSMM parent admission changed before delegation", "UNAUTHORIZED");
-        if (subagents.getProvider(roleProviderName(role.id)) !== capturedProvider || subagents.getProvider("spawn") !== source) throw new SubagentError("DSMM exact provider changed before delegation", "NO_PROVIDER");
+        if (subagents.getProvider(roleProviderName(role.id)) !== capturedProvider || !capturedProvider.capabilities.depthLimit || subagents.getProvider("spawn") !== source) throw new SubagentError("DSMM exact provider changed before delegation", "NO_PROVIDER");
       };
        signal.throwIfAborted();
        const requestedBackground = forcedBackground || settings.subagents.enableRunInBackground && args.run_in_background === true;
@@ -308,12 +307,13 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
     const host = ctx.get("tools");
     // An Agent-local copy would bypass inherited restrictions and survive native withdrawal.
     const definitions = hostControls.map(name => tools.get(name, agent));
+    const available = admission.callableProviders(subagents, targets);
     const providers = targets.map(role => {
-      const provider = subagents?.getProvider(roleProviderName(role));
+      const provider = available.get(role);
       return provider === undefined ? undefined : Reflect.get(provider, symbols.original) ?? provider;
     });
     const sameProviders = providers.length === state.providers.length && providers.every((provider, index) => provider === state.providers[index]);
-    const signature = JSON.stringify([identity.role, targets, settings.subagents, targets.map((role) => [settings.roleRouting[role], subagents?.getProvider(roleProviderName(role))?.capabilities])]);
+    const signature = JSON.stringify([identity.role, targets, settings.subagents, targets.map((role) => [settings.roleRouting[role], available.get(role)?.capabilities])]);
     const sameRealm = state.tools !== undefined && (Reflect.get(state.tools, symbols.original) ?? state.tools) === (Reflect.get(tools, symbols.original) ?? tools);
     const parentScope = scopeParentOf(agent);
     const sameParent = state.parentScope === parentScope;
@@ -334,10 +334,10 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
     const forbidden = [...candidates].filter(name => name !== "run_code" && policy.toolDenial(agent, name) !== undefined);
     if (forbidden.length > 0) state.restriction = tools.restrict({ deny: forbidden });
     else state.restriction = undefined;
-    const inventory = callableRoleInventory(settings, targets.filter(role => subagents?.getProvider(roleProviderName(role))?.capabilities.depthLimit === true));
+    const inventory = callableRoleInventory(settings, [...available.keys()]);
     if (inventory.length) {
       const registry = new AgentToolRegistry();
-      for (const entry of inventory) state.owned.push(registerRoleTool(agent, ctx, tools, registry, entry, getSettings, policy, admission));
+      for (const entry of inventory) state.owned.push(registerRoleTool(agent, ctx, tools, registry, entry, getSettings, policy, admission, available));
       registry.set(agent as Agent, inventory.map(entry => entry.name));
       state.owned.push(tools.include(registry), policy.trackBindings(agent, registry));
     }

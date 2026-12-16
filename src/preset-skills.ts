@@ -17,7 +17,11 @@ export function registerAgentSkills(ctx: Context, controller: DeepworkModeContro
     const settings = getSettings(agent);
     if (!settings.modules.deepwork.enabled || !controller.active(agent, settings.defaultActive)) { remove(); return; }
     const skills = agentScopeService(ctx, "skills"), parent = scopeParentOf(agent);
-    if (skills === undefined) throw new Error("Active skills require the native skill registry");
+    if (skills === undefined) {
+      remove();
+      ctx.logger.warn("Native skill catalog unavailable; continuing without bundled skills.");
+      return;
+    }
     const realm: object = Reflect.get(skills, symbols.original) ?? skills;
     if (mounted?.parent === parent && mounted?.realm === realm) { mounted.provider.invalidate(); return; }
     remove();

@@ -36,7 +36,8 @@ export function registerDeepworkPrompt(ctx: Context, controller: DeepworkModeCon
     const provider = assembled.variables.provider ?? agent.options?.provider;
     const route = model && provider ? { model, provider } : undefined;
     for (const section of assembled.sections) {
-      if (section.name === "dsmm:deepwork") section.text = buildDeepworkPrompt(settings, { route, roleId, overrideSection: config.section });
+      if (section.name === "dsmm:deepwork") section.text = buildDeepworkPrompt(settings, { route, roleId, overrideSection: config.section,
+        skillCatalogAvailable: agentScopeService(ctx, "skills") !== undefined });
       else if (roleId === null && section.name === "harness:identity") section.text = "You are an AI assistant.";
       else if (roleId === null && section.name === "deployment:persona-prefix" && section.interpolate !== false) {
         section.text = section.text.replace("You are a coding agent powered by the {{model}} model.", "").trim();

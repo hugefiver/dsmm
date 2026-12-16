@@ -145,7 +145,7 @@ interface AwaitingPublication {
   readonly resolve: () => void;
   readonly reject: (error: unknown) => void;
   started: boolean;
-  restored?: { owner: Agent; ownerAdmission: DsmmProfileAdmission; admission: DsmmProfileAdmission; invocation?: ResolvedRoleInvocation; routeError?: unknown; provider: SubagentProvider };
+  restored?: { owner: Agent; ownerAdmission: DsmmProfileAdmission; rootAdmission: DsmmProfileAdmission; admission: DsmmProfileAdmission; invocation?: ResolvedRoleInvocation; routeError?: unknown; provider: SubagentProvider };
 }
 declare module "@deepseek-ai/cordis" { interface Context { dsmmNativeAdmission: NativeAdmission } }
 
@@ -155,6 +155,18 @@ export class NativeAdmission {
   private readonly pending = new Map<SessionId, Pending>();
   private readonly providers = new Map<string, SubagentProvider>();
   registerProvider(provider: SubagentProvider): void { this.providers.set(provider.name, provider); }
+  callableProviders(runtime: Context["subagents"] | undefined, targets: readonly DsmmRoleId[]): Map<DsmmRoleId, SubagentProvider> {
+    const available = new Map<DsmmRoleId, SubagentProvider>();
+    const source = runtime?.getProvider("spawn");
+    if (!source?.continuable || source.inheritsParentContext !== false || !source.capabilities.depthLimit) return available;
+    for (const role of targets) {
+      const expected = this.providers.get(roleProviderName(role));
+      if (!expected) continue;
+      const current = runtime?.getProvider(expected.name);
+      if (current && original(current) === original(expected) && current.capabilities.depthLimit === true) available.set(role, current);
+    }
+    return available;
+  }
   private readonly live = new WeakMap<Agent, Live>();
   private readonly candidates = new WeakMap<Agent, DsmmProfileAdmission>();
   private readonly agents = new Set<Agent>();
@@ -362,28 +374,34 @@ export class NativeAdmission {
     const creatorId = agent.session.header.parentSession!;
     const owner = this.ctx.agents.get(ceiling ? SessionId(ceiling.rootId) : creatorId);
     const providerRole = roleFromProviderName(providerName);
-    if (!owner || ceiling && (runtime.rootOf(owner) !== owner || ceiling.childId !== agent.id || ceiling.creatorId !== creatorId
+    const root = owner && runtime.rootOf(owner);
+    if (!owner || !root || ceiling && (root !== owner || ceiling.childId !== agent.id || ceiling.creatorId !== creatorId
       || ceiling.provider !== providerName || (providerRole ?? null) !== ceiling.role)) {
       throw new SubagentError("Delegation ceiling identity mismatch", "UNAUTHORIZED");
     }
     const ownerAdmission = this.assert(owner);
-    const row = (await runtime.listDescendants(runtime.rootOf(owner).id, signal)).find(row => row.id === agent.id);
+    const rootAdmission = root === owner ? ownerAdmission : this.assert(root);
+    const row = (await runtime.listDescendants(root.id, signal)).find(row => row.id === agent.id);
     if (!row || row.kind === "diagnostic" || row.parentId !== creatorId || row.mode !== "continuable") throw new SubagentError("Native child catalog mismatch", "UNAUTHORIZED");
     const previous = await this.profiles.readChildIdentity(agent.id, creatorId);
     const preset = agent.ctx.get("agentPresets")?.composedPreset(agent.ctx);
     const own = childOwnedSessionEvents(agent.session).find(event => event.type === "agent-preset/selected" || event.type === "subagent/descriptor");
-    const role = ceiling ? ceiling.role : providerRole ?? (own?.type === "agent-preset/selected" && isDsmmRoleId(preset) ? preset : previous?.role);
+    const role = ceiling ? ceiling.role : providerRole ?? (own?.type === "agent-preset/selected" && isDsmmRoleId(preset) ? preset : undefined);
     if (previous && (previous.role !== role || ceiling && (previous.profileId !== ceiling.profileId || previous.level !== ceiling.level))) throw new SubagentError("Child selection identity conflict", "UNAUTHORIZED");
     const provider = role ? this.providers.get(roleProviderName(role)) : runtime.getProvider(providerName);
     if (!provider?.continuable || runtime.getProvider(provider.name) !== provider || role && !provider.capabilities.depthLimit) throw new SubagentError("Native provider is unavailable", "UNAUTHORIZED");
-    const admission = await this.profiles.prepareChild(agent as DshAgent, ownerAdmission, signal, ceiling ?? previous);
+    const admission = await this.profiles.prepareChild(agent as DshAgent, ownerAdmission, signal, ceiling ?? previous, rootAdmission);
     let invocation: ResolvedRoleInvocation | undefined, routeError: unknown;
     if (role) {
       if (!admission.settings.modules.deepwork.enabled || !admission.settings.roles[role]) throw new SubagentError("Role is disabled", "UNAUTHORIZED");
       this.policy.assertDelegation(owner as DshAgent, role);
       const manual = latestNativeModelSelection(agent as DshAgent)?.route;
+      const previousLevel = ceiling?.level ?? previous?.level;
+      // A retired tier is historical intent, not a new invocation of an unavailable tier.
+      const level = previousLevel && previousLevel !== "normal" && !admission.settings.roleRouting[role]?.levels?.[previousLevel]
+        ? "normal" : previousLevel;
       try {
-        invocation = await resolveRoleInvocation(owner, role, admission.settings, signal, { level: ceiling?.level ?? previous?.level },
+        invocation = await resolveRoleInvocation(owner, role, admission.settings, signal, { level },
           manual === undefined ? undefined : { provider: manual.provider, model: manual.model,
             ...(manual.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(manual.reasoningEffort) }) }, resolvedModelParameterPolicy(admission));
       } catch (error) {
@@ -393,9 +411,10 @@ export class NativeAdmission {
       }
     }
     signal.throwIfAborted();
-    if (this.assert(owner) !== ownerAdmission || runtime.getProvider(provider.name) !== provider) throw new SubagentError("Continuation changed during setup", "UNAUTHORIZED");
+    if (this.assert(owner) !== ownerAdmission || root !== owner && this.assert(root) !== rootAdmission
+      || runtime.getProvider(provider.name) !== provider) throw new SubagentError("Continuation changed during setup", "UNAUTHORIZED");
     if (invocation) selectModelRouteForNextStep(agent as DshAgent, invocation.initialRoute);
-    return { owner, ownerAdmission, admission, invocation, routeError, provider };
+    return { owner, ownerAdmission, rootAdmission, admission, invocation, routeError, provider };
   }
   private async awaitChildPublication(agent: Agent, source: string, signal?: AbortSignal): Promise<void> {
     const existing = this.awaitingPublication.get(agent);
@@ -687,12 +706,12 @@ export class NativeAdmission {
     }
     return getter;
   }
-  private dependencies(agent: Agent): Array<object | undefined> {
+  private dependencies(agent: Agent, requiredOnly = false): Array<object | undefined> {
     const presets = agent.ctx.get("agentPresets");
     return [presets, agent.ctx.get("subagents"), agent.ctx.get("llm"),
       presets?.serviceFor(agent, "tools") ?? agent.ctx.get("tools"),
       presets?.serviceFor(agent, "systemPrompt") ?? agent.ctx.get("systemPrompt"),
-      presets?.serviceFor(agent, "skills") ?? agent.ctx.get("skills")].map(service => service === undefined ? undefined : original(service));
+      ...requiredOnly ? [] : [presets?.serviceFor(agent, "skills") ?? agent.ctx.get("skills")]].map(service => service === undefined ? undefined : original(service));
   }
   invocation(agent: Agent): ResolvedRoleInvocation | undefined { return this.live.get(agent)?.invocation; }
   async ensure(agent: Agent): Promise<DsmmProfileAdmission> { await this.awaitingPublication.get(agent)?.promise; await this.rebindings.get(agent); return this.assert(agent); }
@@ -735,14 +754,14 @@ export class NativeAdmission {
     return tree;
   }
   blankReason(agent: Agent, allowQueued = false): SessionActionUnavailableReason | undefined {
-    if (!this.isReady || this.failedInstallations.has(agent) || this.ctx.agents.get(agent.id) !== agent || !nativeRoots(this.ctx.agents).includes(agent) || this.dependencies(agent).some(value => value === undefined)) return "runtime-unavailable";
+    if (!this.isReady || this.failedInstallations.has(agent) || this.ctx.agents.get(agent.id) !== agent || !nativeRoots(this.ctx.agents).includes(agent)) return "runtime-unavailable";
     const live = this.live.get(agent);
     if (!live || live.parent || agent.session.header.origin === "subagent") return "runtime-unavailable";
     if (this.selecting.has(agent) && !allowQueued) return "busy";
     try {
       for (const member of this.residentTree(agent)) {
         this.assertBinding(member, allowQueued ? agent : undefined);
-        if (this.dependencies(member).some(value => value === undefined)) return "runtime-unavailable";
+        if (this.dependencies(member, true).includes(undefined)) return "runtime-unavailable";
         if (member.status !== "idle" || hasOpenTurn(sessionEvents(member.session)) || (this.calls.get(member) ?? 0) !== 0
           || (this.executions.get(member)?.size ?? 0) !== 0 || [...this.pending.values()].some(row => row.parent === member)
           || !allowQueued && member === agent && (member.inbox.nextTurn.length !== 0 || member.inbox.nextStep.length !== 0)) return "busy";
@@ -776,7 +795,7 @@ export class NativeAdmission {
     }
     let prepared = false, committed = false;
     let publication!: Live;
-    let providers: ReadonlyMap<string, SubagentProvider> = new Map();
+    const providers = new Map<string, SubagentProvider>();
     const assertCurrent = () => {
       assertAuthority();
       preparationSignal.throwIfAborted();
@@ -798,13 +817,12 @@ export class NativeAdmission {
       assertCurrent,
       prepare: async (admission, describe) => {
         assertCurrent(); this.policy.validateRootRole(agent as DshAgent, admission);
-        await this.installing.run({ agent, admission }, async () => {
+        this.installing.run({ agent, admission }, () => {
           const targets = this.policy.targets(agent as DshAgent);
-          providers = new Map([...targets.map(roleProviderName), ...targets.length === 0 ? [] : ["spawn"]].map(name => {
-            const provider = agent.ctx.get("subagents")?.getProvider(name);
-            if (provider?.capabilities.depthLimit !== true) throw new DsmmProfileError("activation", "An enabled role has no admitted native provider.");
-            return [name, provider];
-          }));
+          const runtime = agent.ctx.get("subagents")!;
+          const available = this.callableProviders(runtime, targets);
+          for (const provider of available.values()) providers.set(provider.name, provider);
+          if (providers.size) providers.set("spawn", runtime.getProvider("spawn")!);
         });
         assertCurrent();
         prepared = true;
@@ -1052,7 +1070,7 @@ export class NativeAdmission {
       } else if (source === "resume") {
         if (descriptor?.mode !== "continuable") throw new SubagentError("Native child is not continuable", "NOT_RESUMABLE");
         const restored = this.awaitingPublication.get(agent)?.restored;
-        if (!restored || restored.owner !== parent || restored.ownerAdmission !== parentAdmission) throw new SubagentError("Continuation creator changed", "UNAUTHORIZED");
+        if (!restored || restored.owner !== parent || restored.ownerAdmission !== parentAdmission || restored.rootAdmission !== ownerAdmission) throw new SubagentError("Continuation creator changed", "UNAUTHORIZED");
         admission = restored.admission;
         continuation = restored.invocation;
         continuationProvider = restored.provider;

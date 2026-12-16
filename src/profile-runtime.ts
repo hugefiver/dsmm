@@ -5,7 +5,8 @@ import { lstatSync, realpathSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import { Context } from "@deepseek-ai/cordis";
 import type { DshAgent, DshContext, DshLlmRuntime } from "./dsh-types.js";
-import { ProfileStore, validateSessionProfileId } from "./profile-store.js";
+import { isProfileContentError, ProfileStore, validateSessionProfileId } from "./profile-store.js";
+import { DsmmConfigValidationError } from "./profile-diagnostics.js";
 import type { LoadedProfileSelection, LoadedSessionProfileSelection, ProfileCommit, SessionProfileCommit } from "./profile-store.js";
 import type { ProfileReadResult, ProfileSaveRequest, ProfileSelectRequest, ProfileSelectionState, ProfileSnapshot, SessionModeSelectRequest, SessionProfileSelectRequest, SessionProfileSnapshot, DeploymentAdmissionView, SubagentRuntimeAdmissionView, DsmmRoleAvailabilityState } from "./profile-types.js";
 import { DsmmProfileError, parseProfileDocument, profileDocumentWarnings, requiredReason, resolveProfileSettings, validateProfileId } from "./profiles.js";
@@ -54,6 +55,7 @@ export interface DsmmProfileRuntimeOptions {
 export type DsmmSessionActionUnavailableReason = import("./profile-types.js").SessionActionUnavailableReason;
 export type DsmmSessionProfileSnapshot = SessionProfileSnapshot;
 interface AdmittedProfile extends ProfileSelectionState, DsmmProfileAdmission { baseline: DsmmSettings }
+type ProfileChoice = Pick<ProfileSelectionState, "selectedId" | "selectionRevision">;
 export interface PreparedHistoryProfile {
   readonly admission: DsmmProfileAdmission;
   readonly label?: string;
@@ -96,10 +98,10 @@ export class DsmmProfileRuntime {
     const retire = () => { this.disposed = true; };
     if (Context.is(this.ctx)) scopeLifetime(this.ctx, "dsmm: retire profile writes", retire);
     else this.ctx.effect?.(() => retire);
-    const selection = await this.currentSelection(await this.store.loadSelectionIdentity());
+    const { document, admission } = await this.currentSelection(await this.store.loadSelectionIdentity(), "global-default");
     this.assertCurrent();
-    this.document = selection.document === null ? null : freezeSettings(selection.document);
-    this.current = this.prepare(this.document, selection);
+    this.document = document;
+    this.current = admission;
   }
   private assertCurrent(): void { if (this.disposed) throw new DsmmProfileError("disposed", "DSMM profile owner is retired."); }
   admission(agent?: DshAgent): AdmittedProfile {
@@ -159,33 +161,60 @@ export class DsmmProfileRuntime {
   }
   async prepareRoot(agent: DshAgent, signal: AbortSignal): Promise<AdmittedProfile> {
     this.assertRoot(agent); signal.throwIfAborted();
-    const candidate = await this.prepareActivation(agent.id!, signal);
-    const role = agent.ctx?.get?.<{ composedPreset(ctx: unknown): string | undefined }>("agentPresets")?.composedPreset(agent.ctx) ?? resolveSelectedAgentPreset(agent.session);
-    if (role?.startsWith("dsmm-") && (!isDsmmRoleId(role) || !isRootRoleEnabled(candidate.settings, role))) throw new DsmmProfileError("activation", "Preset is not eligible for a root Agent.");
+    const candidate = await this.prepareActivation(agent, signal);
     this.assertRoot(agent); signal.throwIfAborted();
     return candidate;
   }
   readChildIdentity(childId: string, parentId: string): Promise<ChildAdmissionIdentity | null> { return this.store.readChildIdentity(childId, parentId); }
-  prepareChild(agent: DshAgent, parent: DsmmProfileAdmission, signal: AbortSignal, identity: Pick<ChildAdmissionIdentity, "profileId"> | null = null): Promise<AdmittedProfile> {
-    return this.prepareActivation(agent.id!, signal, identity === null ? parent : { scope: identity.profileId === null ? "deployment-baseline" : "session-override", profile: identity.profileId === null ? null : { id: identity.profileId, revision: "" } }, parent.settings.subagents.maxDepth);
+  prepareChild(agent: DshAgent, parent: DsmmProfileAdmission, signal: AbortSignal, identity: Pick<ChildAdmissionIdentity, "profileId"> | null = null, root: DsmmProfileAdmission = parent): Promise<AdmittedProfile> {
+    return this.prepareActivation(agent, signal, { parent, root, identity });
   }
-  private async currentSelection<T extends LoadedProfileSelection>(pointer: T): Promise<T> {
-    if (pointer.selectedId === null) return pointer;
-    const saved = await this.store.read(pointer.selectedId);
-    return { ...pointer, appliedRevision: saved.revision, sourceRevision: saved.revision, content: saved.content,
-      document: parseProfileDocument(saved.content, saved.id), warnings: saved.warnings };
+  private async currentSelection(pointer: ProfileChoice, scope: DsmmProfileAdmission["scope"], deployment?: DsmmDeploymentSnapshot,
+    fallback?: () => ProfileChoice | Promise<ProfileChoice>): Promise<{ document: DsmmProfileDocument | null; admission: AdmittedProfile }> {
+    const { selectedId, selectionRevision } = pointer;
+    if (selectedId !== null) {
+      try {
+        const saved = await this.store.read(selectedId);
+        const document = freezeSettings(parseProfileDocument(saved.content, saved.id));
+        const selection = { selectedId, selectionRevision, appliedRevision: saved.revision, sourceRevision: saved.revision, warnings: saved.warnings };
+        return { document, admission: this.prepare(document, selection, newEpoch(), scope, deployment) };
+      } catch (error) {
+        if (!isProfileContentError(error) && !(error instanceof DsmmConfigValidationError)) throw error;
+        const code = error instanceof DsmmProfileError ? error.code : "validation";
+        this.ctx.logger?.warn("DSMM saved profile unavailable (%s, %s); retaining the persisted choice.", scope, code);
+      }
+      const next = await fallback?.();
+      if (next && next.selectedId !== selectedId) return this.currentSelection(next, scope, deployment);
+    }
+    return { document: null, admission: this.prepare(null, { selectedId: null, appliedRevision: null, selectionRevision }, newEpoch(), scope, deployment) };
   }
-  private async prepareActivation(sessionId: string, signal: AbortSignal, inherited?: Pick<DsmmProfileAdmission, "scope" | "profile">, parentMaxDepth?: number): Promise<AdmittedProfile> {
-    const own = await this.store.loadSessionSelectionIdentity(sessionId);
-    const scope = own.admissionEpoch !== null ? own.selectedId === null ? "deployment-baseline" : "session-override" : inherited?.scope ?? "global-default";
-    const pointer = own.admissionEpoch !== null ? own : scope === "global-default" ? await this.store.loadSelectionIdentity()
-      : { selectedId: inherited?.profile?.id ?? null, appliedRevision: null, selectionRevision: "absent", document: null, content: null };
-    const selected = await this.currentSelection(pointer);
+  private async prepareActivation(agent: DshAgent, signal: AbortSignal, child?: {
+    parent: DsmmProfileAdmission; root: DsmmProfileAdmission; identity: Pick<ChildAdmissionIdentity, "profileId"> | null;
+  }): Promise<AdmittedProfile> {
+    const own = await this.store.loadSessionSelectionIdentity(agent.id!);
+    const global = () => this.store.loadSelectionIdentity();
+    const rootChoice = () => ({ selectedId: child?.root.profile?.id ?? null, selectionRevision: "absent" });
+    let pointer: ProfileChoice, scope: DsmmProfileAdmission["scope"];
+    if (child && child.root.scope !== "global-default") {
+      pointer = rootChoice(); scope = child.root.scope;
+    } else if (own.admissionEpoch !== null) {
+      pointer = own;
+      scope = own.selectedId === null ? "deployment-baseline" : "session-override";
+    } else if (child?.identity) {
+      pointer = { selectedId: child.identity.profileId, selectionRevision: "absent" };
+      scope = pointer.selectedId === null ? "deployment-baseline" : "session-override";
+    } else if (child && child.parent.scope !== "global-default") {
+      pointer = { selectedId: child.parent.profile?.id ?? null, selectionRevision: "absent" }; scope = child.parent.scope;
+    } else {
+      pointer = await global(); scope = "global-default";
+    }
     const deployment = await this.options.readDesired?.();
-    const prepared = this.prepare(selected.document, selected, newEpoch(), scope, deployment);
+    const fallback = scope === "global-default" ? undefined : child?.root.scope === "global-default" ? rootChoice : global;
+    const { admission: prepared } = await this.currentSelection(pointer, scope, deployment, fallback);
+    const parentMaxDepth = child?.parent.settings.subagents.maxDepth;
     const candidate = parentMaxDepth === undefined ? prepared : freezeSettings({ ...prepared, settings: { ...prepared.settings,
       subagents: { ...prepared.settings.subagents, maxDepth: Math.min(parentMaxDepth, prepared.settings.subagents.maxDepth ?? parentMaxDepth) } } });
-    await this.validate(candidate.settings);
+    await this.validate(candidate.settings, child ? undefined : agent);
     this.assertCurrent(); signal.throwIfAborted();
     this.sessionObservations.set(candidate, own.selectionRevision);
     return candidate;
@@ -275,7 +304,7 @@ export class DsmmProfileRuntime {
             const deployment = await this.options.readDesired?.(); assertCurrent();
             const candidate = this.prepare(document, { selectedId: request.id, appliedRevision: null, selectionRevision: "unavailable" }, epoch,
               request.id === null ? "deployment-baseline" : "session-override", deployment ?? previous.deployment);
-            await this.validate(candidate.settings); assertCurrent();
+            await this.validate(candidate.settings, agent); assertCurrent();
             return { candidate, document };
           }, {
             assertCurrent,
@@ -306,14 +335,23 @@ export class DsmmProfileRuntime {
   async describe(): Promise<ProfileSnapshot> {
     this.assertCurrent(); const disk = await this.store.describe(); this.assertCurrent();
     const current = this.current;
-    const changed = disk.selectedId !== current.selectedId
-      || (this.observedSelection(current).selectionRevision !== "unavailable" && disk.selectionRevision !== this.observedSelection(current).selectionRevision);
-    if (!changed && disk.selectionError === undefined) this.observations.set(current, selectionState(disk));
+    const revision = this.observedSelection(current).selectionRevision;
+    let selectionError = disk.selectionError;
+    if (selectionError === undefined) {
+      if (current.selectedId === null && disk.selectedId !== null && revision === disk.selectionRevision) {
+        selectionError = { code: "validation", message: "The saved profile could not be applied at startup. Reapply a compatible profile or select the deployment baseline." };
+      } else if (disk.selectedId !== current.selectedId || revision !== "unavailable" && disk.selectionRevision !== revision) {
+        selectionError = { code: "conflict", message: "The persisted selection changed outside this Host. Reapply the desired profile or restart; the admitted policy was retained." };
+      } else if (revision === "unavailable") {
+        // The pointer can reference an older archive than the content loaded on restart.
+        this.observations.set(current, selectionState({ ...current, selectionRevision: disk.selectionRevision, refreshRequired: disk.refreshRequired }));
+      }
+    }
     const { sourceRevision: _source, ...snapshot } = disk;
     return { ...snapshot, selectedId: current.selectedId, appliedRevision: current.appliedRevision,
       ...(current.sourceRevision === undefined ? {} : { sourceRevision: current.sourceRevision }),
       selectedWarnings: structuredClone(current.warnings ?? []), editorDefaults: structuredClone(this.baseline.runtimePolicy), roles: this.editorRoles(current),
-      ...(disk.selectionError === undefined && changed ? { selectionError: { code: "conflict", message: "The persisted selection changed outside this Host. Reapply the desired profile or restart; the admitted policy was retained." } } : {}) };
+      ...(selectionError === undefined ? {} : { selectionError }) };
   }
   read(id: string): Promise<ProfileReadResult> { this.assertCurrent(); return this.store.read(id); }
   save(request: ProfileSaveRequest, authority?: () => void): Promise<ProfileReadResult> {
@@ -425,14 +463,17 @@ export class DsmmProfileRuntime {
       canToggleMode: toggleModeUnavailableReason === undefined, ...(toggleModeUnavailableReason === undefined ? {} : { toggleModeUnavailableReason }),
       canApplyOverlay: applyOverlayUnavailableReason === undefined, ...(applyOverlayUnavailableReason === undefined ? {} : { applyOverlayUnavailableReason }) };
   }
-  private async validate(settings: DsmmSettings): Promise<void> {
+  private async validate(settings: DsmmSettings, agent?: DshAgent): Promise<void> {
+    const role = agent?.ctx?.get?.<{ composedPreset(ctx: unknown): string | undefined }>("agentPresets")?.composedPreset(agent.ctx) ?? resolveSelectedAgentPreset(agent?.session);
+    if (role?.startsWith("dsmm-") && (!isDsmmRoleId(role) || !isRootRoleEnabled(settings, role))) throw new DsmmProfileError("activation", "Preset is not eligible for a root Agent.");
     if (!settings.modules.deepwork.enabled) return;
     if (this.options.validateCandidate !== undefined) { await this.options.validateCandidate(settings); return; }
+    if (!role?.startsWith("dsmm-")) return;
     if (this.options.runtimeView !== undefined && !this.runtimeView().deliveryFenceReady) return;
     const registry = this.ctx.get?.<{ resolve(id: string): Promise<{ broken?: string }> }>("agentPresets");
-    if (registry !== undefined) for (const role of DSMM_ROLES.filter(role => isRootRoleEnabled(settings, role.id))) {
-      try { if ((await registry.resolve(role.id)).broken !== undefined) throw new Error("unusable root preset"); }
-      catch { throw new DsmmProfileError("activation", "An enabled root preset is unavailable.", role.id); }
+    if (registry !== undefined) {
+      try { if ((await registry.resolve(role)).broken !== undefined) throw new Error("unusable root preset"); }
+      catch { throw new DsmmProfileError("activation", "The selected root preset is unavailable.", role); }
     }
   }
   private observedSelection(admission: AdmittedProfile): ProfileSelectionState { return this.observations.get(admission) ?? selectionState(admission); }

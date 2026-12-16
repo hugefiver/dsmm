@@ -5,7 +5,7 @@ import type { HostObservable, InjectFace, PropsLocale } from "@deepseek-ai/dsh-c
 import type { ProfilesActions, ProfilesController, ProfilesIssue, ProfilesViewSnapshot } from "./controller.js";
 import type { SubagentRoutingViewSnapshot } from "./subagent-routing-controller.js";
 import type { SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
-import { sessionProfileLabels } from "./session-labels.js";
+import { sessionFallback, sessionProfileLabels } from "./session-labels.js";
 import { IssueDetails, ProfileWarnings, profileWarnings } from "./diagnostics.js";
 import { RoleAvailability } from "./RoleAvailability.js";
 import { parseSubagentRuntimeAdmissionView } from "../profile-remote.js";
@@ -46,9 +46,12 @@ function menuIssue(issue: ProfilesIssue): { code: string; field?: string } {
 }
 
 export function SessionScopeFeedback({ state, t }: PropsLocale<"settings.dsmm-profiles"> & { state: ProfilesViewSnapshot }) {
+  if (state.childSession) return null;
   const session = state.session;
+  const fallback = session && sessionFallback(session, t);
   const status = state.sessionNotice === null ? "" : t(state.sessionNotice === "mode-on" ? "headerModeOn" : state.sessionNotice === "mode-off" ? "headerModeOff" : state.sessionNotice === "applied-with-model" ? "sessionAppliedWithModel" : state.sessionNotice === "applied" ? "sessionApplied" : "sessionResetDone");
   return <div data-dsmm-session-feedback>
+    {fallback && <p className="dsmm-hint" role="status">{fallback}</p>}
     {session?.warnings?.length ? <div><p>{t("admissionWarnings")}</p><ProfileWarnings warnings={session.warnings} t={t} /></div> : null}
     {state.dirty && <p className="dsmm-hint">{t("sessionDirty")}</p>}
     {(session?.refreshRequired || session?.selection.refreshRequired) && <p role="status">{t("sessionCommittedRefresh")}</p>}
@@ -66,6 +69,7 @@ export function SessionScope({ state, actions, t, compact = false, showFeedback 
   state: ProfilesViewSnapshot; actions: ProfilesActions; compact?: boolean; showFeedback?: boolean;
 }) {
   const prefix = useId();
+  if (state.childSession) return null;
   const session = state.session;
   const labels = session === null ? null : sessionProfileLabels(session, t);
   const selected = state.snapshot?.profiles.find((profile) => profile.id === state.sessionChoice);
@@ -135,7 +139,7 @@ export function SessionProfiles(props: SessionProfilesProps) {
   const id = state.currentSessionId;
   const [openFor, setOpenFor] = useState<string | null | undefined>(undefined);
   useEffect(() => { setOpenFor(undefined); }, [id]);
-  if (props.sessionId !== undefined && props.sessionId !== id) return null;
+  if (state.childSession || props.sessionId !== undefined && props.sessionId !== id) return null;
   const { t } = props;
   const session = state.session;
   const admission = session?.admittedSelection;
@@ -165,6 +169,8 @@ export function SessionProfiles(props: SessionProfilesProps) {
   const profileName = unknownCaptured ? t("headerCaptured") : admission !== undefined && sourceRelationship(admission, currentSaved?.revision) === "current" && currentSaved?.label?.trim() ? currentSaved.label : admission?.selectedId ?? t("sessionBaseline");
    const currentLabel = t("headerCurrentProfile", { profile: session === null ? t(state.sessionReadinessPending ? "sessionWaitingReady" : "headerUnavailable") : profileName });
   const entries: MenuEntry[] = [{ type: "label", id: "@current", text: currentLabel }];
+  const fallback = session && sessionFallback(session, t);
+  if (fallback) entries.push({ type: "label", id: "@fallback", text: fallback });
   for (const warning of profileWarnings(session?.warnings)) entries.push({ type: "label", id: `@warning:${warning.code}`, text: t("warningMarker", { code: warning.code, field: warning.field }) });
   if ((id === null || session?.canApplyOverlay === true) && state.snapshot !== null) entries.push({ type: "label", id: "@future", text: t("sessionFutureDefault", { profile: state.snapshot.profiles.find((profile) => profile.id === state.snapshot!.selectedId)?.label?.trim() || state.snapshot.selectedId || t("sessionBaseline") }) });
   if (feedback !== "" && (state.sessionNotice === null || state.sessionIssue !== null || state.sessionUnconfirmed || session?.refreshRequired || session?.selection.refreshRequired)) entries.push({ type: "label", id: "@status", text: feedback });
@@ -309,7 +315,7 @@ export function SessionProfiles(props: SessionProfilesProps) {
       footer={[{ id: "@refresh", label: t("headerCompactRefresh"), disabled: committing || state.busy !== null }]}
       anchor={<Button type="button" size="sm" variant="toolbar" className="dsmm-profile-trigger" data-active-dot={activeDot ? "true" : undefined} icon={<IconBranchOutlineRegular />} aria-label={t("headerProfileLabel")} aria-haspopup="menu" aria-expanded={open} aria-describedby={`${prefix}-feedback`} onClick={() => {
         if (!open && id !== null) {
-          if (!committing && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
+          if (!committing && state.sessionIssue?.code !== "conflict" && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
             || session?.toggleModeUnavailableReason === "busy" || session?.toggleModeUnavailableReason === "maintenance")) void props.refreshSession();
           if (routingState !== null && routingState.sessionBusy === null) void props.refreshRouting?.();
         }

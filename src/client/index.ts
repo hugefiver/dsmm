@@ -248,12 +248,14 @@ export async function apply(ctx: Context): Promise<void> {
         const binding = source.getSnapshot();
         const nativeBinding = binding.key === undefined ? undefined : nativeSessions.binding(binding.key as SessionId);
         attached = nativeBinding;
-        controller.attachSessionSource(binding.key ?? null, nativeBinding?.session ?? null, nativeBinding ?? null);
+        const child = binding.key !== undefined && nativeSessions.list.getSnapshot().byId[binding.key as SessionId]?.origin === "subagent";
+        controller.attachSessionSource(binding.key ?? null, nativeBinding?.session ?? null, nativeBinding ?? null, child);
         controller.setSession(binding.key ?? null);
         controller.attachModelSelectionSource(binding.key ?? null, binding.key === undefined ? null : binding.keyedHooks.projection?.("modelSelection") ?? null);
         controller.attachModelEventSource(binding.key ?? null, nativeBinding?.eventSource ?? null);
       };
       sessionCtx.effect(() => source.subscribe(update), "dsmm: current native session");
+      sessionCtx.effect(() => nativeSessions.list.subscribe(update), "dsmm: native profile session origin");
       update();
       sessionCtx.effect(() => () => { controller.attachModelSelectionSource(null, null); controller.attachModelEventSource(null, null); controller.attachModelInteractionSource(null, null); controller.setSession(null); controller.attachSessionSource(null, null); }, "dsmm: native session withdrawal");
       void sessionCtx.inject(["modelDirectories", "remote.session"], (modelCtx) => {
@@ -289,20 +291,22 @@ export async function apply(ctx: Context): Promise<void> {
         stopRunningWatch = null;
         lastRunning = false;
         const key = source.getSnapshot().key ?? null;
-        controller.setSession(key);
-        if (key === null) return;
-        const binding = nativeSessions.binding(key as SessionId);
-        if (binding === undefined) return;
-        lastRunning = binding.session.getSnapshot().running;
-        stopRunningWatch = binding.session.subscribe(() => {
-          const running = binding.session.getSnapshot().running;
-          if (lastRunning && !running && controller.store.getSnapshot().session?.unavailableReason === "busy") {
+        const binding = key === null ? undefined : nativeSessions.binding(key as SessionId);
+        if (binding === undefined) { controller.setSession(null); return; }
+        const update = () => {
+          const { subagent, running } = binding.session.getSnapshot();
+          const child = subagent != null || nativeSessions.list.getSnapshot().byId[binding.sessionId]?.origin === "subagent";
+          controller.setSession(child ? null : key);
+          if (!child && lastRunning && !running && controller.store.getSnapshot().session?.unavailableReason === "busy") {
             void controller.refreshSession();
           }
           lastRunning = running;
-        });
+        };
+        stopRunningWatch = binding.session.subscribe(update);
+        update();
       };
       sessionCtx.effect(() => source.subscribe(syncSession), "dsmm: subagent routing current session");
+      sessionCtx.effect(() => nativeSessions.list.subscribe(syncSession), "dsmm: native routing session origin");
       syncSession();
       sessionCtx.effect(() => () => { stopRunningWatch?.(); stopRunningWatch = null; controller.setSession(null); }, "dsmm: subagent routing session withdrawal");
     });

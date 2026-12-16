@@ -7,6 +7,12 @@ export function displayRoleLabel(label: string): string {
   return label.replace(/^DW\s+/u, "");
 }
 
+export function sessionFallback(session: SessionProfileSnapshot, t: PropsLocale<"settings.dsmm-profiles">["t"]): string | null {
+  const { selection, admittedSelection } = session;
+  if (session.scope !== "session-override" || selection.selectedId === null || admittedSelection === undefined || selection.selectedId === admittedSelection.selectedId) return null;
+  return t("sessionFallback", { requested: selection.selectedId, actual: admittedSelection.selectedId ?? t("sessionBaseline") });
+}
+
 /** Presentation only: admitted identity never substitutes for sidecar CAS. */
 export function sessionProfileLabels(session: SessionProfileSnapshot, t: PropsLocale<"settings.dsmm-profiles">["t"]): { admitted: string; futureDefault: string } {
   const admitted = session.admittedSelection;

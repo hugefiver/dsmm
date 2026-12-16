@@ -106,7 +106,11 @@ test("selection commits a minimal pointer to immutable bytes, and changed drafts
     assert.equal(snapshot.appliedRevision, committed.selection.appliedRevision);
     rmSync(join(f.root, "focus.jsonc"));
     assert.equal((await restarted.loadSelection()).appliedRevision, committed.selection.appliedRevision, "selection is independent of the mutable draft");
-    const reset = await restarted.select({ id: null, expectedSelectionRevision: loaded.selectionRevision }, (document) => {
+    const missing = await restarted.describe();
+    assert.equal(missing.selectionError?.code, "not-found");
+    assert.equal(missing.selectedId, "focus");
+    assert.equal(missing.selectionRevision, loaded.selectionRevision);
+    const reset = await restarted.select({ id: null, expectedSelectionRevision: missing.selectionRevision }, (document) => {
       assert.equal(document, null);
       return "baseline";
     });

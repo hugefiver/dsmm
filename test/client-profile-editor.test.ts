@@ -351,6 +351,29 @@ test("named legacy editor keeps its pinned selection inspectable and disables ev
   f.controller.dispose();
 });
 
+test("a broken default target can be replaced or reset only with its observed pointer revision", async () => {
+  const component = await nativeHeaderComponent("ProfilesSection");
+  for (const [code, selectionRevision, enabled] of [
+    ["not-found", otherRevision, true], ["validation", otherRevision, true], ["not-found", "unavailable", false],
+    ["validation", "absent", false], ["corrupt-selection", otherRevision, false],
+  ] as const) {
+    const writes: unknown[] = [];
+    const f = fixture({ describe: async () => success({ ...snapshot, selectionRevision, selectionError: { code, message: code } }),
+      select: async request => { writes.push(request); return success(snapshot); } });
+    try {
+      await f.controller.refresh(); await f.controller.open("p");
+      const nodes = elements(headerTree(component, f.controller));
+      for (const label of [en.apply, en.reset]) {
+        const action = nodes.find(node => node.type === NativeProfileButton && node.props.children === label);
+        assert.equal(action?.props.disabled, !enabled);
+      }
+      await f.controller.actions.apply(); await f.controller.refresh(); await f.controller.actions.reset();
+      assert.deepEqual(writes, enabled ? [{ id: "p", expectedRevision: revision, expectedSelectionRevision: otherRevision },
+        { id: null, expectedSelectionRevision: otherRevision }] : []);
+    } finally { f.controller.dispose(); }
+  }
+});
+
 test("profile control is an icon-only native portaled menu with no standalone visible label or status", async () => {
   const component = await nativeHeaderComponent(), f = fixture();
   await f.controller.refresh(); f.controller.setSession("native-menu-root"); await settle(f.controller);
@@ -624,6 +647,28 @@ test("old session DTO labels remain honest when exact admitted identity is absen
   assert.ok(labels.futureDefault.includes("new-global"));
   const explicit = { ...old, scope: "session-override" as const, selection: { selectedId: "pinned-old", appliedRevision: revision, selectionRevision: revision } };
   assert.equal(sessionProfileLabels(explicit, translate).admitted.includes("pinned-old"), false, "a sidecar alone is not an exact live admission");
+});
+
+test("the menu identifies a fallback only for an explicit override, and writes against its disk revision", async () => {
+  const component = await nativeHeaderComponent();
+  const selection = { selectedId: "missing-a", appliedRevision: revision, selectionRevision: otherRevision };
+  for (const actual of ["profile-b", null]) {
+    const admittedSelection = { selectedId: actual, appliedRevision: actual === null ? null : revision, selectionRevision: revision };
+    const view: SessionProfileSnapshot = { ...session("fallback"), scope: "session-override", selection, admittedSelection };
+    const f = fixture({ describeSession: async () => success(view) });
+    try {
+      await f.controller.refresh(); f.controller.setSession(view.sessionId); await settle(f.controller);
+      const menu = headerMenu(headerTree(component, f.controller));
+      assert.equal(menu.props.selectedId, actual ?? "");
+      const hint = menu.props.items.find(entry => entry.id === "@fallback");
+      assert.ok(hint && "type" in hint && hint.type === "label" && hint.text.includes("missing-a") && hint.text.includes(actual ?? en.sessionBaseline));
+      menu.props.onSelect("p"); await settle(f.controller);
+      assert.equal(f.selections[0]?.expectedSelectionRevision, otherRevision);
+      view.scope = "global-default"; view.selection = session(view.sessionId).selection;
+      await f.controller.actions.refreshSession();
+      assert.equal(headerMenu(headerTree(component, f.controller)).props.items.some(entry => entry.id === "@fallback"), false);
+    } finally { f.controller.dispose(); }
+  }
 });
 
 test("native profile menu keeps an admitted but unavailable identity as the selected disabled row", async () => {

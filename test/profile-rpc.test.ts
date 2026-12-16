@@ -56,10 +56,10 @@ async function nativeClient(packageName: string): Promise<NativeClientModule> {
   return factory((id) => { assert.equal(id, "@deepseek-ai/cordis"); return Cordis; });
 }
 
-async function fixture(storeOptions?: ProfileStoreOptions) {
-  const run = nativeConfigRun(), client = new Context();
+async function fixture(storeOptions?: ProfileStoreOptions, reopen?: ReturnType<typeof nativeConfigRun>) {
+  const run = reopen ?? nativeConfigRun(), client = new Context();
   try {
-    const profile = await run.createProfile("profile-rpc"), host = profile.ctx;
+    const profile = await (reopen ? run.reopenProfile("profile-rpc") : run.createProfile("profile-rpc")), host = profile.ctx;
     // The source loader remaps this existing fixture's lib imports as well.
     const runtime = profile.runtime as unknown as DsmmProfileRuntime;
     const store = Reflect.get(runtime, "store") as ProfileStore;
@@ -107,8 +107,8 @@ async function fixture(storeOptions?: ProfileStoreOptions) {
     const unmount = await remote.$mount(TYPERT_REMOTE);
     return { root: run.root, home: run.home, profile, host, client, gateway, peer, store, runtime, remote, unmount, rpcFiber, connectionFiber, settingsFiber, carrier,
       offline(value: boolean) { offline = value; },
-      async dispose() { await client.fiber.dispose(); await run.dispose(); } };
-  } catch (error) { await client.fiber.dispose(); await run.dispose(); throw error; }
+      async dispose() { await client.fiber.dispose(); if (!reopen) await run.dispose(); } };
+  } catch (error) { await client.fiber.dispose(); if (!reopen) await run.dispose(); throw error; }
 }
 
 async function savedPair(f: Awaited<ReturnType<typeof fixture>>) {
@@ -150,10 +150,11 @@ test("strict codecs reject authority, path, malformed revision, and unsupported 
   for (const request of [{ ...valid, path: "C:/private" }, { ...valid, peer: {} }, { ...valid, id: "../escape" }, { ...valid, expectedRevision: "bad" }, { ...valid, content: null }]) assert.throws(() => save.create().parse(request));
   assert.throws(() => select.create().parse({ id: "example", expectedSelectionRevision: "absent" }));
   assert.throws(() => select.create().parse({ id: null, expectedSelectionRevision: "unavailable" }));
-  const result = TYPERT_REMOTE.descriptors[0].result;
+  const result = TYPERT_REMOTE.descriptors.find(row => row.service === "dsmmProfiles" && row.method === "describe")!.result;
   if (result.mode !== "strict") assert.fail("strict result required");
   assert.throws(() => result.create().parse({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent", credentials: {} }));
   assert.throws(() => result.create().parse({ profiles: [{ id: "example", revision: false }], selectedId: null, appliedRevision: null, selectionRevision: "absent" }));
+  assert.throws(() => result.create().parse({ profiles: [], selectedId: "example", appliedRevision: "stat-v1-../bad", selectionRevision: "absent" }));
   const committed = TYPERT_REMOTE.descriptors.find(item => item.service === "dsmmProfiles" && item.method === "save")!.result;
   if (committed.mode !== "strict") assert.fail("strict committed result required");
   const refresh = { id: "example", content: "{}", revision: "unavailable", refreshRequired: true };
@@ -188,6 +189,39 @@ test("production profile injection owns live native RPC children and withdraws s
     await entry.dispose();
     for (const namespace of ["dsmmProfiles", "dsmmConfig"]) await assert.rejects(ctx.typertGateway.invoke({ namespace, method: "describe", args: {}, peer }), error => String(remoteErrorOf(error)?.code) === "gateway/definition-unavailable");
   } finally { await ctx.fiber.dispose(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a restarted Host exposes the latest saved default through profile, session and settings RPC", async t => {
+  const run = nativeConfigRun();
+  t.after(run.dispose);
+  const first = await run.createProfile("profile-rpc");
+  const draft = (locale: string) => JSON.stringify({ version: 1, id: "daily", settings: { locale } });
+  const saved = await first.runtime.save({ id: "daily", content: draft("en"), expectedRevision: null });
+  const selected = await first.runtime.select({ id: saved.id, expectedRevision: saved.revision, expectedSelectionRevision: "absent" });
+  const latest = await first.runtime.save({ id: saved.id, content: draft("zh-Hans"), expectedRevision: saved.revision });
+  await first.dispose();
+  const f = await fixture(undefined, run);
+  try {
+    const root = await f.profile.create();
+    const global = await f.remote.dsmmProfiles.describe();
+    const session = await f.remote.dsmmProfiles.describeSession(root.id);
+    const settings = await f.remote.dsmmConfig.describeSettings();
+    assert.ok(global.ok && session.ok && settings.ok);
+    for (const [service, method, value] of [["dsmmProfiles", "describe", global.value], ["dsmmProfiles", "describeSession", session.value],
+      ["dsmmConfig", "describeSettings", settings.value]] as const) {
+      const codec = TYPERT_REMOTE.descriptors.find(row => row.service === service && row.method === method)!.result;
+      assert.equal(codec.mode, "strict");
+      codec.create().parse(value);
+    }
+    assert.equal(global.value.sourceRevision, latest.revision);
+    assert.equal(session.value.globalDefault.sourceRevision, latest.revision);
+    assert.equal(session.value.globalDefault.appliedRevision, latest.revision);
+    assert.equal(session.value.admittedSelection?.appliedRevision, latest.revision);
+    assert.equal(session.value.configuration?.settings.locale, "zh-Hans");
+    assert.deepEqual(settings.value.nextRoot?.named, { id: saved.id, revision: latest.revision });
+    assert.equal(global.value.selectionRevision, selected.selectionRevision);
+    assert.ok((await f.remote.dsmmProfiles.select({ id: null, expectedSelectionRevision: global.value.selectionRevision })).ok);
+  } finally { await f.dispose(); }
 });
 
 test("genuine Gateway operator saves drafts without any session and conflicts retain dirty state", async () => {
