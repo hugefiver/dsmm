@@ -16,9 +16,14 @@ Published `0.3.0` retains its original rc.1 package, tag, assets and version-bou
 - **Human messages.** Use the Host's child conversation. DSMM reports `subagents.prompt` only with a registered callable Gateway method and ready delivery. Removing the registration clears the capability. The separate `dsmmChildren` service does not establish a browser tab. Queue and Steer receipts confirm inbox acceptance only. See [registration coverage](../test/native-role-scheduling.test.ts).
 - **Images after a model change.** Native selection on a cold continuable child preserves its ID without starting a turn. Sending a picture uses the selected model. A text-only model rejects the entire message before generation; remove the image and send the text explicitly. [Child Gateway tests](../test/role-control-rpc.test.ts) and [root controller tests](../test/native-model-selection.test.ts) cover both switch directions with a local model adapter and in-memory attachments.
 
+### Stage 2 — Session setup and environment checks
+
+- **Session setup.** Keep the draft with its native blank session. Applying a Profile preserves the native model choice. The [first-request regression](../test/session-profile-runtime.test.ts) checks the selected Profile, text and image bytes on the original session.
+- **LSP.** Presets with only a scoped tool registry support LSP activation, withdrawal and reactivation. The [Windows Go checks](lsp.md#windows-go-diagnostics) distinguish a working language server from an external bridge that emits invalid file URIs. Read-only roles cannot rename or format.
+- **Windows HTTPS.** On `0.3.0-rc.1`, both native and DSMM-managed PowerShell reproduce the [Schannel failure](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel) under `workspace-write`. Node HTTPS succeeds with verification enabled. Both sandboxes reject writes to the adjacent test directory.
+
 ### Next stages
 
-2. **Session setup and environment checks.** Verify unsent text, references and attachments through Profile selection and native session creation. Reuse the native model picker. Check LSP diagnostics and Windows Schannel separately.
 3. **External directories.** Evaluate revocable session grants through `ctx.sandboxPolicy.registerWritableRoot` for file tools. Verify revocation and adjacent-path refusal. On Windows, do not treat file-tool access as a PowerShell or terminal grant.
 4. **Permission settings.** Show the effective native permission preset and approval state. Apply explicitly authorized changes when the session is idle; viewing a setting never changes policy.
 
@@ -107,7 +112,7 @@ New sessions automatically use the saved future-default Profile, or the deployme
 - The current DSH `uiWorkspace.connectWorkspace()` service obtains a native blank without opening it. DSMM retains that exact session, occupies an empty composer block, performs the existing describe/select transaction and opens the session only after its selection and admission match. Profile-first interaction waits for an explicit workspace choice. No native model or future-default setting is changed.
 - Late results cannot take over newer navigation. Unknown outcomes are reread without automatic creation or mutation replay; if the Host never returns a session ID, native workspace navigation is needed to inspect the result. DSMM releases only its own retained reference and composer block and does not reconstruct native input or attachments.
 - Started and restored roots can explicitly switch once their native subtree is quiescent. The next request and new delegations use the committed configuration without changing the native model or future default. Successful publication clears only the exact subtree's command-rule memory; active or unprovable work remains refused. Client running-state transitions refresh server capabilities without granting permission locally.
-- Browser coverage does not yet exercise carrying unsent text, references and attachments through native new-session navigation and sending them with the selected Profile in one flow.
+- In the same workspace, **New Session** can reopen the existing native blank with its unsent text, file references and attachments. [Browser acceptance](testing.md#native-composer-and-profile-acceptance) checks the session ID and the first model request. For a named Profile, the source revision must match the chosen file version and both the stored and admitted selections must identify the same applied snapshot.
 
 ## UI acceptance: simpler DSMM settings
 
@@ -181,13 +186,13 @@ The extension must preserve the existing interception scope. Native reads that d
 
 ## Upstream follow-up: Windows Git Schannel
 
-- Track the sandbox/Schannel incompatibility reproduced with DSH `0.2.1-rc.2`; an upstream fix is not yet confirmed. Details and the explicit per-command OpenSSL workaround are in [runtime limitations](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel).
+- Track the sandbox/Schannel incompatibility reproduced with DSH `0.3.0-rc.1`. Details and the explicit per-command OpenSSL workaround are in [runtime limitations](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel).
 - On a candidate DSH update, verify Git HTTPS with Schannel through both native and DSMM-managed `workspace-write` execution, while retaining denial of unauthorized external writes. Do not disable certificate validation, silently change TLS backends or relax sandbox restrictions to obtain a passing result.
 
 ## Delivery priorities and Host dependencies
 
-- **Current-Host acceptance:** check native composer draft and attachment continuity across Profile selection; review uncovered settings UI states and fix concrete findings.
-- **Environment acceptance:** the native LSP switch, tool withdrawal from resident Agents and read-only restrictions are covered. Linux RC5 acceptance with `gopls` covered definition, references, cross-file rename and refusal of rename/format for a read-only reviewer. Go diagnostics remain unverified on Linux; the tested Windows `ocmm-lsp` passed a `file:////%3F/C:/…` URI to `gopls`. Historical sample coverage is likewise separate from implementing a reader.
+- **Current-Host acceptance:** review uncovered settings UI states and fix concrete findings.
+- **Environment acceptance:** Linux RC5 acceptance with `gopls` covered definition, references, cross-file rename and refusal of rename/format for a read-only reviewer. Go diagnostics remain unverified on Linux. On Windows, direct `gopls` reports the expected type error, but the tested `ocmm-lsp` bridge returns no diagnostic. Recheck all four Go operations when the bridge handles Windows file URIs correctly.
 - **Permission follow-up:** observe native registration/approval source-binding APIs before revisiting mode-bounded automatic authorization; preserve existing direct-native compatibility without replacement tools. Long-lived command/subcommand/path grants, model-proposed scopes and their management UI are also deferred pending simpler supported DSH contracts. Existing command configuration and command-rule memory remain distinct capabilities. Precise path enforcement remains a separate Host dependency.
 - **Await supported Host contracts:** exact external write/tree grants shared by file tools and shell; safe configuration changes during active execution; same-activation delivery transfer; non-disruptive plugin replacement; and a complete catalog-backed raw prepared-call seam. Existing catalog helpers and hot reload do not supply those stronger guarantees. Broader continuation also needs supported historical persona/composition handling.
 

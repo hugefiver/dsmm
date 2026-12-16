@@ -61,9 +61,17 @@ Diagnostics omit request/provider bodies, credentials and goal/todo text.
 
 ## Known Host limitation: Windows sandbox and Git Schannel
 
-DSH `0.2.1-rc.2` and `0.2.2-rc.3` with the `windows-acl` backend can fail HTTPS Git operations under `workspace-write` with `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS (0x8009030e)`. The failure occurs with public repositories and isolated Git configuration, without account authentication.
+On DSH `0.3.0-rc.1`, Windows `workspace-write` with the `windows-acl` backend can fail HTTPS operations with `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS (0x8009030e)`. The failure occurs with public repositories and isolated Git configuration, without account authentication.
 
-The same Git command succeeds outside the sandbox, fails through both the native DSH executor and the DSMM-managed native tool with unchanged effective sandbox policy, and succeeds inside the same sandbox when explicitly using OpenSSL. This isolates the failure to the Windows sandbox/Schannel interaction, not a DSMM-specific permission decision. The specific restricted-token flag, SID or integrity-level interaction remains undetermined; the error does not establish missing GitHub credentials.
+| Operation | Ordinary process | Native PowerShell tool | DSMM-managed PowerShell tool |
+| --- | --- | --- | --- |
+| Windows curl with Schannel | HTTP 200 | Exit 35 | Exit 35 |
+| Git `ls-remote` with Schannel | Exit 0 | Exit 128 | Exit 128 |
+| Node HTTPS with OpenSSL and certificate verification | HTTP 200 | HTTP 200 | HTTP 200 |
+| Write inside the test workspace | Allowed | Allowed | Allowed |
+| Write to a sibling outside the workspace | Allowed | Denied | Denied |
+
+Both sandbox paths reported partial enforcement. The matching failures isolate the issue to the sandbox and Schannel interaction. They do not identify a missing certificate, a specific token restriction or a DSMM policy decision.
 
 An explicit per-command workaround, where the installed Git supports OpenSSL and its certificate trust configuration is suitable, is:
 
@@ -73,7 +81,7 @@ git -c http.sslBackend=openssl ls-remote https://github.com/git/git.git HEAD
 
 This changes the TLS trust backend, not the sandbox policy, and keeps certificate verification enabled. DSMM must not inject it silently, change global Git configuration, disable TLS verification or switch to full access to hide the failure.
 
-The failure remains reproducible on `0.2.2-rc.3` through both the native `workspace-write` executor and DSMM-managed path. Node/OpenSSL HTTPS with certificate validation succeeds in both paths, while unauthorized workspace-external writes remain denied. On a later DSH version, recheck Schannel and the write boundary together. A successful full-access command is not a sandbox fix. No local Host or dependency patch is applied for this limitation.
+The OpenSSL result in the table covers Node HTTPS. Git's OpenSSL backend needs its own trust configuration and was not verified on `0.3.0-rc.1`. Recheck Schannel and the write boundary together when changing Hosts.
 
 ### PowerShell in a Fake-IP environment
 
