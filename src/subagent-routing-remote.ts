@@ -1,6 +1,7 @@
 import type { InvocationDescriptor, RemoteResult, TypertCodec, TypertRemoteContribution } from "@deepseek-ai/dsh-typert-protocol";
 import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
+import { isConfigRevision } from "./config-revision.js";
 import { isNativeSessionId, isProfileId, parseProfileDiagnostic, parseProfileErrorInfo } from "./profile-remote.js";
 import type {
   SubagentRoutingProfileDeleteRequest,
@@ -97,7 +98,7 @@ function sessionId(value: unknown): string {
 }
 
 function selectionRevision(value: unknown): string {
-  return value === "absent" || value === "unavailable" ? value : revision(value);
+  return value === "absent" ? value : revision(value);
 }
 
 function content(value: unknown): string {
@@ -147,12 +148,13 @@ function snapshot(value: unknown): SubagentRoutingProfileSnapshot {
   );
   if (!Array.isArray(row.profiles) || row.profiles.length > 128) fail("profiles");
   if (row.origin !== undefined && row.origin !== "central" && row.origin !== "explicit") fail("origin");
+  if (Object.hasOwn(row, "sourceRevision") && !isConfigRevision(row.sourceRevision)) fail("sourceRevision");
   return {
     profiles: row.profiles.map(summary),
     selectedId: row.selectedId === null ? null : profileId(row.selectedId),
     appliedRevision: row.appliedRevision === null ? null : revision(row.appliedRevision),
-    selectionRevision: selectionRevision(row.selectionRevision),
-    ...(Object.hasOwn(row, "sourceRevision") ? { sourceRevision: revision(row.sourceRevision) } : {}),
+    selectionRevision: row.selectionRevision === "unavailable" && row.selectionError !== undefined ? "unavailable" : selectionRevision(row.selectionRevision),
+    ...(typeof row.sourceRevision === "string" ? { sourceRevision: row.sourceRevision } : {}),
     ...(Object.hasOwn(row, "selectedWarnings") ? { selectedWarnings: warnings(row.selectedWarnings) } : {}),
     ...(Object.hasOwn(row, "selectionError") ? { selectionError: parseProfileErrorInfo(row.selectionError) } : {}),
     ...(row.origin === undefined ? {} : { origin: row.origin }),

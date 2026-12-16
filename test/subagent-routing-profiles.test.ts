@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -19,6 +19,7 @@ import {
   validateSubagentRoutingProfileDocument,
 } from "../src/subagent-routing-profiles.ts";
 import { SubagentRoutingProfileStore } from "../src/subagent-routing-store.ts";
+import { SUBAGENT_ROUTING_REMOTE } from "../src/subagent-routing-remote.ts";
 import { DsmmSubagentRoutingRuntime } from "../src/subagent-routing-runtime.ts";
 import { buildSubagentRoutingGuidance, readSessionAllowedSubagentModels } from "../src/subagent-routing-guidance.ts";
 import type { DshAgent, DshContext } from "../src/dsh-types.ts";
@@ -260,6 +261,37 @@ test("SubagentRoutingProfileStore stores profiles separately from Deepwork profi
   }
 });
 
+test("unreadable routing drafts retain pointer CAS and diagnostics without blocking replacement or clearing", async t => {
+  const root = mkdtempSync(join(tmpdir(), "dsmm-routing-selection-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = SubagentRoutingProfileStore.fromCentral(join(root, "home"), join(root, "profile"), "entry");
+  const codec = SUBAGENT_ROUTING_REMOTE.descriptors.find(row => row.method === "describe")!.result;
+  assert.equal(codec.mode, "strict");
+  const a = await store.save({ id: "a", content: formatSubagentRoutingProfileJsonc(createStarterSubagentRoutingProfile("a")), expectedRevision: null });
+  const b = await store.save({ id: "b", content: formatSubagentRoutingProfileJsonc(createStarterSubagentRoutingProfile("b")), expectedRevision: null });
+  const selected = await store.select({ id: "a", expectedSelectionRevision: "absent" });
+  writeFileSync(join(store.profileDir, "a.jsonc"), "{ broken");
+  const broken = await store.describe();
+  assert.equal(broken.selectedId, "a");
+  assert.equal(broken.sourceRevision, a.revision);
+  assert.equal(broken.appliedRevision, null);
+  assert.equal(broken.selectionRevision, selected.selectionRevision);
+  assert.equal(broken.selectionError?.code, "validation");
+  assert.deepEqual(codec.create().parse(broken), broken);
+  await assert.rejects(store.select({ id: "a", expectedSelectionRevision: broken.selectionRevision }), { code: "validation" });
+  await assert.rejects(store.select({ id: "b", expectedSelectionRevision: "absent" }), { code: "conflict" });
+  const replacement = await store.select({ id: "b", expectedSelectionRevision: broken.selectionRevision, expectedRevision: b.revision });
+  assert.equal(replacement.appliedRevision, b.revision);
+  unlinkSync(join(store.profileDir, "b.jsonc"));
+  const missing = await store.describe();
+  assert.equal(missing.selectionError?.code, "not-found");
+  assert.equal(missing.selectionRevision, replacement.selectionRevision);
+  assert.equal((await store.select({ id: null, expectedSelectionRevision: missing.selectionRevision })).selectedId, null);
+  writeFileSync(join(store.stateDir, "selection.json"), "{");
+  assert.equal((await store.describe()).selectionRevision, "unavailable");
+  await assert.rejects(store.select({ id: null, expectedSelectionRevision: "absent" }), { code: "corrupt-selection" });
+});
+
 test("buildSubagentRoutingGuidance filters current DSH allowedRoutes without restoring historical grants and gates orchestrator/roles", async t => {
   const session = createSession(SessionId("ses-routing-policy"));
   session.append("subagent/model-selection-policy", { allowedModels: [{ provider: "historical", model: "not-restored" }] });
@@ -375,6 +407,18 @@ test("DsmmSubagentRoutingRuntime freezes captured profile per session and applie
     assert.equal(runtime.admission(child1).selectedId, "a");
     const root2 = { id: "root-2" } as unknown as DshAgent;
     assert.equal(runtime.captureForAgent(root2).selectedId, "b");
+    assert.equal((await runtime.hydrateAgent(root2)).admission.document?.label, "Profile B");
+    const path = join(store.profileDir, "b.jsonc");
+    writeFileSync(path, "{}");
+    const root3 = { id: "root-3" } as unknown as DshAgent;
+    const unavailable = await runtime.hydrateAgent(root3);
+    assert.equal(unavailable.profileId, "b");
+    assert.equal(unavailable.admission.document, null);
+    writeFileSync(path, formatSubagentRoutingProfileJsonc({ ...docB, label: "Repaired" }));
+    assert.equal((await runtime.hydrateAgent(root3)).admission.document, null);
+    assert.equal((await runtime.hydrateAgent(root2)).admission.document?.label, "Profile B");
+    runtime.release(root3);
+    assert.equal((await runtime.hydrateAgent(root3)).admission.document?.label, "Repaired");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -442,6 +486,30 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
     assert.equal(disabled.enabled, false);
     assert.equal(disabled.defaultEnabled, true);
     assert.equal(readSubagentRoutingRecord(session as never)?.enabled, false);
+
+    const path = join(store.profileDir, "b.jsonc");
+    unlinkSync(path);
+    coldRuntime.release(resumed);
+    const unavailable = await coldRuntime.hydrateAgent(resumed);
+    assert.equal(unavailable.admission.document, null);
+    const toggle = { sessionId: agent.id!, enabled: true, expectedRevision: unavailable.revision };
+    await assert.rejects(coldRuntime.updateSession(resumed, toggle, globalOn, () => { throw new Error("revoked"); }), /revoked/);
+    assert.equal(readSubagentRoutingRecord(session as never)?.enabled, false);
+    const toggled = await coldRuntime.updateSession(resumed, toggle, globalOn);
+    assert.equal(toggled.appliedRevision, null);
+    assert.deepEqual(readSubagentRoutingRecord(session as never), { version: 1, enabled: true, profileScope: "selected", profileId: "b" });
+    await assert.rejects(coldRuntime.updateSession(resumed, {
+      sessionId: agent.id!, profileScope: "selected", profileId: "b", expectedRevision: toggled.revision,
+    }, globalOn), { code: "not-found" });
+    writeFileSync(path, formatSubagentRoutingProfileJsonc(createStarterSubagentRoutingProfile("b", "Repaired B")));
+    assert.equal((await coldRuntime.hydrateAgent(resumed)).admission.document, null);
+    coldRuntime.release(resumed);
+    assert.equal((await coldRuntime.hydrateAgent(resumed)).admission.document?.label, "Repaired B");
+    await coldRuntime.updateSession(resumed, { sessionId: agent.id!, profileScope: "none" }, globalOn);
+    coldRuntime.release(resumed);
+    assert.equal((await coldRuntime.hydrateAgent(resumed)).admission.document, null);
+    const inherited = await coldRuntime.updateSession(resumed, { sessionId: agent.id!, profileScope: "inherit" }, globalOn);
+    assert.equal(inherited.profileId, "a");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

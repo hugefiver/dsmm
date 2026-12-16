@@ -345,6 +345,7 @@ export class SubagentRoutingController {
 
   async refresh(): Promise<void> {
     if (this.disposed) return;
+    const sessionRefresh = this.refreshSession();
     this.emit({ busy: "refresh", issue: null });
     try {
       const res = await this.remote.describe();
@@ -355,15 +356,18 @@ export class SubagentRoutingController {
       }
       const snapshot = res.value;
       this.emit({ snapshot, busy: null });
-      if (this.state.editor === null && snapshot.profiles.length > 0) {
-        const target = snapshot.selectedId ?? snapshot.profiles[0]!.id;
-        await this.loadEditor(target);
+      if (this.state.editor === null) {
+        const target = snapshot.profiles.find(item => item.id === snapshot.selectedId && !item.error)
+          ?? snapshot.profiles.find(item => !item.error);
+        if (target) await this.loadEditor(target.id);
       }
-      if (this.state.currentSessionId !== null) {
-        await this.refreshSession();
+      if (snapshot.selectionError && !this.state.issue) {
+        this.emit({ issue: { kind: "domain", ...snapshot.selectionError } });
       }
     } catch {
       if (!this.disposed) this.emit({ busy: null, issue: { kind: "transport", code: "transport" } });
+    } finally {
+      await sessionRefresh;
     }
   }
 
@@ -714,10 +718,7 @@ export class SubagentRoutingController {
       }
       const saved = res.value;
       this.baseContent = saved.content;
-      const snapRes = await this.remote.describe();
-      if (this.disposed) return;
       this.emit({
-        ...(snapRes.ok ? { snapshot: snapRes.value } : {}),
         editor: {
           id: saved.id,
           content: saved.content,
@@ -726,10 +727,12 @@ export class SubagentRoutingController {
           refreshRequired: saved.refreshRequired,
         },
         dirty: false,
-        busy: null,
+        busy: "refresh",
         issue: null,
         notice: { key: "saved", id: saved.id },
       });
+      const snapRes = await this.remote.describe();
+      this.emit(snapRes.ok ? { snapshot: snapRes.value, busy: null } : { busy: null, issue: issueFromError(snapRes) });
     } catch {
       if (!this.disposed) this.emit({ busy: null, issue: { kind: "transport", code: "transport" } });
     }

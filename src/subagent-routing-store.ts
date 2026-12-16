@@ -3,13 +3,15 @@ import type { Stats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { ABSENT_PROFILE_SELECTION_REVISION } from "./profile-types.js";
+import { isProfileId } from "./profile-remote.js";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
 import { inspectJsonDocument } from "./profile-diagnostics.js";
 import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT, MAX_PROFILE_DIRECTORY_ENTRIES, profileErrorInfo, validateProfileId, validateProfileRevision } from "./profiles.js";
-import { parseSubagentRoutingProfileDocument, validateSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
+import { validateSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
 import type { SubagentRoutingProfileDeleteRequest, SubagentRoutingProfileDocument, SubagentRoutingProfileReadResult, SubagentRoutingProfileSaveRequest, SubagentRoutingProfileSelectRequest, SubagentRoutingProfileSelectionState, SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary } from "./subagent-routing-types.js";
 
 export interface LoadedSubagentRoutingSelection extends SubagentRoutingProfileSelectionState {
+  selectionError?: SubagentRoutingProfileSnapshot["selectionError"];
   warnings?: ProfileDiagnostic[];
   document: SubagentRoutingProfileDocument | null;
   content: string | null;
@@ -147,7 +149,7 @@ export class SubagentRoutingProfileStore {
       }
       const target = join(this.stateDir, "selection.json");
       atomicWrite(target, Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`, "utf8"), assertCurrent);
-      return this.snapshotSync();
+      return this.committedSnapshot(pointer.id);
     });
   }
 
@@ -170,7 +172,7 @@ export class SubagentRoutingProfileStore {
       assertRegularFile(target);
       assertCurrent?.();
       unlinkSync(target);
-      return this.snapshotSync();
+      return this.committedSnapshot(selected.selectedId);
     });
   }
 
@@ -178,8 +180,19 @@ export class SubagentRoutingProfileStore {
     return this.readOp(() => this.readSelectionSync(false));
   }
 
+  private committedSnapshot(selectedId: string | null): SubagentRoutingProfileSnapshot {
+    try { return this.snapshotSync(); }
+    catch {
+      return {
+        origin: this.origin, profiles: [], selectedId, appliedRevision: null, selectionRevision: "unavailable", readOnly: true,
+        selectionError: { code: "unavailable", message: "Change saved. Refresh to reload the routing profiles." },
+      };
+    }
+  }
+
   private snapshotSync(): SubagentRoutingProfileSnapshot {
     const entries = this.inventory();
+    if (entries.length > MAX_PROFILE_COUNT) throw new DsmmProfileError("limit", "Too many subagent routing profiles.");
     const profiles: SubagentRoutingProfileSummary[] = entries.map(name => {
       const id = name.slice(0, -6);
       try {
@@ -196,14 +209,18 @@ export class SubagentRoutingProfileStore {
     });
     try {
       const selected = this.readSelectionSync(true);
-      const current = selected.selectedId === null ? undefined : this.readDraft(selected.selectedId, entries);
+      const current = profiles.find(profile => profile.id === selected.selectedId);
+      const selectionError = selected.selectedId !== null && current === undefined
+        ? profileErrorInfo(new DsmmProfileError("not-found", `Subagent routing profile "${selected.selectedId}" was not found.`, "id"))
+        : current?.error;
       return {
         origin: this.origin,
         readOnly: false,
         profiles,
         selectedId: selected.selectedId,
-        appliedRevision: selected.appliedRevision,
+        appliedRevision: current?.revision ?? null,
         selectionRevision: selected.selectionRevision,
+        ...(selectionError === undefined ? {} : { selectionError }),
         ...(selected.sourceRevision === undefined ? {} : { sourceRevision: selected.sourceRevision }),
         ...(current?.warnings?.length ? { selectedWarnings: current.warnings } : {}),
       };
@@ -251,28 +268,22 @@ export class SubagentRoutingProfileStore {
     }
     validateProfileId(pointer.id);
     validateProfileRevision(pointer.revision, "revision");
-    const entries = this.inventory();
-    if (identityOnly) {
-      const draft = this.readDraft(pointer.id, entries);
-      return {
-        selectedId: pointer.id,
-        appliedRevision: draft.revision,
-        selectionRevision,
-        sourceRevision: pointer.revision,
-        document: null,
-        content: null,
-      };
-    }
-    const draft = this.readDraft(pointer.id, entries);
-    return {
-      selectedId: draft.document.id,
-      appliedRevision: draft.revision,
+    const identity = {
+      selectedId: pointer.id,
+      appliedRevision: null,
       selectionRevision,
       sourceRevision: pointer.revision,
-      ...(draft.warnings?.length ? { warnings: draft.warnings } : {}),
-      document: draft.document,
-      content: draft.content,
+      document: null,
+      content: null,
     };
+    if (identityOnly) return identity;
+    try {
+      const draft = this.readDraft(pointer.id, this.inventory());
+      return { ...identity, appliedRevision: draft.revision, warnings: draft.warnings, document: draft.document, content: draft.content };
+    } catch (error) {
+      if (!(error instanceof DsmmProfileError) || (error.code !== "validation" && error.code !== "not-found")) throw error;
+      return { ...identity, selectionError: profileErrorInfo(error) };
+    }
   }
 
   private inventory(): string[] {
@@ -290,7 +301,7 @@ export class SubagentRoutingProfileStore {
         if (total > MAX_PROFILE_DIRECTORY_ENTRIES) {
           throw new DsmmProfileError("limit", "Subagent routing profiles directory contains too many entries.");
         }
-        if (entry.name.startsWith(".") || !entry.name.endsWith(".jsonc")) continue;
+        if (!entry.name.endsWith(".jsonc") || !isProfileId(entry.name.slice(0, -6))) continue;
         names.push(entry.name);
       }
     } finally {
@@ -307,11 +318,10 @@ export class SubagentRoutingProfileStore {
     const path = join(this.profileDir, fileName);
     const { bytes, content } = readRegularFile(path, MAX_PROFILE_BYTES);
     const validated = validateSubagentRoutingProfileDocument(content, id);
-    const document = parseSubagentRoutingProfileDocument(content, id);
     return {
       content,
       revision: sha256(bytes),
-      document,
+      document: validated.document,
       ...(validated.diagnostics.length ? { warnings: validated.diagnostics } : {}),
     };
   }

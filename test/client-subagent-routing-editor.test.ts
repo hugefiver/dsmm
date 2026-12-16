@@ -330,6 +330,18 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   }));
   assert.ok(brokenText.includes(subagentRoutingEn.rawInvalidNotice));
 
+  controller.editContent(starterContent);
+  remote.describe = async () => { throw new Error("offline"); };
+  await controller.save();
+  const committed = controller.store.getSnapshot();
+  assert.deepEqual(committed.notice, { key: "saved", id: "starter" });
+  assert.equal(committed.issue?.kind, "transport");
+  assert.equal(committed.editor?.revision, rev1);
+  assert.equal(committed.dirty, false);
+  sessionState = { ...sessionState, canModify: false };
+  await controller.refresh();
+  assert.equal(controller.store.getSnapshot().session?.canModify, false);
+
   controller.dispose();
 });
 
@@ -378,6 +390,15 @@ test("SubagentRoutingController fences stale session reads and blocks updates wh
     await controller.setSessionEnabled(false);
     await controller.setSessionProfile("none");
     assert.equal(updates, 0);
+
+    remote.describe = async () => ok({
+      selectedId: "broken", appliedRevision: null, selectionRevision: "b".repeat(64),
+      selectionError: { code: "not-found", message: "Missing draft" },
+      profiles: [{ id: "valid", revision: "1".repeat(64) }],
+    });
+    await controller.refresh();
+    assert.equal(controller.store.getSnapshot().editor?.id, "valid");
+    assert.equal(controller.store.getSnapshot().issue?.code, "not-found");
   } finally {
     controller.dispose();
   }

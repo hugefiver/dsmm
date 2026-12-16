@@ -89,7 +89,7 @@ export class DsmmSubagentRoutingRuntime {
   private current: SubagentRoutingProfileAdmission = EMPTY_ADMISSION;
   private globalState = agentState(null, "inherit", null, EMPTY_ADMISSION);
   private readonly liveState = new WeakMap<DshAgent, SubagentRoutingAgentState>();
-  private readonly profileCache = new Map<string, SubagentRoutingProfileAdmission>();
+  private readonly pendingHydration = new WeakSet<SubagentRoutingAgentState>();
   private disposed = false;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -103,13 +103,7 @@ export class DsmmSubagentRoutingRuntime {
     const retire = () => { this.disposed = true; };
     if (Context.is(this.ctx)) scopeLifetime(this.ctx, "dsmm: retire subagent routing runtime", retire);
     else this.ctx.effect?.(() => retire);
-    try {
-      const selection = await this.store.loadSelection();
-      this.assertCurrent();
-      this.setCurrent(freezeAdmission(selection));
-    } catch {
-      this.setCurrent(EMPTY_ADMISSION);
-    }
+    await this.refreshCurrent();
   }
 
   private assertCurrent(): void {
@@ -119,7 +113,6 @@ export class DsmmSubagentRoutingRuntime {
   private setCurrent(admission: SubagentRoutingProfileAdmission): void {
     this.current = admission;
     this.globalState = agentState(null, "inherit", admission.selectedId, admission);
-    if (admission.selectedId !== null && admission.document !== null) this.profileCache.set(admission.selectedId, admission);
   }
 
   private async routingFlags(): Promise<Pick<SubagentRoutingProfileSnapshot, "routingEnabled" | "orchestratorEnabled" | "encourageSubagent">> {
@@ -145,19 +138,15 @@ export class DsmmSubagentRoutingRuntime {
     }
   }
 
-  private async readProfile(profileId: string, refresh = false): Promise<SubagentRoutingProfileAdmission> {
-    const cached = this.profileCache.get(profileId);
-    if (!refresh && cached !== undefined) return cached;
+  private async readProfile(profileId: string): Promise<SubagentRoutingProfileAdmission> {
     const result = await this.store.read(profileId);
     const document = parseSubagentRoutingProfileDocument(result.content, profileId);
-    const admission = freezeAdmission({
+    return freezeAdmission({
       selectedId: profileId,
       appliedRevision: result.revision,
       selectionRevision: this.current.selectionRevision,
       document,
     });
-    this.profileCache.set(profileId, admission);
-    return admission;
   }
 
   captureForAgent(agent: DshAgent, parent?: DshAgent): SubagentRoutingProfileAdmission {
@@ -165,24 +154,17 @@ export class DsmmSubagentRoutingRuntime {
     if (existing !== undefined) return existing.admission;
     const record = readSubagentRoutingRecord(agent.session);
     let state: SubagentRoutingAgentState;
-    if (record === undefined) {
-      if (parent !== undefined) {
-        this.captureForAgent(parent);
-        const inherited = this.liveState.get(parent)!;
-        state = agentState(inherited.enabledOverride, inherited.profileScope, inherited.profileId, inherited.admission);
-      } else {
-        const inherited = this.globalState;
-        state = agentState(inherited.enabledOverride, inherited.profileScope, inherited.profileId, inherited.admission);
-      }
-    } else if (record.profileScope === "none") {
+    if (record === undefined && parent !== undefined) {
+      this.captureForAgent(parent);
+      const inherited = this.liveState.get(parent)!;
+      state = agentState(inherited.enabledOverride, inherited.profileScope, inherited.profileId, inherited.admission);
+    } else if (record?.profileScope === "none") {
       state = agentState(record.enabled, "none", null, EMPTY_ADMISSION);
-    } else if (record.profileScope === "selected") {
-      const admission = record.profileId === null ? EMPTY_ADMISSION
-        : this.profileCache.get(record.profileId)
-          ?? (this.current.selectedId === record.profileId ? this.current : EMPTY_ADMISSION);
-      state = agentState(record.enabled, "selected", record.profileId, admission);
     } else {
-      state = agentState(record.enabled, "inherit", this.current.selectedId, this.current);
+      state = record?.profileScope === "selected"
+        ? agentState(record.enabled, "selected", record.profileId, EMPTY_ADMISSION)
+        : agentState(record?.enabled ?? null, "inherit", this.current.selectedId, this.current);
+      this.pendingHydration.add(state);
     }
     this.liveState.set(agent, state);
     return state.admission;
@@ -191,15 +173,22 @@ export class DsmmSubagentRoutingRuntime {
   async hydrateAgent(agent: DshAgent, parent?: DshAgent): Promise<SubagentRoutingAgentState> {
     this.captureForAgent(agent, parent);
     const state = this.liveState.get(agent)!;
-    const record = readSubagentRoutingRecord(agent.session);
-    if (record?.profileScope !== "selected" || record.profileId === null
-      || state.admission.selectedId === record.profileId && state.admission.document !== null) return state;
-    let admission: SubagentRoutingProfileAdmission;
-    try { admission = await this.readProfile(record.profileId); }
-    catch { admission = EMPTY_ADMISSION; }
-    const hydrated = agentState(state.enabledOverride, state.profileScope, state.profileId, admission);
-    this.liveState.set(agent, hydrated);
-    return hydrated;
+    if (!this.pendingHydration.has(state)) return state;
+    return this.serialized(async () => {
+      if (this.liveState.get(agent) !== state) return this.sessionState(agent);
+      let admission = EMPTY_ADMISSION;
+      if (state.profileScope === "inherit") {
+        await this.refreshCurrent();
+        admission = this.current;
+      } else if (state.profileId !== null) {
+        try { admission = await this.readProfile(state.profileId); }
+        catch { admission = freezeAdmission({ ...EMPTY_ADMISSION, selectedId: state.profileId }); }
+      }
+      const profileId = state.profileScope === "inherit" ? admission.selectedId : state.profileId;
+      const hydrated = agentState(state.enabledOverride, state.profileScope, profileId, admission);
+      if (this.liveState.get(agent) === state) this.liveState.set(agent, hydrated);
+      return hydrated;
+    });
   }
 
   release(agent: DshAgent): void {
@@ -271,10 +260,13 @@ export class DsmmSubagentRoutingRuntime {
         ?? (Object.hasOwn(request, "profileId") ? (request.profileId === null ? "inherit" : "selected") : before.profileScope);
       let profileId: string | null;
       let admission: SubagentRoutingProfileAdmission;
-      if (profileScope === "selected") {
+      if (request.profileScope === undefined && !Object.hasOwn(request, "profileId")) {
+        profileId = before.profileId;
+        admission = before.admission;
+      } else if (profileScope === "selected") {
         profileId = request.profileId === undefined ? before.profileId : request.profileId;
         if (typeof profileId !== "string") throw new DsmmProfileError("validation", "A selected session profile requires profileId.", "profileId");
-        admission = await this.readProfile(profileId, true);
+        admission = await this.readProfile(profileId);
       } else {
         if (request.profileId != null) throw new DsmmProfileError("validation", "profileId must be null unless profileScope is selected.", "profileId");
         if (profileScope === "none") {
@@ -287,6 +279,7 @@ export class DsmmSubagentRoutingRuntime {
         }
       }
       assertIdle();
+      this.assertCurrent();
       assertAuthority?.();
       appendSubagentRoutingRecord(agent.session, { version: 1, enabled: enabledOverride, profileScope, profileId });
       this.liveState.set(agent, agentState(enabledOverride, profileScope, profileId, admission));
@@ -346,12 +339,10 @@ export async function createSubagentRoutingRuntime(
   options: SubagentRoutingRuntimeOptions = {},
 ): Promise<DsmmSubagentRoutingRuntime> {
   const profile = ctx.get?.<{ dir?: string; home?: string }>("profileContext");
-  if (!profile?.dir) {
-    throw new DsmmProfileError("activation", "Subagent routing profiles require an exact native profile directory.");
-  }
   const entry = options.entryId ?? (Context.is(ctx) ? ctx.fiber.entry?.id : undefined) ?? "trusted-direct";
   let store: SubagentRoutingRuntimeStore;
   try {
+    if (!profile?.dir) throw new DsmmProfileError("activation", "Subagent routing profiles require an exact native profile directory.");
     store = SubagentRoutingProfileStore.fromCentral(resolveDshHome(profile.home), profile.dir, entry);
   } catch (error) {
     const failure = error instanceof DsmmProfileError ? error : new DsmmProfileError("unavailable", "Subagent routing profile storage is unavailable.");
