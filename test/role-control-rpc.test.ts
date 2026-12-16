@@ -6,7 +6,7 @@ import { SessionId } from "@deepseek-ai/dsh-session";
 import { TYPERT } from "@deepseek-ai/dsh-subagent/typert";
 import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import { nativeControlFixture, gate, remoteErrorOf, ROLE_CONTROL_REMOTE } from "./role-control-fixture.ts";
-import { FixtureAttachments, fixturePng } from "./native-controller-fixture.ts";
+import { assertFixtureImage, FixtureAttachments, fixturePng } from "./native-controller-fixture.ts";
 import { VisionFixtureAdapter } from "./native-routing-fixture.ts";
 import type { ChildSessionSnapshot, RoleControlDescendantsSnapshot } from "../src/role-control-types.ts";
 
@@ -98,20 +98,17 @@ for (const [initial, model] of [["text", "vision"], ["vision", "text"]]) test(`n
       assert.equal(f.adapter.calls.length, before);
       await prompt([text]);
     } else await withImage;
-    const resumed = f.agents.get(child.id)!;
+    const resumed = f.agents.get(child.id);
+    assert.ok(resumed);
     await resumed.whenIdle();
-    assert.equal(resumed.session.snapshotEvents().filter(event => event.type === "turn/end").at(-1)?.data.reason.kind, "completed");
+    assert.equal(resumed.session.snapshotEvents().findLast(event => event.type === "turn/end")?.data.reason.kind, "completed");
     const calls = f.adapter.calls.slice(before).filter(call => call.sessionId === child.id);
     assert.deepEqual(calls.map(call => call.model), [model]);
-    const message = calls[0].messages.filter(message => message.role === "user").at(-1);
+    const message = model === "vision" ? await assertFixtureImage(f.ctx.attachments, calls[0])
+      : calls[0].messages.findLast(message => message.role === "user");
     assert.ok(message);
     assert.deepEqual(message.content.filter(part => part.type === "text"), [text]);
-    const image = message.content.find(part => part.type === "image");
-    if (model === "vision") {
-      assert.ok(image && !image.offloaded);
-      const stored = await f.ctx.attachments.readImage(image.attachment);
-      assert.equal(Buffer.from(stored.data).toString("base64"), fixturePng.data);
-    } else assert.equal(image, undefined);
+    if (model === "text") assert.equal(message.content.some(part => part.type === "image"), false);
     await f.subagents.drainDescendants([parent]);
   } finally { await f.dispose(); }
 });

@@ -4,11 +4,11 @@ import { LlmError, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type { ModelSelection } from "@deepseek-ai/dsh-agent";
 import type { FixtureSelection } from "./native-routing-fixture.ts";
 import type { Agent } from "@deepseek-ai/dsh-agent";
-import type {} from "@deepseek-ai/dsh-api-session-controller";
+import type { SessionRequestId } from "@deepseek-ai/dsh-api-session-controller";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { headerRoutes, nativeRoutingFixture, runFixtureTurn, VisionFixtureAdapter } from "./native-routing-fixture.ts";
-import { fixturePng } from "./native-controller-fixture.ts";
+import { assertFixtureImage, fixturePng } from "./native-controller-fixture.ts";
 import { roleRouteRuntimeState } from "../lib/role-routing.js";
 
 const primary = { provider: "fixture", model: "configured-main", reasoningEffort: "max" };
@@ -55,13 +55,12 @@ test("root image admission follows the current native selection in both directio
     const sessionId = agent.id, controller = f.ctx.sessionController;
     const select = (model: string) => controller.selectModel({ sessionId, provider: "fixture", model });
     const prompt = () => controller.prompt({ sessionId, mode: "queue", content: [fixturePng],
-      requestId: crypto.randomUUID() as Parameters<typeof controller.prompt>[0]["requestId"] }, new AbortController().signal);
+      requestId: crypto.randomUUID() as SessionRequestId }, new AbortController().signal);
     await select("vision");
     assert.deepEqual(await prompt(), { accepted: true });
     await agent.whenIdle();
     assert.deepEqual(f.adapter.calls.map(call => call.model), ["vision"]);
-    assert.ok(f.adapter.calls[0].messages.some(message => message.role === "user"
-      && message.content.some(part => part.type === "image" && part.attachment.name === fixturePng.name)));
+    await assertFixtureImage(f.ctx.attachments, f.adapter.calls[0]);
     await select("text");
     await assert.rejects(prompt(), { code: "session/attachment-invalid", details: { reason: "MODEL_DOES_NOT_SUPPORT_IMAGES" } });
     assert.equal(agent.inbox.nextTurn.length, 0);

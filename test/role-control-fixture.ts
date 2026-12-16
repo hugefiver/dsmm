@@ -12,7 +12,7 @@ export { ROLE_CONTROL_REMOTE } from "../lib/role-control-remote.js";
 export function gate() { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; }
 export async function nativeControlFixture(config: DsmmPluginConfig = {}, adapter?: RoutingFixtureAdapter) {
   const f = await nativeRoutingFixture({ ...config, defaultActive: true,
-    subagents: { ...config.subagents, enableRunInBackground: true } }, { nativePresets: true, ...(adapter && { adapter }) });
+    subagents: { ...config.subagents, enableRunInBackground: true } }, { nativePresets: true, adapter });
   const { CredentialProvider } = await nativeFixturePlugin("@deepseek-ai/dsh-credentials", "@deepseek-ai/dsh-client-connection");
   class MemoryCredentials extends CredentialProvider {
     readonly records = new Map<string, unknown>();

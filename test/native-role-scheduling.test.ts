@@ -44,13 +44,17 @@ function* answer(text: string): Generator<StreamChunk> {
   yield { type: "finish", reason: { kind: "stop" } };
 }
 
+function childLifecycle(prompt: string) {
+  return JSON.parse(prompt.split("<dsmm-child-lifecycle-state>\n")[1].split("\n</dsmm-child-lifecycle-state>")[0]);
+}
+
 test("browser prompt capability follows live native Gateway registration independently of DSMM controls", async () => {
   const f = await nativeControlFixture();
   try {
     const parent = await f.create();
     const surface = async () => {
       const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: parent }));
-      return JSON.parse(prompt.split("<dsmm-child-lifecycle-state>\n")[1].split("\n</dsmm-child-lifecycle-state>")[0]).browserPromptSurface;
+      return childLifecycle(prompt).browserPromptSurface;
     };
     assert.ok(f.ctx.typert.local.get("dsmmChildren/prompt"));
     assert.equal(await surface(), null);
@@ -172,7 +176,7 @@ for (const row of forcedCases) test(`forced background ${row.topology} ${row.nam
     const schema = parent.ctx.tools.getAll(parent).find(tool => tool.name === row.name)!;
     assert.ok((schema.parameters as { properties: Record<string, unknown> }).properties.run_in_background);
     const prompt = renderPrompt(await f.ctx.systemPrompt.assemble({ scope: parent }));
-    const lifecycle = JSON.parse(prompt.split("<dsmm-child-lifecycle-state>\n")[1].split("\n</dsmm-child-lifecycle-state>")[0]);
+    const lifecycle = childLifecycle(prompt);
     assert.equal(lifecycle.backgroundEnabled, true); assert.equal(lifecycle.forceBackground, true);
     const admitted = JSON.parse(prompt.split("<dsmm-admitted-delegation>\n")[1].split("\n</dsmm-admitted-delegation>")[0]) as {
       delegation: Array<{ tool: string; parameters: string[]; background: boolean; forceBackground: boolean }> };

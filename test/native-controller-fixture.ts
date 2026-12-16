@@ -3,10 +3,24 @@ import type { Context } from "@deepseek-ai/cordis";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { AttachmentId, AttachmentStore, type ImageAttachmentRef, type SaveImageAttachment } from "@deepseek-ai/dsh-attachment";
+import type { GenerateOptions } from "@deepseek-ai/dsh-llm";
 import { nativeFixturePlugin } from "./native-routing-fixture.ts";
 
 export const fixturePng = { type: "image", mediaType: "image/png", name: "pixel.png",
   data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" } as const;
+
+export async function assertFixtureImage(attachments: AttachmentStore, { messages }: GenerateOptions) {
+  const inputs = messages.filter(message => message.role === "user" && message.content.some(part => part.type === "image"));
+  assert.equal(inputs.length, 1);
+  const images = inputs[0].content.filter(part => part.type === "image");
+  assert.equal(images.length, 1);
+  const [image] = images;
+  assert.ok(!image.offloaded);
+  assert.equal(image.attachment.name, fixturePng.name);
+  const stored = await attachments.readImage(image.attachment);
+  assert.equal(Buffer.from(stored.data).toString("base64"), fixturePng.data);
+  return inputs[0];
+}
 
 export class FixtureAttachments extends AttachmentStore {
   readonly imageLimits = { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 32, mediaTypes: ["image/png" as const] };
