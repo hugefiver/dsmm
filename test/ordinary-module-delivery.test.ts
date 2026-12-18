@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 test("ordinary Root and DSMM role public module delivery", { skip: process.env.DSMM_TEST_DSH_ENTRY === undefined ? "requires an explicit installed DSH anchor" : false }, t => {
-  const env = { ...process.env };
+  // Windows short paths can load a second copy of the Host's scope registry.
+  const env: NodeJS.ProcessEnv = { ...process.env, DSMM_TEST_DSH_ENTRY: realpathSync.native(process.env.DSMM_TEST_DSH_ENTRY!) };
   delete env.NODE_TEST_CONTEXT;
   const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./test/prompt-source-loader.mjs", "--import", "./test/host-llm-source-loader.mjs",
     "--test", "--test-concurrency=1", "./test/ordinary-module-delivery.test.mjs"], {
