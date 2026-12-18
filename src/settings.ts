@@ -17,7 +17,7 @@ import type { ModelRouteJson } from "./route-json.js";
 import { DEFAULT_PERMISSION_CONTROL, resolvePermissionControl } from "./permission-settings.js";
 import { nativeCommandEntrySchema, nativeCommandMatchSchema, permissionControlSchema } from "./permission-schema.js";
 import type { PermissionControlSchemaInput, PermissionControlSettings } from "./permission-settings.js";
-import { describeNativeSettings } from "./native-settings-form.js";
+import { describeNativeSettings, permissionRuleForm } from "./native-settings-form.js";
 
 export { DSMM_LOCALES } from "./profile-locale.js";
 export type { DsmmLocale } from "./profile-locale.js";
@@ -514,17 +514,25 @@ export function deploymentEditorSchema(native = false): DeploymentSchemaNode {
 }
 
 /** Transport nodes carry no business defaults. Only deployment input is volatile. */
-function sparseSchema(schema: Schema): Schema {
-  if (schema === permissionControlSchema && schema.type === "transform") return sparseSchema(schema.inner!);
+function sparseSchema(schema: Schema, nativeForm = false): Schema {
+  const childSchema = (child: Schema) => sparseSchema(child, nativeForm);
+  if (schema === permissionControlSchema && schema.type === "transform") return childSchema(schema.inner!);
+  if (nativeForm && schema === permissionControlSchema.inner!.dict!.rules.inner) return sparseSchema(permissionRuleForm);
+  if (nativeForm && schema === MODEL_ROUTE_SCHEMA) {
+    // The bridge preserves open JSON via the const branch. Schemastery needs
+    // the identity intersection before object parsing drops own keys like toString.
+    // validateNativeConfig runs the Host normalizer before resolving this form.
+    return Schema.union([Schema.const(undefined), Schema.intersect([]), sparseSchema(MODEL_ROUTE_FIELDS_SCHEMA)]);
+  }
   // Whole command entries are never partial overlays; retain the match's required fields.
   if (schema === nativeCommandMatchSchema || schema === nativeCommandEntrySchema) return schema;
   const { default: _default, required: _required, ...meta } = schema.meta;
   return new Schema({ ...schema, meta,
-    ...(schema.dict === undefined ? {} : { dict: Object.fromEntries(Object.entries(schema.dict).map(([key, child]) => [key, sparseSchema(child)])) }),
-    ...(schema.inner === undefined ? {} : { inner: sparseSchema(schema.inner) }),
-    ...(schema.list === undefined ? {} : { list: schema.list.map(sparseSchema) }) });
+    ...(schema.dict === undefined ? {} : { dict: Object.fromEntries(Object.entries(schema.dict).map(([key, child]) => [key, childSchema(child)])) }),
+    ...(schema.inner === undefined ? {} : { inner: childSchema(schema.inner) }),
+    ...(schema.list === undefined ? {} : { list: schema.list.map(childSchema) }) });
 }
-const TRANSPORT_FIELDS_SCHEMA = sparseSchema(NATIVE_FIELDS_SCHEMA);
+const TRANSPORT_FIELDS_SCHEMA = sparseSchema(NATIVE_FIELDS_SCHEMA, true);
 describeNativeSettings(TRANSPORT_FIELDS_SCHEMA);
 export const DSMM_CONFIG_SCHEMA = Schema.intersect([
   Schema.transform(Schema.any(), (input: unknown) => { resolveConfig(validateNativeConfig(input ?? {})); return {}; }),

@@ -5,10 +5,12 @@ import { test } from "node:test";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import { SubagentRuntime } from "@deepseek-ai/dsh-subagent";
+import Schema from "@deepseek-ai/schemastery";
 import type { DshAgent as PackageDshAgent } from "../lib/dsh-types.js";
 import { nativeConfigRun } from "./native-config-fixture.ts";
 import { runFixtureTurn } from "./native-routing-fixture.ts";
 import { DSMM_ROLE_IDS } from "../lib/roles.js";
+import { DSMM_NATIVE_CONFIG_SCHEMA } from "../lib/settings.js";
 import { readOnlySettings } from "../lib/status.js";
 
 type DshAgent = Omit<PackageDshAgent, "ctx">;
@@ -62,6 +64,40 @@ test("root model policy saves stay desired-only; native pin and clear control fr
     inherited.assertLive(); pinned.assertLive();
     assert.equal(inherited.adapter.calls.length, 0);
     assert.equal(pinned.adapter.calls.length, 0);
+  } finally { await run.dispose(); }
+});
+
+test("native SettingsForms transports populated rules and open model routes through a bridge-compatible schema", async () => {
+  const run = nativeConfigRun();
+  try {
+    const route = { provider: "fixture", model: "custom", max_tokens: 512, toString: "data", hasOwnProperty: false,
+      extra: { flags: [null, true, { weight: 0.3 }] } };
+    const config = {
+      permissionControl: { rules: [
+        { id: "read", action: "ask", match: { kind: "outside-read", path: run.home, scope: "tree" },
+          source: { kind: "operator", sessionId: "local", savedAt: 123 }, revision: 1, revoked: false },
+        { id: "shell", action: "deny", match: { kind: "shell", executable: "node", command: "node -v", workingDirectory: run.home },
+          source: { kind: "user-import", label: "imported" }, revision: 2, revoked: true }
+      ] as const },
+      roleRouting: { "dsmm-reviewer": { primary: route, levels: { low: { reasoningEffort: "low" }, high: route },
+        fallbackRoutes: [{ ...route, model: "backup" }] } },
+      runtimeRecovery: { fallbackRoutes: [route] }
+    };
+    const profile = await run.createProfile("populated", config);
+    const before = profile.persistedConfig();
+    const { schema, value, ns, revision } = JSON.parse(JSON.stringify(profile.descriptor()));
+    const supported = new Set(["object", "dict", "array", "string", "number", "boolean", "const", "union", "intersect", "transform"]);
+    for (const graph of [DSMM_NATIVE_CONFIG_SCHEMA.toJSON(), schema]) {
+      for (const node of Object.values<{ type: string }>(graph.refs)) assert.ok(supported.has(node.type), node.type);
+    }
+    const form = new Schema(schema);
+    assert.deepEqual(form(value), before);
+    assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA["~standard"].validate({ runtimeRecovery: { fallbackRoutes: [{ ...route, headers: {} }] } }));
+    await profile.settings.mutate(ns, [{ op: "set", path: ["defaultActive"], value: true }], revision);
+    const expected = { ...before, defaultActive: true };
+    assert.deepEqual(profile.persistedConfig(), expected);
+    assert.deepEqual(profile.descriptor().value, expected);
+    profile.assertLive();
   } finally { await run.dispose(); }
 });
 

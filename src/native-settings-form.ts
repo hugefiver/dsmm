@@ -1,4 +1,20 @@
-import type Schema from "@deepseek-ai/schemastery";
+import Schema from "@deepseek-ai/schemastery";
+
+export const permissionRuleForm: Schema = Schema.object({
+  id: Schema.string(),
+  action: Schema.union(["allow", "ask", "deny"]),
+  match: Schema.union([
+    Schema.object({ kind: Schema.const("outside-read"), path: Schema.string(), scope: Schema.union(["exact", "tree"]) }),
+    Schema.object({ kind: Schema.const("shell"), executable: Schema.string(), command: Schema.string(), workingDirectory: Schema.string() }),
+    Schema.object({ kind: Schema.union(["webSearch", "webFetch"]) })
+  ]),
+  source: Schema.union([
+    Schema.object({ kind: Schema.const("operator"), sessionId: Schema.string(), savedAt: Schema.number() }),
+    Schema.object({ kind: Schema.const("user-import"), label: Schema.string() })
+  ]),
+  revision: Schema.number(),
+  revoked: Schema.boolean()
+});
 
 const descriptions: Record<string, [string, string]> = {
   defaultActive: ["Start new sessions in Deepwork. Clear to inherit.", "新会话默认开启 Deepwork，清除后继承上层设置。"],
