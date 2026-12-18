@@ -4,7 +4,7 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 
 比如，让 Planner 拆解任务、Coding 写代码、Reviewer 检查结果，再由 Orchestrator 协调。各个角色可以用不同的模型，不必共用一套配置。
 
-安装 `@dsmm/dsmm@0.4.4` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`，DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.3` 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
+安装 `@dsmm/dsmm@0.4.5` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`，DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.3` 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
 
 使用 PTC 且需要向子代理传递原生工具权限的部署，请参阅[可选 PTC 接入说明](docs/compatibility.md#ptc-delegation)。
 
@@ -22,7 +22,7 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 ### 初次安装
 
 1. 打开 DeepSeek Harness Desktop，进入 **插件（Plugins）** 页面。
-2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.4` 并确认。
+2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.5` 并确认。
 3. 安装完成后，检查插件是否处于启用状态。如果界面提示需要重启，请按提示重启客户端。
 
 Desktop 的插件由客户端自己管理。全局 npm 安装和独立 npm 版 `dsh` 命令不能替代这一步。
@@ -34,7 +34,7 @@ DSH Desktop 当前不支持在界面中用同名版本原位覆盖更新插件�
 1. 保存好正在进行的任务，**正常退出并完全关闭 DSH Desktop**。
 2. 使用 Desktop 安装自带的命令行工具更新配置。以下示例适用于 Windows 默认安装路径（`%LOCALAPPDATA%\Programs\DeepSeek Harness\`）：
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.4 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
+   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.5 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
    ```
    *若安装在自定义路径，请替换为对应的实际位置；非 Windows 系统请参考 Desktop 自身菜单或官方指引，不要混用非 Desktop 的独立 CLI 命令。*
 3. 重新打开 DSH Desktop 即可加载新版本。
@@ -56,6 +56,51 @@ Deepwork 是 DSMM 提供的角色委派与模型路由工作流模块。
 - **在当前会话中开启**：点击会话菜单中的「启用 Deepwork」（英文界面为 Enable Deepwork）启用通用指导；点击「关闭 Deepwork」移除这层指导。显式预设的角色身份与权限保持独立。
 - **让新会话默认开启**：在预设方案配置中，将「默认 Deepwork 模式」（`defaultActive`）设置为启用。
 - **模块总开关限制**：如果在插件部署配置中关闭了 Deepwork 模块总开关，会话菜单中将无法开启该模式；若界面提示需要重启，需重启客户端生效。
+
+---
+
+## 在 DSH Go 中使用
+
+将 DSMM 安装到**实际运行 DSH 的主机和 profile**。例如，SSH 或 Remote 连接的服务使用 `web` 时，在该主机执行：
+
+```sh
+dsh plugin --profile web add @dsmm/dsmm@0.4.5 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
+```
+
+重启对应服务并重新连接，选择 **DW Orchestrator** 使用角色委派。普通会话也能用 `/deepwork` 开启通用指导，`/deepwork off` 关闭；自定义了 `modeName` 时替换命令名。
+
+**会话操作**：本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.1/docs/plugins/hosts.md) 时，从会话信息、长按会话的菜单或聊天页「插件」打开 DSMM。下拉选择操作后点「执行」。Remote 中转不转发该面板，可在会话中用 `/` 直接执行以下命令：
+
+| 命令 | 查看内容 |
+| --- | --- |
+| `/dsmm-status brief` | 当前模式、角色、方案、所选模型和部署状态 |
+| `/dsmm-status roles` | 当前会话可调用的角色、类别及档位 |
+| `/dsmm-status routing` | 配置路由、最近实际请求与原生子代理路由开关 |
+| `/dsmm-status profiles` | 当前方案和可用的具名方案 |
+| `/dsmm-status agents` | 当前根会话的直属子代理；没有在线状态时显示未知 |
+
+**调用卡片**：展开成功的角色或类别工具记录，可查看任务、档位、初始模型和已观测到的实际模型。后台回执只表示已接收；查看进度请打开原生子代理列表。压缩历史若未保留卡片元数据，客户端显示原生工具摘要。
+
+**插件配置**：在 Go 的插件列表中打开 DSMM 的配置，修改当前 DSH profile 的覆盖项。清除覆盖会恢复继承。字段说明支持中文和英文，新会话使用更新后的配置，启动项变更需重启。具名方案的完整编辑仍使用 Desktop/Web 的 **Deepwork Profiles**。
+
+### 可选：给 Remote 添加快捷操作
+
+若主机允许 Go 通过 `workspaceFiles/read` 读取 `$DSH_HOME/dsh-go/ui.json`，可把以下快捷项合并到现有的 `composer.quickActions`，保留其他配置。命令名不带 `/`。
+
+```json
+{
+  "version": 1,
+  "composer": {
+    "quickActions": [
+      { "label": "DW 状态", "action": { "type": "command", "name": "dsmm-status", "args": "brief" } },
+      { "label": "角色", "action": { "type": "command", "name": "dsmm-status", "args": "roles" } },
+      { "label": "路由", "action": { "type": "command", "name": "dsmm-status", "args": "routing" } },
+      { "label": "开启 DW", "action": { "type": "command", "name": "deepwork" } },
+      { "label": "关闭 DW", "action": { "type": "command", "name": "deepwork", "args": "off" } }
+    ]
+  }
+}
+```
 
 ---
 

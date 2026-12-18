@@ -62,6 +62,8 @@ Only relevant effective permission changes coordinate revocation. Unrelated loca
 
 `/dsmm-status` reports normalized bounded state; `/dsmm-status json` returns a defensive version-1 snapshot. Status separates admitted profile/revision/epoch, actual route state, effective settings and captured module/runtime binding. Roots using `rootModelPolicy: "native"` report native-owned effort and keep the native model tab's route. Eligible `configured` roots report configuration-led routing and its bounded recovery state. `profileModel` is a declared route, not proof that selection or execution already happened.
 
+On Hosts exposing the native slash commands, `/dsmm-status brief` summarizes the receiving session. Use `roles` for callable tools and levels, `routing` to distinguish configured routes from observed requests, `profiles` for available named profiles, and `agents` for a root's direct children. Queries do not switch profiles or wake children. An inactive child is not necessarily finished. DSH Go offers these commands in a [session sheet](../README.md#在-dsh-go-中使用) when its native bridge is available. The managed TUI retains its own `/dsmm` command.
+
 `dsmm-status` is reserved. Setting `modeName` to that exact value normalizes the mode command to `deepwork`, preserving the independent inspection command. Status computation doesn't select a model or contact a provider.
 
 `workflow.policy` accepts `risk-based` or `legacy`. Explicit policy wins. Without it, explicitly supplied `strictGates`, `reviewCap` or `finalReviewPolicy` selects legacy; otherwise risk-based is the default. Named role restrictions retain required Orchestrator/Planner/Plan Critic, plus legacy-conditional Reviewer/Oracle. They can't enable a role outside startup/deployment ceilings.
