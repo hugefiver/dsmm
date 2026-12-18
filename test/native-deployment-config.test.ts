@@ -76,7 +76,22 @@ test("native SettingsForms persists sparse DSMM deployment without remounting or
     assert.equal(oldAdmission.settings.defaultActive, false);
     assert.equal(Object.hasOwn((await a.deployment.readDesired()).profile, "defaultActive"), false);
     assert.equal((await b.deployment.readDesired()).profile.defaultActive, false);
-    assert.equal(a.descriptor().revision, 0);
+    const initial = JSON.parse(JSON.stringify(a.descriptor()));
+    assert.equal(initial.revision, 0);
+    const { uid, refs } = initial.schema;
+    const fields = refs[uid].dict;
+    assert.equal(Object.hasOwn(fields, "modules"), false);
+    const subagents = refs[fields.subagents];
+    const background = refs[subagents.dict.enableRunInBackground];
+    assert.equal(subagents.meta.collapse, true);
+    assert.equal(refs[fields.roles].meta.collapse, true);
+    assert.equal(refs[fields.rootModelPolicy].type, "union");
+    assert.equal(background.type, "boolean");
+    for (const field of [refs[fields.defaultActive], refs[fields.locale], subagents, background, refs[refs[fields.workflow].dict.policy]]) {
+      assert.ok(field.meta.description.en.trim());
+      assert.ok(field.meta.description.zh.trim());
+      assert.equal(Object.hasOwn(field.meta, "default"), false);
+    }
     assert.equal(b.descriptor().revision, 0);
     const originalPatchA = readFileSync(a.patchPath, "utf8"), originalPatchB = readFileSync(b.patchPath, "utf8");
     const effective = a.fiber.effectiveConfig;
@@ -145,6 +160,9 @@ test("native SettingsForms persists sparse DSMM deployment without remounting or
       assert.equal(readFileSync(b.patchPath, "utf8"), originalPatchB, "a native save must not patch another profile");
       assert.equal(readFileSync(globalPath, "utf8"), globalBytes, "profile save must not write the shared global base");
       assert.equal(a.descriptor().revision, before.revision + 1);
+      await assert.rejects(a.settings.mutate(before.ns, [{ op: "unset", path: ["defaultActive"] }], before.revision),
+        { code: "SETTINGS_CONFLICT", expected: before.revision, actual: before.revision + 1 });
+      assert.equal(a.persistedConfig().defaultActive, false);
     } finally {
       finish.release();
       await oldRoot.whenIdle();

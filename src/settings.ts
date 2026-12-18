@@ -17,6 +17,7 @@ import type { ModelRouteJson } from "./route-json.js";
 import { DEFAULT_PERMISSION_CONTROL, resolvePermissionControl } from "./permission-settings.js";
 import { nativeCommandEntrySchema, nativeCommandMatchSchema, permissionControlSchema } from "./permission-schema.js";
 import type { PermissionControlSchemaInput, PermissionControlSettings } from "./permission-settings.js";
+import { describeNativeSettings } from "./native-settings-form.js";
 
 export { DSMM_LOCALES } from "./profile-locale.js";
 export type { DsmmLocale } from "./profile-locale.js";
@@ -524,6 +525,7 @@ function sparseSchema(schema: Schema): Schema {
     ...(schema.list === undefined ? {} : { list: schema.list.map(sparseSchema) }) });
 }
 const TRANSPORT_FIELDS_SCHEMA = sparseSchema(NATIVE_FIELDS_SCHEMA);
+describeNativeSettings(TRANSPORT_FIELDS_SCHEMA);
 export const DSMM_CONFIG_SCHEMA = Schema.intersect([
   Schema.transform(Schema.any(), (input: unknown) => { resolveConfig(validateNativeConfig(input ?? {})); return {}; }),
   sparseSchema(NATIVE_FIELDS_SCHEMA)
