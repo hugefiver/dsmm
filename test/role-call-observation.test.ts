@@ -82,14 +82,16 @@ async function expectStreamEnd(iterator: AsyncIterator<RoleCallObservationFrame>
   assert.equal(next.done, true);
 }
 
-function cardText(meta: unknown) {
-  const card = (meta as { "dsh-go/view": { type: string; title: string; children: { type: string; text: string }[] } })["dsh-go/view"];
-  assert.equal(card.type, "stack");
-  assert.ok(card.children.every(child => child.type === "text"));
+function cardDetails(meta: unknown, title: string) {
+  const card = (meta as { "dsh-go/view": { children: { type: string; text: string }[] } })["dsh-go/view"];
+  const { children, ...visible } = card;
+  assert.deepEqual(visible, { v: 2, type: "collapsible", title, expanded: false });
+  assert.ok(title.length <= 80);
+  assert.ok(children.every(child => child.type === "text" && child.text.length <= 2000));
   const json = JSON.stringify(card);
   assert.ok(Buffer.byteLength(json) <= 8192);
-  assert.doesNotMatch(json, /Return a local answer|fixture complete|temperature|END|diagnostic/u);
-  return [card.title, ...card.children.map(child => child.text)].join("\n");
+  assert.doesNotMatch(json, /Return a local answer|fixture complete|temperature|END|diagnostic|\\ud[89a-f][0-9a-f]{2}|\uFFFD/u);
+  return children.map(child => child.text).join("\n");
 }
 
 async function execute(root: Agent, callId: string, options: { background?: boolean; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
@@ -152,8 +154,8 @@ test("real stream and success meta whitelist route fields while the observation 
     const result = await resultPromise;
     assert.equal(result.isError, false);
     assert.deepEqual(result.content, [{ type: "text", text: "fixture complete" }]);
-    const text = cardText(result.meta);
-    for (const field of ["dsmm-coding", "normal", "whitelist-call", "前台", "settled", "completed", "primary", "初始模型：whitelist-model", "实际模型：whitelist-model · high"]) assert.ok(text.includes(field), text);
+    const text = cardDetails(result.meta, "dsmm-coding · whitelist-call");
+    for (const field of ["normal", "前台", "settled", "completed", "primary", "初始模型：whitelist-model", "实际模型：whitelist-model · high"]) assert.ok(text.includes(field), text);
     assert.deepEqual(actualRoleTool("dsmm_category", result.meta, false), (result.value as { invocation: object }).invocation);
     assert.throws(() => parseDsmmInvocationView(result.meta), TypeError);
     assert.deepEqual(Object.keys(observed.initialRoute.status === "known" ? observed.initialRoute.route : {}).sort(), ["model", "provider", "reasoningEffort"]);
@@ -174,10 +176,16 @@ test("native role receipt distinguishes unobserved routes and bounds multibyte d
   try {
     const root = await fixture.create(), description = "审查🔎".repeat(2000);
     const args = { role: "dsmm-reviewer", description, prompt: "Return a local answer", run_in_background: true };
-    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_role", callId: ToolCallId("go-receipt"),
-      arguments: args, signal: new AbortController().signal });
+    const callId = ToolCallId("go-receipt");
+    const batch = await root.ctx.tools.execute({ agent: root, signal: new AbortController().signal, log: { turn: 1, step: 1 },
+      calls: [{ type: "tool-call", id: callId, name: "dsmm_role", arguments: JSON.stringify(args) }] });
+    const result = batch.results[0].result;
     assert.equal(result.isError, false);
-    const text = cardText(result.meta);
+    const logged = root.session.snapshotEvents().find(event => event.type === "tool/result" && event.data.message.toolCallId === callId);
+    assert.ok(logged?.type === "tool/result");
+    assert.deepEqual(logged.data.meta, result.meta);
+    const title = `dsmm-reviewer · ${"审查🔎".repeat(15)}审查…`;
+    const text = cardDetails(result.meta, title);
     assert.match(text, /Background accepted/u);
     assert.match(text, /审查🔎/u);
     assert.doesNotMatch(text, /completed|\uFFFD/u);
@@ -187,10 +195,15 @@ test("native role receipt distinguishes unobserved routes and bounds multibyte d
     const unknown = { ...invocation, routeComparison: { ...invocation.routeComparison, liveRoute: { status: "unknown", reason: "not-observed" } } };
     const present = root.ctx.tools.get("dsmm_role", root)!.output.presentationMeta!;
     const replay = present(args, { invocation: unknown });
-    assert.match(cardText(replay), /Observed model: Not observed$/u);
+    assert.match(cardDetails(replay, title), /Observed model: Not observed$/u);
     const oversized = { ...unknown, routeComparison: { ...unknown.routeComparison,
       liveRoute: { status: "known", source: "own-native-request-header", route: { provider: "fixture", model: "模".repeat(3000) } } } };
-    assert.deepEqual(present(args, { invocation: oversized }), oversized);
+    const large = present(args, { invocation: oversized });
+    assert.match(cardDetails(large, title), /Observed model: 模+…$/u);
+    const { "dsh-go/view": view, ...original } = large as Record<string, unknown>;
+    assert.ok(view);
+    assert.deepEqual(original, oversized);
+    assert.equal(actualRoleTool("dsmm_role", large, false), undefined);
     assert.deepEqual(present(args, { invocation: { ...unknown, label: null } }), { ...unknown, label: null });
   } finally { held.release(); await fixture.dispose(); }
 });
