@@ -160,7 +160,7 @@ export function DeploymentPage(props: DeploymentPageProps) {
     <div className="dsmm-section-tabs" role="tablist" aria-label={t("modules")}>{tabs.map((module, index) => <Button key={module} ref={element => { if (element !== null) triggers.current.set(module, element); else triggers.current.delete(module); }} role="tab" type="button"
       id={`${id}-tab-${module}`} aria-selected={active === module} aria-controls={`${id}-panel`} tabIndex={active === module ? 0 : -1} data-dsmm-tab={module}
       onKeyDown={event => onTabKey(event, index)} onClick={() => select(module)}>{t(moduleTitle(module))}</Button>)}</div>
-    {active !== null && <section id={`${id}-panel`} role="tabpanel" className="dsmm-section-panel" aria-labelledby={`${id}-tab-${active}`} data-dsmm-module={active}>
+    {active !== null ? <section id={`${id}-panel`} role="tabpanel" className="dsmm-section-panel" aria-labelledby={`${id}-tab-${active}`} data-dsmm-module={active}>
       <div className="dsmm-panel-heading"><h2 id={`${id}-heading`} ref={heading} tabIndex={-1}>{t(moduleTitle(active))}</h2></div>
       {scopeActions}
       {active === "state" ? <StateInspector controller={props.core} t={t} /> : <>
@@ -171,7 +171,9 @@ export function DeploymentPage(props: DeploymentPageProps) {
         </div>}
         {active === "permissions" && <section className="dsmm-zone dsmm-rules-transaction" aria-label={t("rootRules")}>{workspace.permissions === undefined ? <p>{t("rootRulesUnavailable")}</p> : <PermissionsPanel controller={workspace.permissions} t={props.permissionsT ?? (key => Object.hasOwn(permissionEn, key) ? permissionText(t)(key as PermissionLocaleKey) : key)} />}</section>}
       </>}
-    </section>}
+    </section> : (snapshot === null || core.issue !== null) && <div className="dsmm-section-panel" aria-busy={core.busy}>
+      <ScopeSave controller={props.core} workspace={workspace} refreshOnly t={t} />
+    </div>}
     {navigation.pending !== null && <section className="dsmm-confirm" role="group" aria-label={t("leaveDraft")} onKeyDown={event => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); workspace.continueEditing(); } }}><p>{t("leaveDraft")}</p><div className="dsmm-actions">
       <Button ref={confirmation} type="button" variant="primary" onClick={() => workspace.continueEditing()}>{t("continueEditing")}</Button>
       <Button type="button" variant="outline" onClick={() => workspace.keepAndNavigate()}>{t("keepDraft")}</Button>

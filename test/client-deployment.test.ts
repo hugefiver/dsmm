@@ -68,6 +68,8 @@ async function compiledNativePage(remote: DsmmConfigRemote) {
   }, module, module.exports);
   let component!: (props: DeploymentPageProps) => unknown, core!: DeploymentController;
   let injected!: Pick<DeploymentPageProps, "core" | "remote" | "workspace">;
+  let sectionComponent!: (props: DeploymentPageProps) => unknown;
+  let sectionInjected!: Pick<DeploymentPageProps, "core" | "remote" | "workspace" | "view">;
   const copy: Readonly<Record<string, string>> = deploymentEn;
   const t: DeploymentPageProps["t"] = key => copy[key] ?? key;
   // A JSX tree seam, not a browser/authentication substitute. Capture the real
@@ -79,8 +81,9 @@ async function compiledNativePage(remote: DsmmConfigRemote) {
       inject(_name: string, callback: () => unknown) { callback(); },
       entries() { return []; },
       subscribe() { return () => {}; },
-      register(options: { name: string; inject(): typeof injected }, view: typeof component) {
+      register(options: { name: string; id?: string; inject(): typeof injected & { view?: "page" } }, view: typeof component) {
         if (options.name === "plugins.bundle.config") { component = view; injected = options.inject(); core = injected.core; }
+        if (options.name === "settings.section" && options.id === "dsmm-deployment") { sectionComponent = view; sectionInjected = options.inject() as typeof sectionInjected; }
         return () => {};
       },
     },
@@ -88,12 +91,13 @@ async function compiledNativePage(remote: DsmmConfigRemote) {
   await module.exports.apply(context as unknown as Context);
   for (let round = 0; round < 100 && core.getSnapshot().busy; round++) await setImmediate();
   const tree = (translate = t) => { refIndex = 0; return component({ ...injected, view: "page", t: translate }); };
+  const sectionTree = (translate = t) => { refIndex = 0; return sectionComponent({ ...sectionInjected, t: translate }); };
   const open = (label: string) => { const button = elements(tree()).find(node => typeof node.props.onClick === "function" && text(node) === label); assert.ok(button, label); (button.props.onClick as () => void)(); };
   const inspector = () => {
     const node = elements(tree()).find(node => typeof node.type === "function" && node.type.name === "StateInspector")!;
     assert.ok(node); return (node.type as (props: unknown) => unknown)(node.props);
   };
-  return { core, component: (overrides: Partial<DeploymentPageProps> = {}) => component({ ...injected, view: "page", t, ...overrides }), inspector, open, tree: (translate?: DeploymentPageProps["t"]) => render(tree(translate)), workspace: injected.workspace!, dispose() { injected.workspace!.dispose(); core.dispose(); } };
+  return { core, component: (overrides: Partial<DeploymentPageProps> = {}) => component({ ...injected, view: "page", t, ...overrides }), inspector, open, tree: (translate?: DeploymentPageProps["t"]) => render(tree(translate)), sectionTree: (translate?: DeploymentPageProps["t"]) => render(sectionTree(translate)), workspace: injected.workspace!, dispose() { injected.workspace!.dispose(); core.dispose(); } };
 }
 function render(tree: unknown): unknown {
   if (Array.isArray(tree)) return tree.map(render);
@@ -458,4 +462,78 @@ test("connection replacement preserves dirty edits and fences the old generation
   assert.equal(f.writes.length, 0); assert.equal(c.getSnapshot().dirty, true); assert.equal(c.getSnapshot().issue, "transport");
   current = { id: 2 } as unknown as NonNullable<typeof current>; for (const listener of listeners) listener(); await c.refresh(); await c.save();
   assert.equal(c.getSnapshot().issue, "conflict"); assert.equal(f.writes.length, 0); c.dispose(); assert.equal(listeners.size, 0);
+});
+
+test("bindConnection cancels a pre-connection refresh so the bound refresh records connectionBaseline and unlocks editing", async () => {
+  const f = fixture(), c = new DeploymentController(f.remote, "global");
+  let releaseFirst!: () => void;
+  let first = true;
+  f.intercept(() => first ? (first = false, new Promise<void>(resolve => { releaseFirst = resolve; })) : Promise.resolve());
+  const current = { id: 1 } as unknown as NonNullable<ReturnType<ConnectionGenerationState["getSnapshot"]>>;
+  const source: ConnectionGenerationState = { getSnapshot: () => current, subscribe: () => () => {} };
+  try {
+    const early = c.refresh();
+    assert.equal(c.getSnapshot().busy, true);
+    c.bindConnection(source);
+    const bound = c.refresh();
+    releaseFirst();
+    await Promise.all([early, bound]);
+    assert.equal(c.getSnapshot().issue, null);
+    assert.notEqual(c.getSnapshot().snapshot, null);
+    assert.equal(c.canEdit(), true);
+  } finally { c.dispose(); }
+});
+
+test("settings.section dsmm-deployment shares draft, save and conflict state with plugins.bundle.config", async () => {
+  const f = fixture(), page = await compiledNativePage(f.remote);
+  try {
+    assert.ok(elements(page.sectionTree()).some(node => node.props["data-dsmm-page"] !== undefined), "settings.section renders full DeploymentPage without owner-supplied view");
+    page.workspace.request({ scope: "global", module: "workflow" });
+    page.core.edit(["workflow", "reviewCap"], 5);
+    assert.ok(elements(page.sectionTree()).some(node => node.props.role === "status" && text(node) === deploymentEn.dirty));
+    assert.ok(elements(page.tree()).some(node => node.props.role === "status" && text(node) === deploymentEn.dirty));
+    await page.workspace.save();
+    assert.equal(f.writes.length, 1);
+    assert.equal(f.get().global.workflow && (f.get().global.workflow as { reviewCap?: number }).reviewCap, 5);
+    f.change({ globalRevision: "external" });
+    page.core.edit(["workflow", "reviewCap"], 6);
+    await page.workspace.save();
+    assert.equal(page.core.getSnapshot().issue, "conflict");
+    assert.ok(elements(page.sectionTree()).some(node => node.props.role === "alert" && text(node) === deploymentEn.conflict));
+  } finally { page.dispose(); }
+});
+
+test("first configuration read failure with active=null still renders visible error and Refresh retry without opening a tab", async () => {
+  const f = fixture();
+  let failMode: "transport" | "not-owned" | null = "transport";
+  const remote: DsmmConfigRemote = {
+    ...f.remote,
+    describeSettings: async () => {
+      if (failMode === "transport") throw new Error("fixture disconnected");
+      if (failMode === "not-owned") return { ok: false, error: { isDSHRemoteError: true, name: "RemoteError", code: "dsmm-profiles/refused", message: "refused", details: { code: "not-owned", message: "refused" } } };
+      return f.remote.describeSettings();
+    },
+  };
+  const page = await compiledNativePage(remote);
+  const refreshButton = () => elements(page.tree()).find(node => node.type === "button" && text(node) === deploymentEn.refresh);
+  try {
+    assert.equal(page.workspace.getSnapshot().module, null, "active section remains null before first snapshot");
+    assert.equal(page.core.getSnapshot().snapshot, null);
+    assert.equal(page.core.getSnapshot().issue, "transport");
+    assert.equal(elements(page.tree()).some(node => node.props.role === "tabpanel"), false);
+    assert.ok(elements(page.tree()).some(node => node.props.role === "alert" && text(node) === deploymentEn.transport));
+    assert.equal(refreshButton()?.props.disabled, false);
+    failMode = "not-owned";
+    (refreshButton()!.props.onClick as () => void)();
+    while (page.core.getSnapshot().busy) await setImmediate();
+    assert.equal(page.workspace.getSnapshot().module, null);
+    assert.equal(page.core.getSnapshot().issue, "not-owned");
+    assert.ok(elements(page.tree()).some(node => node.props.role === "alert" && text(node) === deploymentEn["not-owned"]));
+    failMode = null;
+    (refreshButton()!.props.onClick as () => void)();
+    while (page.core.getSnapshot().busy) await setImmediate();
+    assert.equal(page.core.getSnapshot().issue, null);
+    assert.equal(page.core.getSnapshot().snapshot?.entryId, f.get().entryId);
+    assert.equal(f.writes.length, 0);
+  } finally { page.dispose(); }
 });

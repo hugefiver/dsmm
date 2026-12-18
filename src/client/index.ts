@@ -157,8 +157,14 @@ export async function apply(ctx: Context): Promise<void> {
       const style = document.createElement("style"); style.dataset.dsmmSettings = ""; style.textContent = PROFILE_STYLES;
       document.head.append(style); return () => style.remove();
     }, "dsmm: core styles");
+    const t = coreCtx.locale.bind(DEPLOYMENT_NS);
     const inject = () => ({ core, remote: coreCtx.remote.dsmmConfig, workspace, permissionsT: coreCtx.locale.bind(PERMISSIONS_NS) });
     coreCtx.slots.inject("plugins.bundle.config", () => coreCtx.slots.register({ name: "plugins.bundle.config", key: "@dsmm/dsmm", locale: DEPLOYMENT_NS, inject }, DeploymentPage));
+    coreCtx.slots.inject("settings.section", () => coreCtx.slots.register({
+      name: "settings.section", id: "dsmm-deployment", order: 29,
+      label: () => t("settingsSection"), locale: DEPLOYMENT_NS,
+      inject: () => ({ ...inject(), view: "page" as const }),
+    }, DeploymentPage));
     // The canonical bundle owner passes only view. Namespace comes from the authenticated snapshot.
     void coreCtx.inject(["configForms"], formCtx => {
       workspace.bindForms(formCtx.configForms);

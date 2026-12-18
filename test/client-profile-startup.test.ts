@@ -22,7 +22,7 @@ import type { SlotComponent, ComposedProps } from "@deepseek-ai/dsh-client-ui-sl
 import type { ProfilesInjected } from "../src/client/ProfilesSection.js";
 import type { DeploymentPageProps } from "../src/client/DeploymentPage.js";
 import { NS, en, zh } from "../src/client/locales.js";
-import { DEPLOYMENT_NS, deploymentEn } from "../src/client/deployment-locales.js";
+import { DEPLOYMENT_NS, deploymentEn, deploymentZh } from "../src/client/deployment-locales.js";
 import { registerProfilesRpc } from "../src/profile-rpc.js";
 import { ProfileStore } from "../src/profile-store.js";
 import { DsmmProfileRuntime } from "../src/profile-runtime.js";
@@ -89,6 +89,7 @@ async function nativeClient<T>(packageName: string, document: ReturnType<typeof 
   const source = sourceOverride ?? await loadBrowser();
   let factory: ((require: (id: string) => unknown) => T) | undefined;
   const realm = createContext({ crypto: globalThis.crypto, AbortController, AbortSignal, URL, TextEncoder, TextDecoder, setTimeout, clearTimeout, queueMicrotask, console,
+    structuredClone,
     ...(packageName === "@dsmm/dsmm" ? { document } : {}),
     window: { __ModuleLoader__: { load(row: { factory: typeof factory }) { factory = row.factory; } } },
   });
@@ -157,6 +158,7 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
     }, { home: "isolated-startup-test" });
     const calls: string[] = [], requests: string[] = [];
     let parseClientJson: (text: string) => unknown = JSON.parse;
+    let parseDsmmJson: (text: string) => unknown = JSON.parse;
     const connection = await nativeClient<typeof ConnectionClient>("@deepseek-ai/dsh-client-connection", dom.document);
     connection.installConnection(client, { interactions: "answer", transport: { ownsHost: true, rpc: {
       async call(channel, endpoint, payload, signal) {
@@ -168,7 +170,8 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
         // and Host codecs; VM-prototype request objects are not Host inputs.
         const args = (JSON.parse(JSON.stringify(payload)) as { args: Record<string, unknown> }).args;
         const response = fixtureRpc?.(endpoint, args, signal);
-        const wire = <T,>(value: T): T => parseClientJson(JSON.stringify(value)) as T;
+        const decode = endpoint.startsWith("dsmmConfig/") || endpoint.startsWith("dsmmPermissions/") ? parseDsmmJson : parseClientJson;
+        const wire = <T,>(value: T): T => decode(JSON.stringify(value)) as T;
         if (response !== undefined) return response.then(wire);
         try { return wire({ ok: true, value: await gateway.invoke({ namespace, method, args, signal, peer: host.connection.browserPeer }) }); }
         catch (error) {
@@ -204,7 +207,7 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
     const renderer = await nativeClient<typeof RendererClient>("@deepseek-ai/dsh-client-ui-renderer", dom.document, undefined, undefined, { "@deepseek-ai/dsh-client-ui-slots/client": slots });
     const locale = await nativeClient<typeof LocaleClient>("@deepseek-ai/dsh-client-locale", dom.document);
     const productionSource = await currentClientSource();
-    const production = await nativeClient<ClientPlugin>("@dsmm/dsmm", dom.document, productionSource, undefined, { "@deepseek-ai/dsh-api-gateway/client": remoteModule });
+    const production = await nativeClient<ClientPlugin>("@dsmm/dsmm", dom.document, productionSource, parse => { parseDsmmJson = parse; }, { "@deepseek-ai/dsh-api-gateway/client": remoteModule });
     async function installUi() {
       client.provide("modules", {});
       await client.plugin(renderer).await();
@@ -231,11 +234,18 @@ function namespaceChild(f: Awaited<ReturnType<typeof fixture>>, namespace: "dsmm
   return children[0];
 }
 
-function coreFace(f: Awaited<ReturnType<typeof fixture>>): Pick<DeploymentPageProps, "core" | "remote"> {
+function coreFace(f: Awaited<ReturnType<typeof fixture>>): Pick<DeploymentPageProps, "core" | "remote" | "workspace"> {
   const entries = f.client.slots.entries("plugins.bundle.config").filter(entry => entry.options.key === "@dsmm/dsmm");
   assert.equal(entries.length, 1, "one native core registration per declaration lifetime");
   assert.ok(entries[0].inject);
-  return entries[0].inject() as unknown as Pick<DeploymentPageProps, "core" | "remote">;
+  return entries[0].inject() as unknown as Pick<DeploymentPageProps, "core" | "remote" | "workspace">;
+}
+
+function deploymentSectionFace(f: Awaited<ReturnType<typeof fixture>>): Pick<DeploymentPageProps, "core" | "remote" | "workspace" | "view"> {
+  const entries = f.client.slots.entries("settings.section").filter(entry => entry.options.id === "dsmm-deployment");
+  assert.equal(entries.length, 1, "one native deployment settings section per declaration lifetime");
+  assert.ok(entries[0].inject);
+  return entries[0].inject() as unknown as Pick<DeploymentPageProps, "core" | "remote" | "workspace" | "view">;
 }
 
 function profilesFace(f: Awaited<ReturnType<typeof fixture>>): ProfilesInjected {
@@ -265,6 +275,7 @@ test("native Settings resolves profile labels from the active locale without rep
     f.declareSettings();
     await f.entry.await();
     await namespaceChild(f).await();
+    await namespaceChild(f, "dsmmConfig").await();
     const rows = f.client.slots.entries("settings.section");
     const profiles = rows.filter(row => row.options.id === "dsmm-profiles");
     assert.equal(profiles.length, 1);
@@ -272,12 +283,24 @@ test("native Settings resolves profile labels from the active locale without rep
     assert.equal(section.options.id, "dsmm-profiles");
     assert.equal(section.options.order, 30);
     assert.equal(section.locale, "settings.dsmm-profiles");
+    const deploymentSections = rows.filter(row => row.options.id === "dsmm-deployment");
+    assert.equal(deploymentSections.length, 1);
+    const deploymentSection = deploymentSections[0];
+    assert.equal(deploymentSection.options.order, 29);
+    assert.equal(deploymentSection.locale, DEPLOYMENT_NS);
     assert.equal(f.slots.resolveSlotLabel(section.options.label), en.title);
+    assert.equal(f.slots.resolveSlotLabel(deploymentSection.options.label), deploymentEn.settingsSection);
+    const enLabels = rows.map(row => f.slots.resolveSlotLabel(row.options.label));
+    assert.equal(new Set(enLabels).size, enLabels.length, "settings.section labels must stay unique");
     f.client.locale.setLocale("zh");
     assert.equal(f.slots.resolveSlotLabel(section.options.label), zh.title);
+    assert.equal(f.slots.resolveSlotLabel(deploymentSection.options.label), deploymentZh.settingsSection);
+    const zhLabels = rows.map(row => f.slots.resolveSlotLabel(row.options.label));
+    assert.equal(new Set(zhLabels).size, zhLabels.length, "zh settings.section labels must stay unique");
     assert.deepEqual(f.client.slots.entries("settings.section"), rows, "changing display locale must preserve the native section registrations");
     f.client.locale.setLocale("en");
     assert.equal(f.slots.resolveSlotLabel(section.options.label), en.title);
+    assert.equal(f.slots.resolveSlotLabel(deploymentSection.options.label), deploymentEn.settingsSection);
     assert.equal(section.options.id, "dsmm-profiles");
     await settled(profilesFace(f));
   } finally { await f.dispose(); }
@@ -399,6 +422,9 @@ test("native namespace withdrawal disposes its UI and remote re-arrival installs
     const coreItems = f.client.slots.entries("plugins.bundle.config");
     assert.equal(coreItems.length, 1, "sessionless Plugins core survives named namespace withdrawal");
     assert.equal(coreItems[0].options.key, "@dsmm/dsmm");
+    const survivingSection = deploymentSectionFace(f);
+    assert.equal(survivingSection.core, core.core, "settings.section deployment entry survives named namespace withdrawal");
+    assert.equal(survivingSection.workspace, core.workspace);
     assert.equal(f.client.get("uiSession"), undefined);
     assert.equal(f.client.get("sessions"), undefined);
     const calls = f.calls.length;
@@ -452,6 +478,8 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     assert.equal(f.client.locale.bind(NS)("title"), en.title);
     const requests = f.requests.length;
     assert.equal(fibers.core.state, 0);
+    assert.equal(f.client.slots.entries("settings.section").some(row => row.options.id === "dsmm-deployment"), false);
+    assert.equal(f.client.slots.entries("settings.section").some(row => row.options.id === "dsmm-profiles"), true);
     assert.deepEqual(f.styles, new Set([styles.profiles, styles.roleTool, styles.subagentRouting]), "core withdrawal preserves the profiles, subagent routing, and parent RoleTool style owners");
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), "title");
     const snapshot = core.core.getSnapshot();
@@ -461,8 +489,11 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     await f.remoteFiber.restart(); await f.entry.await();
     await Promise.all([namespaceChild(f).await(), namespaceChild(f, "dsmmConfig").await()]);
     const replacementStyles = surfaceStyles(f.styles), currentCore = coreFace(f);
+    const currentSection = deploymentSectionFace(f);
     await settled(profilesFace(f));
     assert.notEqual(currentCore.core, core.core);
+    assert.equal(currentSection.core, currentCore.core);
+    assert.equal(currentSection.workspace, currentCore.workspace);
     assert.notEqual(replacementStyles.core, styles.core);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 1);
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), deploymentEn.title);
@@ -737,4 +768,95 @@ test("historical open idle binding recovers after native Agent admission through
     assert.equal(native.adapter.calls.length, 0);
    } finally { admit(); releaseError(); await creating?.catch(() => {}); await f.dispose(); await native.dispose(); }
  });
+});
+
+test("RC4 settings.section dsmm-deployment shares core/workspace with plugins.bundle.config, works sessionless, and enforces config and permission access", { timeout: 20000 }, async () => {
+  const native = await nativeRoutingFixture({ defaultActive: true }, { headless: true, controller: true, nativePresets: true, nativePermissionSettings: true });
+  const webServer = { host: "127.0.0.1" };
+  native.ctx.provide("webServer", webServer);
+  let sandboxMode: "workspace-write" | "read-only" = "workspace-write";
+  native.ctx.provide("sandboxPolicy", { resolve: () => ({ mode: sandboxMode }) });
+  const f = await fixture(false, undefined, native.ctx);
+  let stopPermissionWatch: (() => void) | undefined;
+  try {
+    f.declareSettings();
+    await f.entry.await();
+    await namespaceChild(f, "dsmmConfig").await();
+    assert.equal(f.client.get("uiSession"), undefined);
+    assert.equal(f.client.get("sessions"), undefined);
+    assert.equal(f.client.slots.entries("plugins.bundle.config").length, 0);
+
+    const section = deploymentSectionFace(f);
+    assert.equal(section.view, "page");
+    for (let i = 0; i < 1000 && (section.core.getSnapshot().busy || section.core.getSnapshot().snapshot === null && section.core.getSnapshot().issue === null); i++) await setImmediate();
+    assert.equal(section.core.getSnapshot().issue, null);
+    assert.notEqual(section.core.getSnapshot().snapshot, null);
+    assert.equal(section.core.canEdit(), true);
+    section.core.edit(["workflow", "reviewCap"], 4);
+    await section.workspace!.save();
+    assert.equal(section.core.getSnapshot().saved, true);
+    assert.deepEqual(JSON.parse(await readFile(join(native.home, "plugins", "dsmm", "config.json"), "utf8")), { workflow: { reviewCap: 4 } });
+
+    f.declarePlugins();
+    const bundle = coreFace(f);
+    assert.equal(bundle.core, section.core);
+    assert.equal(bundle.workspace, section.workspace);
+    assert.equal(bundle.workspace!.permissions, section.workspace!.permissions);
+    assert.equal((bundle.core.getSnapshot().snapshot?.global.workflow as { reviewCap?: number } | undefined)?.reviewCap, 4);
+    surfaceStyles(f.styles);
+
+    section.workspace!.request({ scope: "profile", module: "permissions" });
+    assert.deepEqual([bundle.workspace!.getSnapshot().scope, bundle.workspace!.getSnapshot().module], ["profile", "permissions"]);
+    section.workspace!.request({ scope: "global", module: "permissions" });
+
+    const permissions = section.workspace!.permissions!;
+    assert.equal(permissions.store.getSnapshot().sessionId, null);
+    const root = await native.create({});
+    const session = createSnapshotStore<SessionSnapshot>({ sessionId: root.id, running: false, pendingSubmissions: [], subagent: null, removed: false,
+      openState: "open", openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
+    const current = createSnapshotStore<StandardSourceBinding>({ key: root.id, hooks: {}, keyedHooks: {}, props: {} });
+    f.client.provide("sessions", { binding: (key: string) => key === root.id ? { sessionId: root.id, session } : undefined,
+      list: createSnapshotStore({ ids: [root.id], byId: { [root.id]: {} } }) } as unknown as Context["sessions"]);
+    f.client.provide("uiSession", { adapter: { current } } as unknown as Context["uiSession"]);
+    stopPermissionWatch = permissions.watch();
+    for (let i = 0; i < 1000 && permissions.store.getSnapshot().rules === null && permissions.store.getSnapshot().rulesIssue === null; i++) await setImmediate();
+    assert.equal(permissions.store.getSnapshot().rulesIssue, null);
+    assert.equal(permissions.store.getSnapshot().rules?.snapshot.policy.outsideReads, "inherit");
+
+    const gen = permissions.store.getSnapshot().generation;
+    permissions.edit(gen, { outsideReads: "ask" });
+    await permissions.save(gen);
+    assert.equal(permissions.store.getSnapshot().rulesIssue, null);
+    assert.equal(permissions.store.getSnapshot().notice, "saved");
+    assert.equal(bundle.workspace!.permissions!.store.getSnapshot().rules?.snapshot.policy.outsideReads, "ask");
+
+    sandboxMode = "read-only";
+    const roGen = permissions.store.getSnapshot().generation;
+    permissions.edit(roGen, { outsideReads: "deny" });
+    await permissions.save(roGen);
+    assert.equal(permissions.store.getSnapshot().rulesIssue, "denied");
+    sandboxMode = "workspace-write";
+    await permissions.refresh(permissions.store.getSnapshot().generation, true);
+    assert.equal(permissions.store.getSnapshot().rulesIssue, null);
+
+    webServer.host = "0.0.0.0";
+    section.core.edit(["workflow", "reviewCap"], 5);
+    await section.workspace!.save();
+    assert.equal(section.core.getSnapshot().issue, "not-owned");
+    assert.equal(section.core.getSnapshot().dirty, true);
+
+    const deniedGen = permissions.store.getSnapshot().generation;
+    permissions.edit(deniedGen, { outsideReads: "deny" });
+    await permissions.save(deniedGen);
+    assert.equal(permissions.store.getSnapshot().rulesIssue, "not-owned");
+    assert.equal(permissions.store.getSnapshot().dirty, true);
+
+    webServer.host = "127.0.0.1";
+    await section.core.refresh(true);
+    assert.equal(section.core.getSnapshot().issue, null);
+    assert.equal((section.core.getSnapshot().snapshot?.global.workflow as { reviewCap?: number } | undefined)?.reviewCap, 4);
+    await permissions.refresh(permissions.store.getSnapshot().generation, true);
+    assert.equal(permissions.store.getSnapshot().rulesIssue, null);
+    assert.equal(permissions.store.getSnapshot().rules?.snapshot.policy.outsideReads, "ask");
+  } finally { stopPermissionWatch?.(); await f.dispose(); await native.dispose(); }
 });

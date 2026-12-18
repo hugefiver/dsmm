@@ -1,6 +1,6 @@
 export const DEPLOYMENT_NS = "plugins.dsmm";
 export const deploymentEn = {
-  title: "DSMM", summary: "Global config and profile overrides",
+  title: "DSMM", settingsSection: "DSMM Global", summary: "Global config and profile overrides",
   description: "Layers save independently; running sessions retain their admitted settings.",
   global: "DSMM Global config", globalHint: "Shared by this Home. Unset fields use built-in defaults.",
   profile: "Current DSH profile overrides", profileHint: "This profile only. Unset fields use Global, then Host defaults.",
@@ -47,7 +47,7 @@ export const deploymentEn = {
 };
 export type DeploymentLocaleKey = keyof typeof deploymentEn;
 export const deploymentZh: Record<DeploymentLocaleKey, string> = {
-  title: "DSMM", summary: "全局配置与当前配置覆盖",
+  title: "DSMM", settingsSection: "DSMM 全局配置", summary: "全局配置与当前配置覆盖",
   description: "两层独立保存，运行中会话保留已准入设置。",
   global: "DSMM 全局配置", globalHint: "同一 Home 共用；未设置字段使用内建默认值。",
   profile: "当前 DSH 配置覆盖", profileHint: "仅影响此配置。未设置字段依次使用全局与宿主默认值。",

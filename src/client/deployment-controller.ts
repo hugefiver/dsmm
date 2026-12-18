@@ -74,6 +74,7 @@ export class DeploymentController {
   dispose(): void { this.disposed = true; this.generation++; this.stopConnection?.(); this.listeners.clear(); this.form = null; }
   bindConnection(source: ConnectionGenerationState): void {
     this.stopConnection?.(); this.connection = source;
+    if (this.state.busy) { this.generation++; this.publish({ busy: false }); }
     for (const child of this.children) child.bindConnection(source);
     this.stopConnection = source.subscribe(() => {
       if (this.disposed) return;
