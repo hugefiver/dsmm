@@ -1,5 +1,6 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { DSMM_STATUS_COMMAND, DSMM_STATUS_VIEWS } from "./commands.js";
+import { SESSION_ACTIONS } from "./session-menu.js";
 import type { DsmmSettings } from "./settings.js";
 import type { DsmmTuiAdapterHandle } from "./tui-adapter.js";
 
@@ -11,22 +12,16 @@ interface GoBridge {
   }): void;
 }
 
-const labels = {
-  brief: ["会话状态", "Session status"],
-  roles: ["可用角色", "Available roles"],
-  routing: ["模型路由", "Model routing"],
-  profiles: ["查看方案", "View profiles"],
-  agents: ["子代理状态", "Subagent status"],
-  enable: ["开启 Deepwork", "Enable Deepwork"],
-  disable: ["关闭 Deepwork", "Disable Deepwork"]
-};
-
 export function registerDshGoMenu(ctx: Context, commands: DsmmTuiAdapterHandle, settings: DsmmSettings): void {
+  // Go otherwise substitutes the profile-only schema for every settings section in this bundle.
+  ctx.inject(["dshGo", "settings"], scope => {
+    scope.effect(() => scope.settings.configure({ auto: false }, ctx.fiber));
+  });
   ctx.inject(["dshGo"], scope => {
     const bridge = scope.get("dshGo") as GoBridge;
     const { modeName } = settings;
     const modeEnabled = settings.modules.deepwork.enabled && modeName !== "permission" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u.test(modeName);
-    const items = modeEnabled ? [...DSMM_STATUS_VIEWS, "enable", "disable"] as const : DSMM_STATUS_VIEWS;
+    const items = [...DSMM_STATUS_VIEWS, ...modeEnabled ? ["enable", "disable"] as const : [], "menu"] as const;
     bridge.panel("dsmm-session", {
       view({ sessionId }, { locale, components }) {
         const zh = locale.startsWith("zh");
@@ -34,14 +29,14 @@ export function registerDshGoMenu(ctx: Context, commands: DsmmTuiAdapterHandle, 
           return { type: "text", text: zh ? "当前会话无法使用 DSMM 命令。" : "DSMM commands are unavailable in this session." };
         }
         if (components && (!components.includes("form") || !components.includes("select"))) {
-          return { type: "text", text: DSMM_STATUS_VIEWS.map(name => `/${DSMM_STATUS_COMMAND} ${name}`).join("\n") };
+          return { type: "text", text: ["menu", ...DSMM_STATUS_VIEWS].map(name => `/${DSMM_STATUS_COMMAND} ${name}`).join("\n") };
         }
         return {
           v: 2, type: "form", submit: "run", submitLabel: zh ? "执行" : "Run",
           children: [{
             type: "select", label: zh ? "会话操作" : "Session action", bind: "data.action", required: true,
             placeholder: zh ? "选择操作" : "Choose an action",
-            options: items.map(value => ({ value, label: labels[value][zh ? 0 : 1] }))
+            options: items.map(value => ({ value, label: value === "menu" ? (zh ? "交互菜单" : "Interactive menu") : SESSION_ACTIONS[value][zh ? 0 : 1] }))
           }]
         };
       },

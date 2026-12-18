@@ -1,6 +1,7 @@
 import { symbols } from "@deepseek-ai/cordis";
 import type { DshAgentsRegistry, DshCommandInvocation, DshCommandsRegistry, DshContext } from "./dsh-types.js";
 import { createDeepworkCommandDefinition, createDsmmStatusCommandDefinition } from "./commands.js";
+import { createSessionMenu } from "./session-menu.js";
 import type { SessionStatusServices } from "./session-status.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import { DSMM_LOCALES } from "./settings.js";
@@ -208,9 +209,21 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
     this.disposeRaw();
     const disposers: (() => void)[] = [];
     try {
-      disposers.push(requireDisposer(commands.register(createDsmmStatusCommandDefinition(this.options.controller, this.options.getSettings, this.options.status))));
-      if (this.options.getSettings().modules.deepwork.enabled) {
-        disposers.push(requireDisposer(commands.register(createDeepworkCommandDefinition(this.options.controller, this.options.getSettings))));
+      const { controller, getSettings, status } = this.options;
+      const query = createDsmmStatusCommandDefinition(controller, getSettings, status);
+      const startup = getSettings();
+      const lifetime = new AbortController();
+      const menu = status && createSessionMenu(controller, getSettings, status, lifetime.signal);
+      disposers.push(() => lifetime.abort());
+      disposers.push(requireDisposer(commands.register(menu ? { ...query,
+        handler: invocation => invocation.rawInput.trim() === "menu" ? menu.handler({ ...invocation, rawInput: "" }) : query.handler(invocation)
+      } : query)));
+      if (startup.modules.deepwork.enabled) {
+        disposers.push(requireDisposer(commands.register(createDeepworkCommandDefinition(controller, getSettings))));
+      }
+      if (menu && startup.modeName !== menu.name) {
+        try { disposers.push(requireDisposer(commands.register(menu))); }
+        catch (cause) { this.warn("menu", `DSMM menu available via /dsmm-status menu: ${safeMessage(cause)}`); }
       }
       this.raw = { commandsOwner: owner, disposers };
     } catch (cause) {

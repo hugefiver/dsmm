@@ -25,7 +25,32 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
       assert.equal(response.result.kind, "success", response.result.text);
       return response.result.text;
     };
-    await run("/dsmm-status brief");
+    const catalog = await f.ctx.typertGateway.invoke({ namespace: "commands", method: "list",
+      args: { agentId: root.id }, peer: f.ctx.connection.browserPeer }) as { name: string }[];
+    for (const name of ["dsmm", "dsmm-status", "focus"]) assert.ok(catalog.some(row => row.name === name));
+    const active = async (id = root.id) => JSON.parse(await run("/dsmm-status json", id)).mode.active;
+    const responses = ["关闭 Deepwork", "开启 Deepwork", "", "/permission full", "会话状态"];
+    const remove = root.ctx.on("user-questions/request", async request => {
+      assert.equal(request.agent, root);
+      const [question] = request.questions;
+      const label = responses.shift();
+      if (label && !label.startsWith("/")) assert.ok(question.options?.some(option => option.label === label));
+      return { answers: [{ id: question.id, selected: label ? [label] : [] }] };
+    }, { prepend: true });
+    await run("/dsmm");
+    assert.equal(await active(), false);
+    assert.equal(await active(other.id), true);
+    await run("/dsmm config");
+    assert.equal(await active(), true);
+    for (let i = 0; i < 2; i++) {
+      await run("/dsmm");
+      assert.equal(await active(), true);
+    }
+    await run("/dsmm off");
+    assert.equal(await active(), false);
+    await run("/dsmm on");
+    assert.equal(await active(), true);
+    assert.equal(await run("/dsmm brief"), await run("/dsmm-status brief"));
     const { contributes } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dshGo;
     const open = contributes["session.actions"][0].effect;
     assert.equal(open.type, "open");
@@ -47,7 +72,11 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
       }
       return fiber;
     };
+    const form = () => f.ctx.settings.describe().find(row => row.ns === f.dsmmFiber.entry?.options.id)!;
+    assert.equal(form().autoGenerate, true);
     const bridge = await mount();
+    assert.equal(form().autoGenerate, false);
+    assert.ok(form().schema);
     const panel = panels.get(target.id);
     assert.ok(panel);
     const scope = { sessionId: root.id };
@@ -60,6 +89,17 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
     const submit = (action: string, sessionId = root.id, signal = new AbortController().signal) =>
       panel.actions[view.submit]({ sessionId }, { signal, value: { values: { [select.bind]: action } } });
     assert.equal(submit("/permission full"), undefined);
+    const menu = submit("menu");
+    assert.ok(menu);
+    assert.equal(await run(`/${menu.name} ${menu.args}`), await run("/dsmm brief"));
+    assert.equal(responses.length, 0);
+    remove();
+    const noAnswer = root.ctx.on("user-questions/request", async () => { throw new Error("private provider error"); }, { prepend: true });
+    const help = await run("/dsmm");
+    assert.match(help, /\/dsmm .*brief/);
+    assert.doesNotMatch(help, /private/);
+    assert.equal(await active(), true);
+    noAnswer();
     assert.equal(submit("enable", root.id, AbortSignal.abort()), undefined);
     assert.equal(panel.actions[view.submit]({}, { signal: new AbortController().signal, value: { values: { [select.bind]: "disable" } } }), undefined);
     for (const action of ["brief", "roles", "routing", "profiles", "agents", "disable", "enable"]) {
@@ -71,17 +111,46 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
       assert.equal(effect.args, action === "enable" ? undefined : action === "disable" ? "off" : action);
       await run(`/${effect.name}${effect.args ? ` ${effect.args}` : ""}`);
       if (action === "disable") {
-        assert.equal(JSON.parse(await run("/dsmm-status json")).mode.active, false);
-        assert.equal(JSON.parse(await run("/dsmm-status json", other.id)).mode.active, true);
+        assert.equal(await active(), false);
+        assert.equal(await active(other.id), true);
       }
     }
-    assert.equal(JSON.parse(await run("/dsmm-status json")).mode.active, true);
+    assert.equal(await active(), true);
     assert.equal(f.adapter.calls.length, 0);
     await bridge.dispose();
     assert.equal(panels.size, 0);
+    assert.equal(form().autoGenerate, true);
     await run("/dsmm-status brief");
     await mount();
+    assert.equal(form().autoGenerate, false);
     assert.notEqual(panels.get(target.id), panel);
+  } finally { await f.dispose(); }
+});
+
+test("menu keeps an existing /dsmm mode alias and rejects a late choice after a mode change", { timeout: 20000 }, async () => {
+  const f = await nativeRoutingFixture({ modeName: "dsmm", locale: "en" }, { controller: true });
+  try {
+    const root = await f.create({ agentPreset: "standard" });
+    const run = async (line: string) => {
+      const response = await f.ctx.typertGateway.invoke({ namespace: "commands", method: "execute",
+        args: { agentId: root.id, line, submittedAttachments: [] }, peer: f.ctx.connection.browserPeer }) as { result: { kind: string; text: string } };
+      return response.result;
+    };
+    assert.equal((await run("/dsmm")).kind, "success");
+    const prompted = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+    root.ctx.on("user-questions/request", async request => {
+      prompted.resolve();
+      await answer.promise;
+      return { answers: [{ id: request.questions[0].id, selected: ["Disable Deepwork"] }] };
+    }, { prepend: true });
+    const pending = run("/dsmm-status menu");
+    await prompted.promise;
+    assert.equal((await run("/dsmm off")).kind, "success");
+    assert.equal((await run("/dsmm")).kind, "success");
+    answer.resolve();
+    assert.equal((await pending).kind, "error");
+    assert.equal(JSON.parse((await run("/dsmm-status json")).text).mode.active, true);
+    assert.equal(f.adapter.calls.length, 0);
   } finally { await f.dispose(); }
 });
 
@@ -90,6 +159,16 @@ test("native settings gateway saves a sparse override; the next session records 
   try {
     mkdirSync(f.home, { recursive: true });
     await f.ctx.plugin(SettingsController).await();
+    f.ctx.provide("webServer", { host: "127.0.0.1" });
+    const deployment = (method: string, args: Record<string, unknown>) => f.ctx.typertGateway.invoke({
+      namespace: "dsmmConfig", method, args, peer: f.ctx.connection.browserPeer
+    });
+    const inspectLayers = async () => await deployment("describeSettings", {}) as {
+      globalRevision: string; global: { locale?: string }; desired: { locale?: string }; sources: Record<string, string>;
+    };
+    const base = await inspectLayers();
+    await deployment("save", { request: { expectedRevision: base.globalRevision, edits: [{ op: "set", path: ["locale"], value: "en" }] } });
+    assert.equal((await inspectLayers()).sources.locale, "global");
     const rpc = (method: string, args: Record<string, unknown>) => f.ctx.typertGateway.invoke({
       namespace: "settings", method, args, peer: f.ctx.connection.browserPeer
     });
@@ -103,6 +182,9 @@ test("native settings gateway saves a sparse override; the next session records 
     await rpc("mutate", { ns, expectedRevision: revision, ops: [{ op: "set", path: ["locale"], value: "zh-Hans" }] });
     const updated = await describe();
     assert.equal(updated.user?.locale, "zh-Hans");
+    const overridden = await inspectLayers();
+    assert.equal(overridden.sources.locale, "profile");
+    assert.equal(overridden.global.locale, "en");
     const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const callId = ToolCallId("go-category");
     const batch = await agent.ctx.tools.execute({ agent, signal: new AbortController().signal, log: { turn: 1, step: 1 },
@@ -114,9 +196,16 @@ test("native settings gateway saves a sparse override; the next session records 
     assert.ok(event && event.type === "tool/result");
     const { meta } = JSON.parse(JSON.stringify(event.data));
     assert.equal(meta.role, "dsmm-quick");
-    assert.equal(meta["dsh-go/view"].type, "stack");
-    assert.ok(/\p{Script=Han}/u.test(JSON.stringify(meta["dsh-go/view"])));
+    const card = meta["dsh-go/view"];
+    assert.equal(card.title, "dsmm-quick · Inspect the session");
+    assert.equal(card.type, "collapsible");
+    assert.equal(card.expanded, false);
+    assert.ok(/\p{Script=Han}/u.test(JSON.stringify(card.children)));
     await rpc("mutate", { ns, expectedRevision: updated.revision, ops: [{ op: "unset", path: ["locale"] }] });
     assert.equal((await describe()).user?.locale, undefined);
+    const inherited = await inspectLayers();
+    assert.equal(inherited.desired.locale, "en");
+    assert.equal(inherited.sources.locale, "global");
+    assert.equal(inherited.globalRevision, overridden.globalRevision);
   } finally { await f.dispose(); }
 });
