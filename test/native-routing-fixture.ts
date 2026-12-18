@@ -58,6 +58,14 @@ if (process.env.DSMM_TEST_DSH_ENTRY !== undefined) {
   after(() => hook.deregister());
 }
 
+export function counterTools(names: readonly string[], calls: string[]): ToolDefinition[] {
+  return names.map(name => ({
+    name, description: "Counter-only plugin", parameters: {},
+    output: { schema: { type: "string" }, render: () => [] },
+    async execute() { calls.push(name); return name; }
+  }));
+}
+
 /** Execute one real Host call; conditional tools require the current step's declarations. */
 export async function executeFixtureTool(tools: Pick<ToolRuntime, "execute">,
   input: Pick<ToolExecutionInput, "agent" | "name" | "callId" | "arguments" | "signal" | "toolStep">): Promise<ToolExecutionResult> {

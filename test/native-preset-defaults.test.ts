@@ -16,7 +16,7 @@ import { DSMM_ROLES, rolePluginRows, renderAgentCordis } from "../lib/roles.js";
 import { buildRoleIdentity } from "../src/prompt-content.js";
 import { registerRoleHarnessIdentity } from "../src/role-identity.js";
 import { agentScopeService } from "../src/native-scope.js";
-import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { counterTools, executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 test("native entry-list YAML parses nested role groups and agrees with the installed SDK's exported standard defaults", async () => {
   const sdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? import.meta.url);
@@ -41,6 +41,43 @@ test("native entry-list YAML parses nested role groups and agrees with the insta
   const planning = rows.find((row) => row.id === "planning")!;
   assert.ok(Array.isArray(planning.config));
   assert.ok(planning.config[0].config && !Array.isArray(planning.config[0].config));
+});
+
+test("built-in Chat native allow filters plugin calls and model guidance without affecting standard", async t => {
+  const sdk = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? import.meta.url);
+  const version = sdk("@deepseek-ai/dsh-web-app/package.json").version;
+  if (["0.3.0-rc.1", "0.3.0-rc.2"].includes(version)) return t.skip("Chat tool filtering requires DSH 0.3.0-rc.3 or later");
+  const include = await nativeFixturePlugin("@deepseek-ai/cordis-plugin-include", "@deepseek-ai/dsh-agent-preset-registry");
+  const chat = include.parseEntryYaml(readFileSync(sdk.resolve("@deepseek-ai/dsh-web-app/presets/chat.patch.yml"), "utf8"))[0].insert[0].config;
+  const plugins = ["team_task_list", "cua_run_code"];
+  const calls: string[] = [];
+  const f = await nativeRoutingFixture({}, {
+    fixtureTools: counterTools(plugins, calls),
+    async beforeDsmm(ctx) {
+      ctx.provide("agentTeams", { isEnabled: () => true });
+      ctx.provide("web", { searchReady: async () => true, fetchReady: async () => true });
+      await ctx.agentPresets.register({ id: chat.id, name: "Chat", description: "Native Chat tools",
+        plugins: chat.plugins.filter((row: { id: string }) => row.id === "tool-registry-native" || row.id === "tool-web") });
+    }
+  });
+  try {
+    const ordinary = await f.create({ agentPreset: "standard" });
+    const agent = await f.create({ agentPreset: "chat" });
+    const invoke = (caller: Agent, name: string) => executeFixtureTool(caller.ctx.tools, {
+      agent: caller, name, arguments: {}, callId: ToolCallId(`${caller.id}-${name}`), signal: new AbortController().signal
+    });
+    for (const name of plugins) {
+      assert.equal((await invoke(ordinary, name)).isError, false);
+      assert.equal((await invoke(agent, name)).isError, true);
+    }
+    assert.deepEqual(calls, plugins);
+    await runFixtureTurn(ordinary);
+    await runFixtureTurn(agent);
+    const [standardRequest, chatRequest] = f.adapter.calls;
+    assert.match(JSON.stringify(standardRequest.messages), /<dsmm-native-teams>/);
+    assert.deepEqual(chatRequest.tools?.map(tool => tool.name).sort(), ["web_fetch", "web_search"]);
+    assert.doesNotMatch(JSON.stringify(chatRequest.messages), /<dsmm-native-teams>|team_task_list|cua_run_code|<dsmm-admitted-delegation>/);
+  } finally { await f.dispose(); }
 });
 
 interface NativeCommands {

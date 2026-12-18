@@ -71,6 +71,8 @@ On DSH `0.3.0-rc.1`, Windows `workspace-write` with the `windows-acl` backend ca
 | Write inside the test workspace | Allowed | Allowed | Allowed |
 | Write to a sibling outside the workspace | Allowed | Denied | Denied |
 
+On DSH `0.3.0-rc.4`, Git `ls-remote` with Schannel still exits 128 with `SEC_E_NO_CREDENTIALS` in both PowerShell paths. Both allow workspace writes and deny writes to a sibling directory.
+
 Both sandbox paths reported partial enforcement. The matching failures isolate the issue to the sandbox and Schannel interaction. They do not identify a missing certificate, a specific token restriction or a DSMM policy decision.
 
 An explicit per-command workaround, where the installed Git supports OpenSSL and its certificate trust configuration is suitable, is:

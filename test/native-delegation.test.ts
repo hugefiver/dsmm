@@ -9,7 +9,7 @@ import type { ToolRestriction } from "@deepseek-ai/dsh-tools";
 import fs, { mkdirSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
-import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { counterTools, executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import type { DshAgent as PackageDshAgent, DshContext } from "../lib/dsh-types.js";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import { DsmmRolePolicy } from "../lib/role-policy.js";
@@ -187,6 +187,36 @@ test("native identity fences research, bounded builder and local coordinators ac
     const forged = { ...parent, id: parent.id } as Agent;
     await assert.rejects(f.subagents.startActivation({ provider: "dsmm-role-planner", label: "Forged parent", delivery: "caller",
       parent: forged, prompt: [], signal: new AbortController().signal }));
+  } finally { await f.dispose(); }
+});
+
+test("Host CUA tools follow ordinary root permissions and cannot execute for read-only children", async () => {
+  const names = ["cua", "cua_run_code"];
+  const calls: string[] = [];
+  const f = await nativeRoutingFixture({}, { fixtureTools: counterTools(names, calls) });
+  try {
+    const root = await f.create({ agentPreset: "standard" });
+    const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
+    let sequence = 0;
+    const invoke = (agent: Agent, name: string) => executeFixtureTool(agent.ctx.tools, {
+      agent, name, arguments: {}, callId: ToolCallId(`desktop-${++sequence}`), signal: new AbortController().signal
+    });
+    for (const name of names) {
+      assert.ok(parent.ctx.tools.get(name, parent));
+      assert.equal((await invoke(root, name)).isError, false);
+    }
+    const restore = getTraceable(root.ctx, root.ctx.tools).restrict({ deny: names });
+    try {
+      for (const name of names) assert.equal((await invoke(root, name)).isError, true);
+    } finally { restore(); }
+    for (const role of ["dsmm-reviewer", "dsmm-planner"] as const) {
+      const child = await f.createAuxiliary(role, undefined, "one-shot", parent);
+      try {
+        assert.equal(f.ctx.dsmmNativeAdmission.policy.identity(child).readOnly, true);
+        for (const name of names) assert.equal((await invoke(child, name)).isError, true, `${role}: ${name}`);
+      } finally { await f.releaseAuxiliary(child); }
+    }
+    assert.deepEqual(calls, names);
   } finally { await f.dispose(); }
 });
 

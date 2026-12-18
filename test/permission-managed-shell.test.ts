@@ -101,16 +101,22 @@ test("default/off/unknown native once and configured allow use original body wit
     assert.ok(f.ctx.tools instanceof ToolRuntime);
   } finally { await f.dispose(); }
 });
-test("native bash registration retains its own dialect/tool match and original Config/body surface", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("allow")] } } });
-  try {
-    await f.mountManagedShell("bash");
-    const call = () => f.execute(command, {}, undefined, ToolCallId(randomUUID()), f.root, "bash");
-    assert.equal((await call()).isError, false); assert.equal(f.nativeAnswers(), 0); assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "workspace-write");
-    await f.update({ nativeCommands: { enabled: true, entries: [commandEntry("ask", "bash")] } });
-    assert.equal((await call()).isError, false); assert.equal(f.nativeAnswers(), 1); assert.equal((f.specs.at(-1)!.sandboxPolicy as { mode: string }).mode, "danger-full-access");
-    f.setOutcome("rejected"); assert.equal((await call()).isError, true); assert.equal(f.starts(), 2);
-  } finally { await f.dispose(); }
+test("native bash registration retains its own dialect/tool match and original Config/body surface", async t => {
+  for (const description of ["Run one owned fixture command", undefined]) await t.test(description ? "with description" : "without description", async () => {
+    const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("allow")] } } });
+    try {
+      await f.mountManagedShell("bash");
+      const call = () => f.execute(command, { description }, undefined, undefined, f.root, "bash");
+      const initial = await call();
+      assert.equal(initial.isError, false, JSON.stringify(initial)); assert.equal(f.nativeAnswers(), 0);
+      assert.equal((f.specs[0].sandboxPolicy as { mode: string }).mode, "workspace-write");
+      await f.update({ nativeCommands: { enabled: true, entries: [commandEntry("ask", "bash")] } });
+      assert.equal((await call()).isError, false); assert.equal(f.nativeAnswers(), 1);
+      assert.equal((f.specs[1].sandboxPolicy as { mode: string }).mode, "danger-full-access");
+      assert.deepEqual(f.specs.map(spec => spec.command), [command, command]);
+      f.setOutcome("rejected"); assert.equal((await call()).isError, true); assert.equal(f.nativeAnswers(), 2); assert.equal(f.starts(), 2);
+    } finally { await f.dispose(); }
+  });
 });
 test("native widening remains once-per-call after command rule memory and preserves independent asks", async () => {
   const f = await permissionFixture(2000, { settings: { nativeCommands: { enabled: true, entries: [commandEntry("ask")] } } });

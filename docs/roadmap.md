@@ -2,9 +2,9 @@
 
 ## Version policy
 
-**Current Host acceptance target and development SDK: DSH `0.3.0-rc.2`.** The TUI adaptation target is `@deepseek-harness-tui/dsh-tui` `0.21.3`, whose DSH peer ranges include RC2. The [declared Host range](compatibility.md) keeps `0.3.0-rc.1` as the minimum. Run the older-Host compatibility regression once per target change; subsequent acceptance uses the current target. Where behavior differs, use the current target's contract.
+**Desktop/Web acceptance target and development SDK: DSH `0.3.0-rc.4`.** RC1, RC2 and RC3 remain compatible; the [declared Host range](compatibility.md) keeps `0.3.0-rc.1` as the minimum. Run the older-Host compatibility regression once per Desktop/Web target change. For other changes, use the current target for affected Desktop/Web checks.
 
-Track the upstream npm `latest` tags for [`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh) and [`@deepseek-harness-tui/dsh-tui`](https://www.npmjs.com/package/@deepseek-harness-tui/dsh-tui). Move the adaptation target only after the exact candidate pair meets the TUI peer requirement and passes integration testing together. An upstream release or `latest` tag is not evidence of DSMM support. DSMM does not update anyone's installed Host or TUI.
+**TUI acceptance baseline: `@deepseek-harness-tui/dsh-tui` `0.21.3` with DSH `0.3.0-rc.2`.** The [upstream tracking check](testing.md#tui-and-host-tracking) selects a candidate for the latest TUI. Change the TUI baseline only after the exact pair satisfies the TUI's DSH peer ranges and passes integration testing. This promotion is separate from Desktop/Web target changes. DSMM does not update anyone's installed Host or TUI.
 
 The native reader and validated continuation paths determine historical-session support. DSMM does not rewrite historical sessions or migrate Host storage.
 

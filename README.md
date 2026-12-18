@@ -4,9 +4,9 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 
 比如，让 Planner 拆解任务、Coding 写代码、Reviewer 检查结果，再由 Orchestrator 协调。各个角色可以用不同的模型，不必共用一套配置。
 
-`@dsmm/dsmm@0.4.3` 要求 DSH 正式版 `>=0.3.0`，也接受 `0.3.0-rc.1` 和 `0.3.0-rc.2`。安装前请确认客户端版本。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
+安装 `@dsmm/dsmm@0.4.4` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`，DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.3` 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
 
-DSH 的最低兼容版本为 `0.3.0-rc.1`（`engines.dsh: >=0.3.0-rc.1`）。开发 SDK 和宿主验收使用 `0.3.0-rc.2`，RC1 只在切换基准时做一次兼容回归。使用 PTC 且需要向子代理传递原生工具权限的部署，请参阅[可选 PTC 接入说明](docs/compatibility.md#ptc-delegation)。
+使用 PTC 且需要向子代理传递原生工具权限的部署，请参阅[可选 PTC 接入说明](docs/compatibility.md#ptc-delegation)。
 
 历史会话仅保守支持已有的原生读取和已验证的受限恢复路径，不承诺补齐旧版本行为或自动迁移。继续执行须满足当前身份与权限检查，历史批准不会恢复为当前授权。
 
@@ -22,7 +22,7 @@ DSH 的最低兼容版本为 `0.3.0-rc.1`（`engines.dsh: >=0.3.0-rc.1`）。开
 ### 初次安装
 
 1. 打开 DeepSeek Harness Desktop，进入 **插件（Plugins）** 页面。
-2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.3` 并确认。
+2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.4` 并确认。
 3. 安装完成后，检查插件是否处于启用状态。如果界面提示需要重启，请按提示重启客户端。
 
 Desktop 的插件由客户端自己管理。全局 npm 安装和独立 npm 版 `dsh` 命令不能替代这一步。
@@ -34,7 +34,7 @@ DSH Desktop 当前不支持在界面中用同名版本原位覆盖更新插件�
 1. 保存好正在进行的任务，**正常退出并完全关闭 DSH Desktop**。
 2. 使用 Desktop 安装自带的命令行工具更新配置。以下示例适用于 Windows 默认安装路径（`%LOCALAPPDATA%\Programs\DeepSeek Harness\`）：
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.3 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
+   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.4 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
    ```
    *若安装在自定义路径，请替换为对应的实际位置；非 Windows 系统请参考 Desktop 自身菜单或官方指引，不要混用非 Desktop 的独立 CLI 命令。*
 3. 重新打开 DSH Desktop 即可加载新版本。
@@ -100,7 +100,7 @@ DSMM 包含两处相互独立的配置区域：
 
 ### 在 dsh-TUI 中使用
 
-当前终端适配基准是 `@deepseek-harness-tui/dsh-tui` `0.21.3` 搭配 DSH `0.3.0-rc.2`。终端适配提供 `/dsmm` 操作菜单、简单设置和已保存方案的选择，不另做复杂配置编辑器。DSMM 必须加载在 TUI 实际使用的 profile 中，Desktop 中已安装的插件不会自动共用。
+终端使用独立的适配基准：`@deepseek-harness-tui/dsh-tui` `0.21.3` 搭配 DSH `0.3.0-rc.2`。终端适配提供 `/dsmm` 操作菜单、简单设置和已保存方案的选择，不另做复杂配置编辑器。DSMM 必须加载在 TUI 实际使用的 profile 中，Desktop 中已安装的插件不会自动共用。
 
 在 `/dsmm profiles` 中应用方案默认保留当前主模型。要一起切换，请选择使用方案模型；之后仍可用 `/model` 改选。若希望新根会话从角色配置的主模型启动，可将部署的 `rootModelPolicy` 设为 `configured`。具体版本要求、配置范围和联调限制见 [TUI 使用说明](docs/tui.md)。
 
