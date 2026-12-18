@@ -1,6 +1,7 @@
 import { symbols } from "@deepseek-ai/cordis";
 import type { DshAgentsRegistry, DshCommandInvocation, DshCommandsRegistry, DshContext } from "./dsh-types.js";
 import { createDeepworkCommandDefinition, createDsmmStatusCommandDefinition } from "./commands.js";
+import type { SessionStatusServices } from "./session-status.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import { DSMM_LOCALES } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
@@ -16,6 +17,7 @@ export interface DsmmTuiAdapterOptions {
   getSettings: DsmmSettingsGetter;
   profiles: DsmmProfileRuntime;
   subagentRouting?: DsmmSubagentRoutingRuntime;
+  status?: SessionStatusServices;
   deployment: DsmmDeploymentConfig;
   clock?: DsmmTuiClock;
 }
@@ -27,6 +29,7 @@ export interface DsmmTuiClock {
 
 export interface DsmmTuiAdapterHandle {
   readonly managed: boolean;
+  readonly rawCommandsRegistered: boolean;
   settled(): Promise<void>;
   dispose(): void;
 }
@@ -114,6 +117,7 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
   private warned = new Set<string>();
 
   get managed(): boolean { return this.stickyManaged; }
+  get rawCommandsRegistered(): boolean { return this.raw !== undefined; }
 
   constructor(private readonly ctx: DshContext, private readonly options: DsmmTuiAdapterOptions) {
     const remove = ctx.on?.("internal/service", (name: string) => {
@@ -204,7 +208,7 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
     this.disposeRaw();
     const disposers: (() => void)[] = [];
     try {
-      disposers.push(requireDisposer(commands.register(createDsmmStatusCommandDefinition(this.options.controller, this.options.getSettings))));
+      disposers.push(requireDisposer(commands.register(createDsmmStatusCommandDefinition(this.options.controller, this.options.getSettings, this.options.status))));
       if (this.options.getSettings().modules.deepwork.enabled) {
         disposers.push(requireDisposer(commands.register(createDeepworkCommandDefinition(this.options.controller, this.options.getSettings))));
       }

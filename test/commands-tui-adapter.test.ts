@@ -21,6 +21,7 @@ import { SubagentRoutingProfileStore } from "../lib/subagent-routing-store.js";
 import { resolveConfig } from "../lib/settings.js";
 import type { DsmmDeploymentConfig, GlobalConfigSaveRequest, GlobalConfigSnapshot } from "../lib/deployment-config.js";
 import type { DsmmCommandDefinition } from "../lib/commands.js";
+import { DsmmRolePolicy } from "../lib/role-policy.js";
 
 class FakeCommands implements DshCommandsRegistry {
   readonly definitions = new Map<string, DsmmCommandDefinition>();
@@ -193,11 +194,13 @@ test("late TUI ownership disposes raw commands and never restores them after ser
   const adapter = registerDsmmTuiAdapter(f.ctx, { controller: f.controller, getSettings: f.getSettings, profiles: f.profiles, deployment: f.deployment });
   await adapter.settled();
   assert.deepEqual([...f.commands.definitions.keys()].sort(), ["deepwork", "dsmm-status"]);
+  assert.equal(adapter.rawCommandsRegistered, true);
 
   const first = new FakeHost("generation-1");
   f.services.set("tuiPluginHost", first); f.emit("tuiPluginHost");
   await adapter.settled();
   assert.equal(adapter.managed, true);
+  assert.equal(adapter.rawCommandsRegistered, false);
   assert.equal(f.commands.definitions.size, 0);
   assert.deepEqual([...first.definitions.keys()].sort(), Object.values(DSMM_TUI_CONTRIBUTIONS).sort());
   assert.deepEqual([...first.definitions.values()].map(definition => definition.name), ["dsmm"]);
@@ -227,6 +230,67 @@ test("Desktop keeps the default commands and configured modeName without TUI own
     adapter.dispose();
     assert.equal(f.commands.definitions.size, 0);
   }
+});
+
+test("raw session queries use captured settings and discard cancelled or replaced admissions", async t => {
+  const f = fixture(undefined, resolveConfig({ locale: "zh-Hans", lsp: { env: { PRIVATE_KEY: "private-value" } } }));
+  const session = createSession(SessionId("status-root"));
+  const agent: DshAgent = { id: session.id, session, options: { provider: "fixture", model: "selected" } };
+  f.services.set("agents", { get: () => agent, list: () => [agent] });
+  let admission = { ...f.admission, profile: { id: "focus", revision: "private-revision" } };
+  let reads = 0;
+  let pending = gate();
+  const adapter = registerDsmmTuiAdapter(f.ctx, { ...f, status: {
+    assert(target) { assert.equal(target, agent); reads++; return admission; },
+    policy: new DsmmRolePolicy(f.ctx, f.getSettings, f.controller),
+    subagentRouting: { sessionState() { throw new Error("private-routing-error"); } },
+    profiles: { async describe() {
+      await pending.promise;
+      return { selectedId: null, appliedRevision: null, selectionRevision: "private-selection", profiles: [
+        { id: "alternative", revision: "private-revision", label: "private-label" },
+        { id: "private-invalid", revision: null },
+        ...Array.from({ length: 80 }, (_, index) => ({ id: `item-${index}`, revision: "valid" }))
+      ] };
+    } }
+  } });
+  t.after(() => adapter.dispose());
+  await adapter.settled();
+  const command = f.commands.definitions.get("dsmm-status")!;
+  const query = (rawInput: string, signal?: AbortSignal) => command.handler({ rawInput, agent, signal });
+  for (const input of ["agents another-id", "Brief", "routing set", "profiles select", "roles\nextra", "json extra"]) {
+    assert.equal((await query(input)).kind, "error");
+  }
+  assert.equal((await query("profiles", AbortSignal.abort())).kind, "error");
+  assert.equal(reads, 0);
+  const brief = await query(" brief ");
+  assert.equal(brief.kind, "success");
+  assert.match(brief.text!, /focus/);
+  assert.match(brief.text!, /fixture\/selected/);
+  assert.match(brief.text!, /\p{Script=Han}/u);
+  assert.doesNotMatch(brief.text!, /private|PRIVATE_KEY/);
+  const routing = await query("routing");
+  assert.equal(routing.kind, "error");
+  assert.doesNotMatch(routing.text!, /private/);
+  for (const action of ["replace", "abort", "read"]) {
+    pending = gate();
+    const cancellation = new AbortController();
+    const result = query("profiles", cancellation.signal);
+    if (action === "replace") admission = { ...admission };
+    if (action === "abort") cancellation.abort();
+    pending.release();
+    const response = await result;
+    assert.doesNotMatch(response.text!, /private|item-79/);
+    if (action === "read") {
+      assert.equal(response.kind, "success");
+      assert.match(response.text!, /focus/);
+      assert.match(response.text!, /alternative/);
+    } else {
+      assert.equal(response.kind, "error");
+      assert.doesNotMatch(response.text!, /focus|alternative/);
+    }
+  }
+  assert.deepEqual(session.snapshotEvents(), []);
+  assert.equal(f.globalSave(), undefined);
 });
 
 test("single managed command dispatches status and structured status without dialogs or writes", async t => {

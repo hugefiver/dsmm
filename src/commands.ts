@@ -4,8 +4,11 @@ import { DSMM_STATUS_COMMAND } from "./settings.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import { createDsmmStatusSnapshot, formatDsmmStatus } from "./status.js";
+import { querySessionStatus, type SessionStatusServices } from "./session-status.js";
 
 export { DSMM_STATUS_COMMAND };
+export const DSMM_STATUS_VIEWS = ["brief", "roles", "routing", "profiles", "agents"] as const;
+const statusHint = `[json|${DSMM_STATUS_VIEWS.join("|")}]`;
 
 export interface DeepworkCommandInput {
   action: "on" | "off";
@@ -78,13 +81,20 @@ export function createDeepworkCommandDefinition(
 
 export function createDsmmStatusCommandDefinition(
   controller: DeepworkModeController,
-  getSettings: DsmmSettingsGetter
+  getSettings: DsmmSettingsGetter,
+  services?: SessionStatusServices
 ): DsmmCommandDefinition {
   return {
     name: DSMM_STATUS_COMMAND,
     description: "Show Deepwork status",
-    input: { hint: "[json]" },
-    handler: invocation => handleDsmmStatusCommand(controller, getSettings, invocation)
+    input: { hint: services ? statusHint : "[json]" },
+    handler(invocation) {
+      const input = invocation.rawInput.trim();
+      if (!services || input === "" || input === "json") return handleDsmmStatusCommand(controller, getSettings, invocation);
+      const view = DSMM_STATUS_VIEWS.find(name => name === input);
+      return view === undefined ? { kind: "error", text: `Usage: /${DSMM_STATUS_COMMAND} ${statusHint}` }
+        : querySessionStatus(view, invocation, controller, services);
+    }
   };
 }
 
@@ -104,8 +114,9 @@ export function registerDeepworkCommand(
 export function registerDsmmStatusCommand(
   readyCtx: DshContext,
   controller: DeepworkModeController,
-  getSettings: DsmmSettingsGetter
+  getSettings: DsmmSettingsGetter,
+  services?: SessionStatusServices
 ): () => void {
   const commands = readyCtx.get?.<DshCommandsRegistry>("commands") ?? readyCtx.commands;
-  return commands === undefined ? () => {} : commandDisposer(commands.register(createDsmmStatusCommandDefinition(controller, getSettings)));
+  return commands === undefined ? () => {} : commandDisposer(commands.register(createDsmmStatusCommandDefinition(controller, getSettings, services)));
 }

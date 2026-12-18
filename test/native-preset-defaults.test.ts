@@ -101,6 +101,45 @@ declare module "@deepseek-ai/cordis" {
   }
 }
 
+test("native status commands project only this root's callable targets, routing and direct catalog", async () => {
+  const f = await nativeRoutingFixture({ locale: "en", roles: { "dsmm-quick": true },
+    subagents: { nativeModelRouting: { enabled: false } },
+    roleRouting: {
+      "dsmm-orchestrator": { primary: { provider: "fixture", model: "configured-only" } },
+      "dsmm-quick": { levels: { high: { reasoningEffort: "high" } } }
+    }
+  });
+  try {
+    const commands = f.ctx.get("commands") as NativeCommands;
+    const root = await f.create({ agentPreset: "dsmm-orchestrator" });
+    const other = await f.create({ agentPreset: "standard" });
+    const query = async (agent: Agent, view: string) => {
+      const response = await commands.execute(agent, `/dsmm-status ${view}`, [], new AbortController().signal);
+      assert.equal(response?.result.kind, "success", view);
+      return response!.result.text!;
+    };
+    assert.match(await query(root, "brief"), /dsmm-orchestrator/);
+    const roles = await query(root, "roles");
+    assert.match(roles, /dsmm_category.*dsmm-quick \(normal, high\)/);
+    assert.doesNotMatch(roles, /dsmm-orchestrator/);
+    assert.doesNotMatch(await query(other, "roles"), /dsmm-quick/);
+    const runtime = f.ctx.dsmmSubagentRoutingRuntime;
+    await runtime.updateSession(root, { sessionId: root.id, enabled: true }, f.ctx.dsmmNativeAdmission.assert(root).settings);
+    const routing = await query(root, "routing");
+    assert.equal(routing.split("configured-only").length, 2, "configuration is not an observed request");
+    assert.match(routing, /: on\b/);
+    assert.match(await query(other, "routing"), /: off\b/);
+    assert.match(await query(root, "profiles"), /global-default/);
+    assert.match(await query(root, "agents"), /: 0\b/);
+    assert.equal(f.adapter.calls.length, 0);
+    const child = await f.createAuxiliary("dsmm-quick", undefined, "continuable", root);
+    try {
+      assert.ok((await query(root, "agents")).includes(child.id));
+      assert.ok(!(await query(other, "agents")).includes(child.id));
+    } finally { await f.releaseAuxiliary(child); }
+  } finally { await f.dispose(); }
+});
+
 test("first real DW compositions expose scoped native compact/plan/interaction without automatic model calls; children keep their own ceilings (planner read-only, quick native write)", async () => {
   const f = await nativeRoutingFixture({ roles: { "dsmm-planner": true, "dsmm-quick": true } }, { nativePresets: true, nativeFs: true, nativeJobs: true, async beforeDsmm(ctx) {
     const denied = async (): Promise<never> => { throw new Error("fixture forbids external web/shell/subprocess work"); };

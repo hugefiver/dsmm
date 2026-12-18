@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout } from "node:timers/promises";
-import type { Context } from "@deepseek-ai/cordis";
+import { Context } from "@deepseek-ai/cordis";
 import type { DsmmNativeConfig } from "../src/settings.ts";
 import type { DsmmPermissionController } from "../src/permission-controller.ts";
 
@@ -42,7 +42,8 @@ export async function mountPermissionHostCore(ctx: Context,
     }
   } };
   const profile = ctx.get("profileContext")!;
-  const include = await mountRootInclude(ctx, join(profile.dir, "cordis.json"), readProfilePatches("dsh", profile));
+  // ConfigEditor reconciles patches against the root, not the extended plugin scope.
+  const include = await mountRootInclude(ctx[Context.root], join(profile.dir, "cordis.json"), readProfilePatches("dsh", profile));
   assert.ok(include);
   await ctx.loader.await();
   const entry = ctx.loader.resolve("include:permission-core");

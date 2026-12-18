@@ -3,6 +3,7 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type {} from "@deepseek-ai/dsh-api-gateway";
 import type { DshAgent, DshContext } from "./dsh-types.js";
 import { registerDsmmTuiAdapter } from "./tui-adapter.js";
+import { registerDshGoMenu } from "./dsh-go.js";
 import { hasShellGuardConstraint, registerSafetyGuards } from "./guards.js";
 import { registerDeepworkPrompt } from "./mode.js";
 import { registerAgentSkills } from "./preset-skills.js";
@@ -190,7 +191,9 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
       registerHeadlessRoleTools(scope, controller, candidate, policy, nativeAdmission, agent as DshAgent);
     }
   });
-  registerDsmmTuiAdapter(ctx, { controller, getSettings, profiles, subagentRouting, deployment });
+  const commandsAdapter = registerDsmmTuiAdapter(ctx, { controller, getSettings, profiles, subagentRouting, deployment,
+    status: { assert, policy, profiles, subagentRouting } });
+  registerDshGoMenu(ctx, commandsAdapter, startup.settings);
   ctx.inject(["typert"], scope => {
     registerConfigRpc(scope, deployment, startup.settings, () => profiles, startup.sources, mountedPermission);
     new DsmmProfilesHost(scope, profiles);

@@ -443,6 +443,19 @@
     "typescript": "^6.0.3",
     "zustand": "4.4.7"
   },
+  "dshGo": {
+    "v": 1,
+    "title": "DSMM",
+    "icon": "workflow",
+    "contributes": {
+      "session.actions": [
+        { "id": "dsmm-menu", "label": { "zh": "会话操作", "en": "Session" }, "icon": "menu", "effect": { "type": "open", "page": "panel:dsmm-session" } }
+      ],
+      "panels": [
+        { "id": "dsmm-session", "title": "DSMM", "placement": ["chat.panel"], "presentation": "sheet" }
+      ]
+    }
+  },
   "dsh": {
     "client": {
       "platform": "web",
