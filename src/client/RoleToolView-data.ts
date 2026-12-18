@@ -45,6 +45,11 @@ export function preparingRoleTool(toolName: string, args: ToolArgs) {
 export function actualRoleTool(toolName: string, meta: unknown, failed: boolean): DsmmInvocationView | undefined {
   if (failed) return undefined;
   try {
+    if (meta !== null && typeof meta === "object" && !Array.isArray(meta) && Object.hasOwn(meta, "dsh-go/view")) {
+      const fields = Object.getOwnPropertyDescriptors(meta);
+      delete fields["dsh-go/view"];
+      meta = Object.create(Object.getPrototypeOf(meta), fields);
+    }
     const value = parseDsmmInvocationView(meta);
     return (toolName === "dsmm_category" ? categories : roles).has(value.role) ? value : undefined;
   } catch { return undefined; }

@@ -187,6 +187,10 @@ test("role adapter preserves the native ToolCall owner through pending, result a
       banner: { js: 'window.__ModuleLoader__.load({id:"dsmm-test-arguments",factory:(require)=>{const module={exports:{}};const exports=module.exports;' }, footer: { js: 'return module.exports;}});' } });
     const meta = { role: "dsmm-reviewer", label: "real invocation", level: "high", routeSource: "primary", mode: "one-shot", childId: "review-child", route: { provider: "fixture", model: "model-a", reasoningEffort: "exact" } };
     assert.equal(data.actualRoleTool("dsmm_role", meta, false)?.role, "dsmm-reviewer");
+    const withCard = { ...meta, "dsh-go/view": { type: "stack", children: [{ type: "text", text: "review" }] } };
+    assert.deepEqual(data.actualRoleTool("dsmm_role", { ...meta, "dsh-go/view": 42 }, false), meta);
+    assert.equal(data.actualRoleTool("dsmm_role", { ...withCard, extra: true }, false), undefined);
+    assert.equal(data.actualRoleTool("dsmm_role", { "dsh-go/view": meta }, false), undefined);
     for (const invalid of [{ ...meta, label: "x".repeat(121) }, { invocation: meta }, { ...meta, level: "invalid" }, { ...meta, role: "dsmm-orchestrator" }]) assert.equal(data.actualRoleTool("dsmm_role", invalid, false), undefined);
     assert.equal(data.actualRoleTool("dsmm_role", meta, true), undefined);
     assert.equal(data.requestedRoleTool("dsmm_role", '{"role":"dsmm-oracle"').target, undefined);
@@ -414,7 +418,7 @@ test("role adapter preserves the native ToolCall owner through pending, result a
     const longOutput = `${"full-output ".repeat(6000)}end-of-complete-output`;
     await page.evaluate(({ value, longOutput }) => window.__roleTool.result(value, { content: [{ type: 'text', text: longOutput }] }), { value: meta, longOutput });
     assert.equal((await card.innerText()).includes("end-of-complete-output"), false);
-    await page.evaluate(value => window.__roleTool.result(value), meta);
+    await page.evaluate(value => window.__roleTool.result(value), withCard);
     await page.evaluate(() => window.__roleTool.replay());
     await page.locator('[data-chat-call-id="replayed-call"]').waitFor();
     assert.equal(await card.getAttribute("data-identity"), "actual");

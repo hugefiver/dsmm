@@ -12,6 +12,8 @@ import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { RoleCallObservation, RoleCallObservationFrame } from "../src/role-control-types.ts";
 import { RoleCallObservationController } from "../src/client/role-call-observations.ts";
 import { parseRoleCallObservationFrame } from "../lib/role-control-remote.js";
+import { parseDsmmInvocationView } from "../lib/profile-remote.js";
+import { actualRoleTool } from "../lib/client/RoleToolView-data.js";
 import { gate, nativeControlFixture, remoteErrorOf } from "./role-control-fixture.ts";
 import { executeFixtureTool } from "./native-routing-fixture.ts";
 
@@ -80,6 +82,16 @@ async function expectStreamEnd(iterator: AsyncIterator<RoleCallObservationFrame>
   assert.equal(next.done, true);
 }
 
+function cardText(meta: unknown) {
+  const card = (meta as { "dsh-go/view": { type: string; title: string; children: { type: string; text: string }[] } })["dsh-go/view"];
+  assert.equal(card.type, "stack");
+  assert.ok(card.children.every(child => child.type === "text"));
+  const json = JSON.stringify(card);
+  assert.ok(Buffer.byteLength(json) <= 8192);
+  assert.doesNotMatch(json, /Return a local answer|fixture complete|temperature|END|diagnostic/u);
+  return [card.title, ...card.children.map(child => child.text)].join("\n");
+}
+
 async function execute(root: Agent, callId: string, options: { background?: boolean; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
   return executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category", callId: ToolCallId(callId),
     arguments: { category: options.category ?? "dsmm-coding", description: callId, prompt: "Return a local answer",
@@ -129,7 +141,7 @@ test("real Gateway publishes this activation route before foreground result and 
 });
 
 test("real stream and success meta whitelist route fields while the observation codec rejects extras", { timeout: 20000 }, async () => {
-  const fixture = await nativeControlFixture({ roleRouting: { "dsmm-coding": { primary: {
+  const fixture = await nativeControlFixture({ locale: "zh-Hans", roleRouting: { "dsmm-coding": { primary: {
     provider: "fixture", model: "whitelist-model", reasoningEffort: "high", temperature: 0.3, stop: ["END"],
   } } } }), abort = new AbortController();
   try {
@@ -139,6 +151,11 @@ test("real stream and success meta whitelist route fields while the observation 
     const observed = await nextCall(iterator, call => call.callId === "whitelist-call" && call.actualRoute.status === "known");
     const result = await resultPromise;
     assert.equal(result.isError, false);
+    assert.deepEqual(result.content, [{ type: "text", text: "fixture complete" }]);
+    const text = cardText(result.meta);
+    for (const field of ["dsmm-coding", "normal", "whitelist-call", "前台", "settled", "completed", "primary", "初始模型：whitelist-model", "实际模型：whitelist-model · high"]) assert.ok(text.includes(field), text);
+    assert.deepEqual(actualRoleTool("dsmm_category", result.meta, false), (result.value as { invocation: object }).invocation);
+    assert.throws(() => parseDsmmInvocationView(result.meta), TypeError);
     assert.deepEqual(Object.keys(observed.initialRoute.status === "known" ? observed.initialRoute.route : {}).sort(), ["model", "provider", "reasoningEffort"]);
     assert.ok(Object.keys(observed.actualRoute.status === "known" ? observed.actualRoute.route : {}).every(key => ["model", "provider", "reasoningEffort"].includes(key)));
     const meta = result.meta as { route?: object; routeComparison?: { initialRoute: { status: string; route?: object }; liveRoute: { status: string; route?: object } } };
@@ -149,6 +166,33 @@ test("real stream and success meta whitelist route fields while the observation 
         provider: "fixture", model: "leak", reasoningEffort: "high", temperature: 0.7,
       } } } }), TypeError);
   } finally { abort.abort(); await fixture.dispose(); }
+});
+
+test("native role receipt distinguishes unobserved routes and bounds multibyte descriptions", { timeout: 20000 }, async () => {
+  const fixture = await nativeControlFixture({ locale: "en", subagents: { toolTopology: "parameterized" } }), held = gate();
+  fixture.adapter.beforeStream = () => held.promise;
+  try {
+    const root = await fixture.create(), description = "审查🔎".repeat(2000);
+    const args = { role: "dsmm-reviewer", description, prompt: "Return a local answer", run_in_background: true };
+    const result = await executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_role", callId: ToolCallId("go-receipt"),
+      arguments: args, signal: new AbortController().signal });
+    assert.equal(result.isError, false);
+    const text = cardText(result.meta);
+    assert.match(text, /Background accepted/u);
+    assert.match(text, /审查🔎/u);
+    assert.doesNotMatch(text, /completed|\uFFFD/u);
+    assert.equal((result.meta as { label: string }).label, description);
+    assert.match(result.content[0].type === "text" ? result.content[0].text : "", /^accepted subagent /u);
+    const { invocation } = result.value as { invocation: { routeComparison: object } };
+    const unknown = { ...invocation, routeComparison: { ...invocation.routeComparison, liveRoute: { status: "unknown", reason: "not-observed" } } };
+    const present = root.ctx.tools.get("dsmm_role", root)!.output.presentationMeta!;
+    const replay = present(args, { invocation: unknown });
+    assert.match(cardText(replay), /Observed model: Not observed$/u);
+    const oversized = { ...unknown, routeComparison: { ...unknown.routeComparison,
+      liveRoute: { status: "known", source: "own-native-request-header", route: { provider: "fixture", model: "模".repeat(3000) } } } };
+    assert.deepEqual(present(args, { invocation: oversized }), oversized);
+    assert.deepEqual(present(args, { invocation: { ...unknown, label: null } }), { ...unknown, label: null });
+  } finally { held.release(); await fixture.dispose(); }
 });
 
 test("logged foreground reuse replaces a settled call before the next result but overlapping reuse removes it", { timeout: 20000 }, async () => {
