@@ -161,8 +161,8 @@ test("real stream and success meta whitelist route fields while the observation 
     const { original, label, details } = goCard(result.meta);
     const invocation = parseDsmmInvocationView(original);
     assert.deepEqual(original, (result.value as { invocation: object }).invocation);
-    assert.ok(label.includes(invocation.role) && label.includes("已完成"));
-    for (const field of [invocation.label, invocation.level, invocation.routeSource, "whitelist-model", "high"]) assert.ok(details.includes(field), details);
+    assert.equal(label, "Coding: whitelist-call");
+    for (const field of [invocation.level, "主配置", "whitelist-model", "high"]) assert.ok(details.includes(field), details);
     assert.equal(invocation.delivery, "caller");
     assert.equal(invocation.phase, "settled");
     assert.equal(invocation.stopReason, "completed");
@@ -199,9 +199,9 @@ test("native background role receipt logs the original invocation and full descr
     const { invocation } = result.value as { invocation: { label: string; delivery: string; stopReason?: string; routeComparison: object } };
     const { original, label, details } = goCard(logged.data.meta);
     assert.deepEqual(original, invocation);
-    assert.match(label, /dsmm-reviewer.*accepted/iu);
-    assert.doesNotMatch(label, /completed/iu);
-    assert.ok(details.includes("审查🔎"));
+    assert.match(label, /^Reviewer: 审查🔎/u);
+    assert.doesNotMatch(label, /dsmm-/u);
+    assert.match(details, /Status: Background accepted/u);
     assert.equal(invocation.label, description);
     assert.equal(invocation.delivery, "parent");
     assert.equal(invocation.stopReason, undefined);

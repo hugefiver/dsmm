@@ -313,8 +313,9 @@ test("native settings override localizes running tasks and preserves native tool
     assert.ok(card, "completed category results need a native Go card");
     assert.equal(card.type, "collapsible");
     assert.equal(card.expanded, false);
-    assert.ok(card.label.includes(meta.role));
-    assert.ok(card.children[0].text.includes("Inspect the session"));
+    assert.equal(card.label, "Quick: Inspect the session");
+    assert.match(card.children[0].text, /状态：已完成\n档位：normal\n路由：继承/u);
+    assert.match(card.children[0].text, /模型：.+ → .+/u);
     assert.doesNotMatch(JSON.stringify(card), /Local fixture answer/u);
     await rpc("mutate", { ns, expectedRevision: updated.revision, ops: [{ op: "unset", path: ["locale"] }] });
     assert.equal((await describe()).user?.locale, undefined);
