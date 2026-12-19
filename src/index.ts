@@ -130,6 +130,10 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   ctx.provide("dsmmProfileRuntime", profiles);
   ctx.provide("dsmmSubagentRoutingRuntime", subagentRouting);
   ctx.provide("dsmmDeploymentConfig", deployment);
+  if (Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoSettingsController") === true) {
+    const { default: GoSettingsController } = await import("./go-settings-controller.js");
+    await ctx.plugin(GoSettingsController).await();
+  }
   ctx.provide("dsmmCoreLlmOwner", { async admit(frame) {
     if (!admission!.owns(frame.agent)) return undefined;
     const captured = assert(frame.agent), full = nativeStandingFullAccess(ctx, frame.agent);

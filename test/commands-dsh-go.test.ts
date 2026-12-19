@@ -114,6 +114,14 @@ test("relay operators edit one DSMM layer per revision without changing native c
   } finally { await f.dispose(); }
 });
 
+test("the Go settings controller is mounted by the marked DSMM root entry", async () => {
+  const f = await nativeRoutingFixture({}, { dsmmGoSettingsController: true });
+  try {
+    assert.ok(f.ctx.get("settingsController") instanceof GoSettingsController);
+    assert.equal(Reflect.get(f.ctx.loader.resolve(f.dsmmEntryId!).options, "dsmmGoSettingsController"), true);
+  } finally { await f.dispose(); }
+});
+
 test("Go session sheet dispatches scoped native commands and leaves the no-bridge path available", { timeout: 20000 }, async () => {
   const f = await nativeRoutingFixture({ modeName: "focus", locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true });
   try {

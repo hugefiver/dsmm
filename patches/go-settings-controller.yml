@@ -1,8 +1,13 @@
 # RC4 only. Enable on the Host profile that trusts ds-harness-remote owners
 # to edit shared DSMM settings. Remove both entries and restart to revert.
+#
+# The controller is mounted by the existing DSMM root entry. Do not insert a
+# separate @dsmm/dsmm/go-settings-controller entry: package updates replace the
+# package before reloading profile patches, so that entry would be unavailable
+# during every update.
 - id: settings-controller
   name: '@deepseek-ai/dsh-api-settings-controller'
   disabled: true
-- insert:
-    - id: dsmm-go-settings-controller
-      name: '@dsmm/dsmm/go-settings-controller'
+- id: dsmm
+  name: '@dsmm/dsmm'
+  dsmmGoSettingsController: true

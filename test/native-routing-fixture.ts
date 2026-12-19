@@ -173,6 +173,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
   reopenProfile?: boolean;
   adapter?: RoutingFixtureAdapter;
   managedRuntime?: boolean;
+  dsmmGoSettingsController?: boolean;
   nativePermissionSettings?: boolean;
   nativeControls?: boolean;
   deferPresets?: boolean;
@@ -417,7 +418,8 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
         await ctx.plugin(module.default, {}).await();
       }
     }
-    const dsmmEntryId = options.nativePermissionSettings || loader === undefined ? undefined : await loader.create({ name: "cordis:parity-dsmm", config });
+    const dsmmEntryId = options.nativePermissionSettings || loader === undefined ? undefined : await loader.create({ name: "cordis:parity-dsmm", config,
+      ...(options.dsmmGoSettingsController ? { dsmmGoSettingsController: true } : {}) });
     await loader?.await();
     const dsmmFiber = permissionHost ? await permissionHost.mountPermissionHostCore(ctx, core) : dsmmEntryId === undefined ? ctx.plugin({
       name: "dsmm-native-routing-fixture",
