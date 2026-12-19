@@ -32,6 +32,10 @@
       "types": "./lib/lsp-entry.d.ts",
       "default": "./lib/lsp-entry.js"
     },
+    "./go-settings-controller": {
+      "types": "./lib/go-settings-controller.d.ts",
+      "default": "./lib/go-settings-controller.js"
+    },
     "./managed-settings": {
       "types": "./lib/managed-settings.d.ts",
       "default": "./lib/managed-settings.js"
@@ -156,6 +160,7 @@
     "@deepseek-ai/dsh-agent-loop": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
     "@deepseek-ai/dsh-agent-preset-registry": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
     "@deepseek-ai/dsh-api-remote-access": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
+    "@deepseek-ai/dsh-api-settings-controller": "0.3.0-rc.4",
     "@deepseek-ai/dsh-attachment": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
     "@deepseek-ai/dsh-brand": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
     "@deepseek-ai/dsh-client-connection": "0.3.0-rc.1 || 0.3.0-rc.2 || 0.3.0-rc.3 || 0.3.0-rc.4",
@@ -219,6 +224,9 @@
       "optional": true
     },
     "@deepseek-ai/dsh-api-remote-access": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-api-settings-controller": {
       "optional": true
     },
     "@deepseek-ai/dsh-attachment": {

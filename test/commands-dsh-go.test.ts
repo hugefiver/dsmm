@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { symbols } from "@deepseek-ai/cordis";
 import { SettingsController } from "@deepseek-ai/dsh-api-settings-controller";
+import { Peer, type PeerScope } from "@deepseek-ai/dsh-client-connection";
+import GoSettingsController from "../lib/go-settings-controller.js";
+import type { PermissionConfigEditor } from "../src/deployment-permission-rules.js";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { nativeRoutingFixture } from "./native-routing-fixture.ts";
 
@@ -13,6 +19,100 @@ interface Panel {
   actions: Record<string, (scope: { sessionId?: string }, event: { signal: AbortSignal; value: unknown }) =>
     { type: string; name: string; args?: string } | undefined>;
 }
+
+test("relay operators edit one DSMM layer per revision without changing native clients", async t => {
+  const f = await nativeRoutingFixture({}, { controller: true, nativePermissionSettings: true });
+  try {
+    mkdirSync(f.home, { recursive: true });
+    const web = { host: "127.0.0.1" };
+    f.ctx.provide("webServer", web);
+    await f.ctx.plugin(GoSettingsController).await();
+    // Mount a Loader entry with the carrier scope used by ds-harness-remote.
+    const file = join(f.profileDir, "relay.mjs");
+    writeFileSync(file, `export function apply(ctx) {
+      ctx.inject(['settings', 'connection', 'typertGateway'], carrier => { carrier.provide('fixtureRelay', { carrier }); });
+    }`);
+    const hook = registerHooks({ resolve(id, context, next) {
+      return id === "ds-harness-remote" ? { url: pathToFileURL(file).href, shortCircuit: true } : next(id, context);
+    } });
+    try {
+      const id = await f.ctx.loader.create({ name: "ds-harness-remote" });
+      await f.ctx.loader.await();
+      await f.ctx.loader.resolve(id).fiber!.await();
+    } finally { hook.deregister(); }
+    const { carrier } = f.ctx.get("fixtureRelay") as { carrier: typeof f.ctx };
+    const peer = new Peer(carrier, { principal: { kind: "owner" } });
+    const observer = new Peer(carrier, { principal: { kind: "owner" }, interactions: "none" });
+    const ns = f.dsmmFiber.entry!.options.id;
+    const invoke = (method: string, args: Record<string, unknown>, source: PeerScope = peer) =>
+      f.ctx.typertGateway.invoke({ namespace: "settings", method, args, peer: source });
+    const describe = async (source: PeerScope = peer) => {
+      const response = await invoke("describe", {}, source) as { namespaces: { ns: string; revision: number; value: Record<string, Record<string, unknown>> }[] };
+      return response.namespaces.find(row => row.ns === ns);
+    };
+    const edit = (expectedRevision: number, path: string[], value?: boolean, source?: PeerScope) =>
+      invoke("mutate", { ns, expectedRevision, ops: [value === undefined ? { op: "unset", path } : { op: "set", path, value }] }, source);
+    const browser = f.ctx.connection.browserPeer;
+    const native = (await describe(browser))!;
+    assert.equal(native.value.global, undefined);
+    const empty = (await describe())!;
+    assert.ok(empty);
+    assert.equal(empty.value.profile.modeName, "deepwork");
+    assert.equal(empty.value.profile.promptOrder, 50);
+    assert.equal(empty.value.profile.rootModelPolicy, "native");
+    assert.equal((await describe())?.revision, empty.revision);
+    const global = ["global", "defaultActive"], profile = ["profile", "defaultActive"];
+    for (const denied of [observer, { ...peer, dispose: () => peer.dispose() }]) {
+      assert.equal(await describe(denied), undefined);
+      await assert.rejects(edit(native.revision, ["defaultActive"], true, denied), { code: "settings/rejected" });
+    }
+    await assert.rejects(invoke("replace", { ns, section: {}, expectedRevision: native.revision }), { code: "settings/rejected" });
+    await assert.rejects(invoke("update", { ns, patch: { defaultActive: true }, expectedRevision: native.revision }), { code: "settings/rejected" });
+    await assert.rejects(invoke("mutate", { ns, expectedRevision: empty.revision,
+      ops: [global, profile].map(path => ({ op: "set", path, value: true })) }), { code: "settings/rejected" });
+    await edit(empty.revision, global, true);
+    assert.deepEqual(JSON.parse(readFileSync(join(f.home, "plugins", "dsmm", "config.json"), "utf8")), { defaultActive: true });
+    assert.equal((await describe(browser))!.revision, native.revision);
+    await assert.rejects(edit(empty.revision, profile, false), { code: "settings/conflict" });
+    const inherited = (await describe())!;
+    assert.equal(inherited.value.profile.defaultActive, true);
+    await edit(inherited.revision, profile, false);
+    const overridden = (await describe())!;
+    assert.equal(overridden.value.global.defaultActive, true);
+    assert.equal(overridden.value.profile.defaultActive, false);
+    await edit(overridden.revision, profile);
+    assert.equal((await describe())!.value.profile.defaultActive, true);
+    const prior = (await describe())!;
+    await edit((await describe(browser))!.revision, ["defaultActive"], false, browser);
+    await assert.rejects(edit(prior.revision, global, false), { code: "settings/conflict" });
+
+    const editor: PermissionConfigEditor = f.ctx.get("configEditor")!;
+    const original = (Reflect.get(editor, symbols.original) ?? editor) as PermissionConfigEditor;
+    const write = original.edit.bind(original);
+    const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+    const queued = t.mock.method(original, "edit", async (...args: Parameters<PermissionConfigEditor["edit"]>) => {
+      entered.resolve(); await resume.promise; return write(...args);
+    });
+    const disconnected = new Peer(carrier, { principal: { kind: "owner" } });
+    const late = edit((await describe(disconnected))!.revision, profile, true, disconnected);
+    await entered.promise;
+    await disconnected.dispose();
+    queued.mock.restore();
+    resume.resolve();
+    await assert.rejects(late, { code: "settings/rejected" });
+    assert.equal((await describe())!.value.profile.defaultActive, false);
+
+    // An existing Home patch redirects ConfigEditor.edit away from the profile.
+    const homePatch = join(f.home, "cordis.patch.yml");
+    const shared = JSON.stringify([{ id: ns, config: f.dsmmFiber.entry!.options.config }]);
+    writeFileSync(homePatch, shared);
+    await assert.rejects(edit((await describe())!.revision, profile, true), { code: "settings/rejected" });
+    assert.equal(readFileSync(homePatch, "utf8"), shared);
+    web.host = "0.0.0.0";
+    assert.equal(await describe(), undefined);
+    await assert.rejects(edit(prior.revision, global, false), { code: "settings/rejected" });
+  } finally { await f.dispose(); }
+});
 
 test("Go session sheet dispatches scoped native commands and leaves the no-bridge path available", { timeout: 20000 }, async () => {
   const f = await nativeRoutingFixture({ modeName: "focus", locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true });

@@ -17,6 +17,8 @@ export const permissionRuleForm: Schema = Schema.object({
 });
 
 const descriptions: Record<string, [string, string]> = {
+  modules: ["Modules", "模块"],
+  deepwork: ["Deepwork module", "Deepwork 模块"],
   defaultActive: ["Start new sessions in Deepwork. Clear to inherit.", "新会话默认开启 Deepwork，清除后继承上层设置。"],
   locale: ["Agent language for new sessions", "新会话的 Agent 语言"],
   rootModelPolicy: ["Initial model: Host (native) or role (configured)", "初始模型：宿主默认（native）或角色配置（configured）"],

@@ -17,8 +17,8 @@ export const SESSION_ACTIONS = {
 };
 
 const configHelp = [
-  "全局：设置 → DSMM 全局配置（需可写的本机 Web 界面）。\n当前 Profile：插件 → DSMM → 配置。清除覆盖后继承全局设置。",
-  "Global: Settings → DSMM Global (local writable Web UI).\nCurrent profile: Plugins → DSMM → Configuration. Clear overrides to inherit Global."
+  "插件 → DSMM → 配置。启用 Remote 双层适配器后可分别编辑全局和当前 Profile。清除覆盖后恢复继承。\n本机：设置 → DSMM 全局配置。",
+  "Plugins → DSMM → Configuration. With the Remote adapter, edit Global and the current Profile separately. Clear overrides to inherit.\nLocal editor: Settings → DSMM Global."
 ];
 
 export function createSessionMenu(controller: DeepworkModeController, getSettings: DsmmSettingsGetter,

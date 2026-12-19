@@ -10,7 +10,8 @@ import type { DshAgent as PackageDshAgent } from "../lib/dsh-types.js";
 import { nativeConfigRun } from "./native-config-fixture.ts";
 import { runFixtureTurn } from "./native-routing-fixture.ts";
 import { DSMM_ROLE_IDS } from "../lib/roles.js";
-import { DSMM_NATIVE_CONFIG_SCHEMA } from "../lib/settings.js";
+import { DSMM_NATIVE_CONFIG_SCHEMA, validateSparseConfig } from "../lib/settings.js";
+import { checkGoEdits, goSettingsForm } from "../lib/go-settings-form.js";
 import { readOnlySettings } from "../lib/status.js";
 
 type DshAgent = Omit<PackageDshAgent, "ctx">;
@@ -21,6 +22,72 @@ function gate() {
   const promise = new Promise<void>((resolve) => { release = resolve; });
   return { promise, release };
 }
+
+test("Go settings expose only editable leaves, with sparse overrides and resolved inheritance", () => {
+  const marker = "private-fixture";
+  const global = validateSparseConfig({
+    defaultActive: true, workflow: { reviewCap: 0 }, modules: { deepwork: { enabled: false } },
+    roleRouting: { "dsmm-reviewer": { primary: { provider: marker } } },
+    runtimeRecovery: { retryOnCodes: [" AbC ", "abc"], idleContinuation: { prompt: marker } },
+    presets: { root: marker }, section: marker
+  }, true);
+  const user = { defaultActive: false, subagents: { maxDepth: 0 }, roleRouting: { "dsmm-reviewer": { primary: { model: marker } } },
+    lsp: { env: { TOKEN: marker }, args: [marker], cwd: marker, command: marker },
+    permissionControl: { rules: [{ id: marker }], nativeCommands: { entries: [marker] } } };
+  const row = { ns: "dsmm", applies: "live" as const, autoGenerate: false, revision: 0, schema: {}, secrets: [{ path: [marker], set: true }],
+    base: { promptOrder: 0 }, user, value: { promptOrder: 0, ...user } };
+  const view = goSettingsForm(row, global, 17, 3);
+  assert.equal(view.revision, 17);
+  assert.equal(view.autoGenerate, true);
+  assert.ok(!JSON.stringify(view).includes(marker));
+  const { schema: { uid, refs }, base, value, user: overrides } = JSON.parse(JSON.stringify(view));
+  const fields = refs[uid].dict;
+  for (const layer of ["global", "profile"]) {
+    const group = refs[fields[layer]];
+    assert.equal(group.meta.collapse, true);
+    assert.ok(group.meta.description.en && group.meta.description.zh);
+    assert.equal(Object.hasOwn(group.dict, "modules"), layer === "global");
+    assert.equal(refs[group.dict.defaultActive].meta.default, false);
+    assert.equal(refs[group.dict.locale].type, "union");
+    assert.equal(refs[group.dict.locale].meta.default, "inherit");
+    assert.equal(value[layer].locale, undefined);
+    assert.equal(value[layer].workflow.policy, "legacy");
+    assert.equal(base[layer].workflow.policy, "legacy");
+    assert.equal(value[layer].workflow.reviewCap, 0);
+    assert.deepEqual(value[layer].runtimeRecovery.retryOnCodes, ["abc"]);
+  }
+  assert.equal(base.global.defaultActive, false);
+  assert.equal(value.global.defaultActive, true);
+  assert.equal(base.profile.defaultActive, true);
+  assert.equal(value.profile.defaultActive, false);
+  assert.equal(value.profile.promptOrder, 0);
+  assert.equal(value.global.subagents.maxDepth, 3);
+  assert.equal(value.profile.subagents.maxDepth, 0);
+  assert.equal(value.profile.modules, undefined);
+  assert.deepEqual(overrides.profile, { defaultActive: false, subagents: { maxDepth: 0 } });
+  assert.deepEqual(overrides.global, { defaultActive: true, workflow: { reviewCap: 0 }, modules: { deepwork: { enabled: false } },
+    runtimeRecovery: { retryOnCodes: ["abc"] } });
+  assert.deepEqual(global.runtimeRecovery?.retryOnCodes, [" AbC ", "abc"]);
+});
+
+test("Go edits accept one layer of typed leaf operations and reject hidden and malformed writes", () => {
+  const clear = { op: "unset" as const, path: ["profile", "locale"] };
+  assert.deepEqual(checkGoEdits([{ op: "set", path: clear.path, value: "inherit" }]), checkGoEdits([clear]));
+  assert.deepEqual(checkGoEdits([clear, { op: "set", path: ["profile", "subagents", "maxDepth"], value: 0 }]),
+    { layer: "profile", edits: [{ op: "unset", path: ["locale"] }, { op: "set", path: ["subagents", "maxDepth"], value: 0 }] });
+  const toggle = { op: "set" as const, path: ["global", "modules", "deepwork", "enabled"], value: false };
+  assert.deepEqual(checkGoEdits([toggle]), { layer: "global", edits: [{ op: "set", path: ["modules", "deepwork", "enabled"], value: false }] });
+  for (const path of [["modules", "deepwork", "enabled"], ["permissionControl", "rules"], ["permissionControl", "nativeCommands", "entries"],
+    ["roleRouting"], ["lsp", "env"], ["section"], ["runtimeRecovery", "idleContinuation", "prompt"], ["subagents"], ["constructor"], []]) {
+    assert.throws(() => checkGoEdits([{ op: "unset", path: ["profile", ...path] }]));
+  }
+  assert.throws(() => checkGoEdits([]));
+  assert.throws(() => checkGoEdits([clear, toggle]));
+  assert.throws(() => checkGoEdits(Array(129).fill(clear)));
+  for (const value of ["false", 0, null, {}, []]) assert.throws(() => checkGoEdits([{ ...toggle, value }]));
+  assert.throws(() => checkGoEdits([{ op: "set", path: clear.path, value: "host" }]));
+  assert.throws(() => checkGoEdits([{ op: "set", path: ["global", "runtimeRecovery", "retryOnStatusCodes"], value: ["429"] }]));
+});
 
 test("root model policy saves stay desired-only; native pin and clear control fresh immutable admissions", { timeout: 20_000 }, async () => {
   const run = nativeConfigRun();
@@ -85,7 +152,15 @@ test("native SettingsForms transports populated rules and open model routes thro
     };
     const profile = await run.createProfile("populated", config);
     const before = profile.persistedConfig();
-    const { schema, value, ns, revision } = JSON.parse(JSON.stringify(profile.descriptor()));
+    const row = JSON.parse(JSON.stringify(profile.descriptor()));
+    const { schema, value, ns, revision } = row;
+    const go = goSettingsForm(row, { locale: "zh-Hans" }, 1);
+    const projected = JSON.parse(JSON.stringify(go));
+    assert.equal(projected.value.profile.locale, "zh-Hans");
+    assert.equal(projected.base.profile.locale, "zh-Hans");
+    assert.deepEqual(projected.user.profile, { roles: before.roles });
+    assert.equal(projected.value.profile.permissionControl.rules, undefined);
+    assert.equal(projected.value.profile.runtimeRecovery.fallbackRoutes, undefined);
     const supported = new Set(["object", "dict", "array", "string", "number", "boolean", "const", "union", "intersect", "transform"]);
     for (const graph of [DSMM_NATIVE_CONFIG_SCHEMA.toJSON(), schema]) {
       for (const node of Object.values<{ type: string }>(graph.refs)) assert.ok(supported.has(node.type), node.type);
