@@ -82,18 +82,6 @@ async function expectStreamEnd(iterator: AsyncIterator<RoleCallObservationFrame>
   assert.equal(next.done, true);
 }
 
-function cardDetails(meta: unknown, title: string) {
-  const card = (meta as { "dsh-go/view": { children: { type: string; text: string }[] } })["dsh-go/view"];
-  const { children, ...visible } = card;
-  assert.deepEqual(visible, { v: 2, type: "collapsible", title, expanded: false });
-  assert.ok(title.length <= 80);
-  assert.ok(children.every(child => child.type === "text" && child.text.length <= 2000));
-  const json = JSON.stringify(card);
-  assert.ok(Buffer.byteLength(json) <= 8192);
-  assert.doesNotMatch(json, /Return a local answer|fixture complete|temperature|END|diagnostic|\\ud[89a-f][0-9a-f]{2}|\uFFFD/u);
-  return children.map(child => child.text).join("\n");
-}
-
 async function execute(root: Agent, callId: string, options: { background?: boolean; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
   return executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category", callId: ToolCallId(callId),
     arguments: { category: options.category ?? "dsmm-coding", description: callId, prompt: "Return a local answer",
@@ -154,10 +142,16 @@ test("real stream and success meta whitelist route fields while the observation 
     const result = await resultPromise;
     assert.equal(result.isError, false);
     assert.deepEqual(result.content, [{ type: "text", text: "fixture complete" }]);
-    const text = cardDetails(result.meta, "dsmm-coding · whitelist-call");
-    for (const field of ["normal", "前台", "settled", "completed", "primary", "初始模型：whitelist-model", "实际模型：whitelist-model · high"]) assert.ok(text.includes(field), text);
-    assert.deepEqual(actualRoleTool("dsmm_category", result.meta, false), (result.value as { invocation: object }).invocation);
-    assert.throws(() => parseDsmmInvocationView(result.meta), TypeError);
+    const invocation = parseDsmmInvocationView(result.meta);
+    assert.deepEqual(result.meta, (result.value as { invocation: object }).invocation);
+    assert.equal(invocation.delivery, "caller");
+    assert.equal(invocation.phase, "settled");
+    assert.equal(invocation.stopReason, "completed");
+    assert.deepEqual(invocation.routeComparison?.liveRoute, observed.actualRoute);
+    assert.doesNotMatch(JSON.stringify(result.meta), /Return a local answer|fixture complete|temperature|END|diagnostic/u);
+    const legacy = { ...invocation, "dsh-go/view": { v: 2, type: "collapsible", children: [] } };
+    assert.deepEqual(actualRoleTool("dsmm_category", legacy, false), invocation);
+    assert.throws(() => parseDsmmInvocationView(legacy), TypeError);
     assert.deepEqual(Object.keys(observed.initialRoute.status === "known" ? observed.initialRoute.route : {}).sort(), ["model", "provider", "reasoningEffort"]);
     assert.ok(Object.keys(observed.actualRoute.status === "known" ? observed.actualRoute.route : {}).every(key => ["model", "provider", "reasoningEffort"].includes(key)));
     const meta = result.meta as { route?: object; routeComparison?: { initialRoute: { status: string; route?: object }; liveRoute: { status: string; route?: object } } };
@@ -170,7 +164,7 @@ test("real stream and success meta whitelist route fields while the observation 
   } finally { abort.abort(); await fixture.dispose(); }
 });
 
-test("native role receipt distinguishes unobserved routes and bounds multibyte descriptions", { timeout: 20000 }, async () => {
+test("native background role receipt logs the original invocation and full description", { timeout: 20000 }, async () => {
   const fixture = await nativeControlFixture({ locale: "en", subagents: { toolTopology: "parameterized" } }), held = gate();
   fixture.adapter.beforeStream = () => held.promise;
   try {
@@ -184,27 +178,13 @@ test("native role receipt distinguishes unobserved routes and bounds multibyte d
     const logged = root.session.snapshotEvents().find(event => event.type === "tool/result" && event.data.message.toolCallId === callId);
     assert.ok(logged?.type === "tool/result");
     assert.deepEqual(logged.data.meta, result.meta);
-    const title = `dsmm-reviewer · ${"审查🔎".repeat(15)}审查…`;
-    const text = cardDetails(result.meta, title);
-    assert.match(text, /Background accepted/u);
-    assert.match(text, /审查🔎/u);
-    assert.doesNotMatch(text, /completed|\uFFFD/u);
-    assert.equal((result.meta as { label: string }).label, description);
+    const { invocation } = result.value as { invocation: { label: string; delivery: string; stopReason?: string } };
+    assert.deepEqual(result.meta, invocation);
+    assert.equal(invocation.label, description);
+    assert.equal(invocation.delivery, "parent");
+    assert.equal(invocation.stopReason, undefined);
     assert.match(result.content[0].type === "text" ? result.content[0].text : "", /^accepted subagent /u);
-    const { invocation } = result.value as { invocation: { routeComparison: object } };
-    const unknown = { ...invocation, routeComparison: { ...invocation.routeComparison, liveRoute: { status: "unknown", reason: "not-observed" } } };
-    const present = root.ctx.tools.get("dsmm_role", root)!.output.presentationMeta!;
-    const replay = present(args, { invocation: unknown });
-    assert.match(cardDetails(replay, title), /Observed model: Not observed$/u);
-    const oversized = { ...unknown, routeComparison: { ...unknown.routeComparison,
-      liveRoute: { status: "known", source: "own-native-request-header", route: { provider: "fixture", model: "模".repeat(3000) } } } };
-    const large = present(args, { invocation: oversized });
-    assert.match(cardDetails(large, title), /Observed model: 模+…$/u);
-    const { "dsh-go/view": view, ...original } = large as Record<string, unknown>;
-    assert.ok(view);
-    assert.deepEqual(original, oversized);
-    assert.equal(actualRoleTool("dsmm_role", large, false), undefined);
-    assert.deepEqual(present(args, { invocation: { ...unknown, label: null } }), { ...unknown, label: null });
+    assert.equal(actualRoleTool("dsmm_role", result.meta, false), undefined);
   } finally { held.release(); await fixture.dispose(); }
 });
 

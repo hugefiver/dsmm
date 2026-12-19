@@ -119,7 +119,8 @@ export async function querySessionStatus(view: typeof DSMM_STATUS_VIEWS[number],
         lines = list(zh ? "直属子代理" : "Direct children", children, row => {
           const live = nativeIsOwnedBy(agents, row.id, native) ? agents.get(row.id) : undefined;
           const state = !live ? (zh ? "未知" : "unknown") : live.status === "running" ? (zh ? "运行中" : "running") : (zh ? "空闲" : "inactive");
-          return `${field(row.id)} · ${row.mode} · ${state}`;
+          const task = live?.status === "running" && row.label ? ` · ${field(row.label)}` : "";
+          return `${field(row.id)} · ${row.mode} · ${state}${task}`;
         });
         break;
       }

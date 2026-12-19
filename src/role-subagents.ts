@@ -27,7 +27,6 @@ import { modelRouteFromCall } from "./role-llm.js";
 import type { NativeAdmission } from "./native-admission.js";
 import { buildDsmmDelegationGuidance, buildDsmmTeamGuidance } from "./prompts.js";
 import { startNativeActivation, supportsNativeNames } from "./native-subagents.js";
-import { roleResultCard } from "./role-result-card.js";
 
 // Team tools stay in their native Agent registry so membership changes take effect.
 const hostControls = ["send_message", "interrupt_agent", "list_agents", "wait_agent", "exit_plan_mode", "ask_user_question", "todo_write", "job_output", "job_list", "job_kill"];
@@ -187,12 +186,7 @@ function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, reg
       return result.kind === "foreground" ? result.output ?? []
         : [{ type: "text", text: `accepted subagent ${result.name ?? result.subagentId}` }];
     }, presentationMeta(_args, value) {
-      const invocation = typeof value === "object" && value !== null && !Array.isArray(value) ? value.invocation ?? null : null;
-      if (typeof invocation !== "object" || invocation === null || Array.isArray(invocation)) return invocation;
-      try {
-        const card = roleResultCard(invocation as unknown as DsmmInvocationView, settings.locale);
-        return card ? { ...invocation, "dsh-go/view": card } : invocation;
-      } catch { return invocation; }
+      return typeof value === "object" && value !== null && !Array.isArray(value) ? value.invocation ?? null : null;
     } },
     finalizeContent(exec, result) {
       const partial = incomplete.get(exec.token); incomplete.delete(exec.token);
@@ -321,7 +315,7 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
       return provider === undefined ? undefined : Reflect.get(provider, symbols.original) ?? provider;
     });
     const sameProviders = providers.length === state.providers.length && providers.every((provider, index) => provider === state.providers[index]);
-    const signature = JSON.stringify([identity.role, targets, settings.locale, settings.subagents, targets.map((role) => [settings.roleRouting[role], available.get(role)?.capabilities])]);
+    const signature = JSON.stringify([identity.role, targets, settings.subagents, targets.map((role) => [settings.roleRouting[role], available.get(role)?.capabilities])]);
     const sameRealm = state.tools !== undefined && (Reflect.get(state.tools, symbols.original) ?? state.tools) === (Reflect.get(tools, symbols.original) ?? tools);
     const parentScope = scopeParentOf(agent);
     const sameParent = state.parentScope === parentScope;

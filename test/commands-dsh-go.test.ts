@@ -154,8 +154,9 @@ test("menu keeps an existing /dsmm mode alias and rejects a late choice after a 
   } finally { await f.dispose(); }
 });
 
-test("native settings gateway saves a sparse override; the next session records a Go tool card", { timeout: 20000 }, async () => {
+test("native settings override localizes running tasks and preserves native tool details", { timeout: 20000 }, async () => {
   const f = await nativeRoutingFixture({}, { controller: true, nativePermissionSettings: true });
+  const entered = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
   try {
     mkdirSync(f.home, { recursive: true });
     await f.ctx.plugin(SettingsController).await();
@@ -187,25 +188,33 @@ test("native settings gateway saves a sparse override; the next session records 
     assert.equal(overridden.global.locale, "en");
     const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const callId = ToolCallId("go-category");
-    const batch = await agent.ctx.tools.execute({ agent, signal: new AbortController().signal, log: { turn: 1, step: 1 },
+    f.adapter.beforeStream = () => { entered.resolve(); return held.promise; };
+    const pending = agent.ctx.tools.execute({ agent, signal: new AbortController().signal, log: { turn: 1, step: 1 },
       calls: [{ type: "tool-call", id: callId, name: "dsmm_category", arguments: JSON.stringify({
-        category: "dsmm-quick", description: "Inspect the session", prompt: "Local fixture answer"
+        category: "dsmm-quick", description: "Inspect the\nsession", prompt: "Local fixture answer"
       }) }] });
+    await entered.promise;
+    const { result } = await f.ctx.typertGateway.invoke({ namespace: "commands", method: "execute",
+      args: { agentId: agent.id, line: "/dsmm agents", submittedAttachments: [] }, peer: f.ctx.connection.browserPeer
+    }) as { result: { kind: string; text: string } };
+    assert.equal(result.kind, "success");
+    assert.match(result.text, /运行中.*Inspect the session/u);
+    assert.doesNotMatch(result.text, /Local fixture answer/u);
+    held.resolve();
+    const batch = await pending;
     assert.equal(batch.results[0].result.isError, false);
     const event = agent.session.snapshotEvents().find(e => e.type === "tool/result");
     assert.ok(event && event.type === "tool/result");
     const { meta } = JSON.parse(JSON.stringify(event.data));
     assert.equal(meta.role, "dsmm-quick");
-    const card = meta["dsh-go/view"];
-    assert.equal(card.title, "dsmm-quick · Inspect the session");
-    assert.equal(card.type, "collapsible");
-    assert.equal(card.expanded, false);
-    assert.ok(/\p{Script=Han}/u.test(JSON.stringify(card.children)));
+    assert.equal(meta.label, "Inspect the\nsession");
+    assert.ok(result.text.includes(meta.childId));
+    assert.equal(Object.hasOwn(meta, "dsh-go/view"), false);
     await rpc("mutate", { ns, expectedRevision: updated.revision, ops: [{ op: "unset", path: ["locale"] }] });
     assert.equal((await describe()).user?.locale, undefined);
     const inherited = await inspectLayers();
     assert.equal(inherited.desired.locale, "en");
     assert.equal(inherited.sources.locale, "global");
     assert.equal(inherited.globalRevision, overridden.globalRevision);
-  } finally { await f.dispose(); }
+  } finally { held.resolve(); await f.dispose(); }
 });
