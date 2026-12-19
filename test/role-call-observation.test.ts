@@ -82,6 +82,22 @@ async function expectStreamEnd(iterator: AsyncIterator<RoleCallObservationFrame>
   assert.equal(next.done, true);
 }
 
+function goCard(meta: unknown) {
+  const { "dsh-go/view": card, ...original } = meta as {
+    "dsh-go/view": { v: number; type: string; label: string; expanded: boolean; children: { type: string; text: string }[] };
+  };
+  assert.ok(card);
+  assert.equal(card.v, 2);
+  assert.equal(card.type, "collapsible");
+  assert.equal(card.expanded, false);
+  assert.ok(card.label.length > 0 && card.label.length <= 200);
+  assert.ok(card.children.length > 0 && card.children.every(child => child.type === "text" && child.text.length <= 2000));
+  const json = JSON.stringify(card);
+  assert.ok(Buffer.byteLength(json) <= 8192);
+  assert.doesNotMatch(json, /Return a local answer|fixture complete|temperature|END|diagnostic|\\ud[89a-f][0-9a-f]{2}|\uFFFD/u);
+  return { original, label: card.label, details: card.children.map(child => child.text).join("\n") };
+}
+
 async function execute(root: Agent, callId: string, options: { background?: boolean; category?: "dsmm-coding" | "dsmm-quick" } = {}) {
   return executeFixtureTool(root.ctx.tools, { agent: root, name: "dsmm_category", callId: ToolCallId(callId),
     arguments: { category: options.category ?? "dsmm-coding", description: callId, prompt: "Return a local answer",
@@ -142,16 +158,18 @@ test("real stream and success meta whitelist route fields while the observation 
     const result = await resultPromise;
     assert.equal(result.isError, false);
     assert.deepEqual(result.content, [{ type: "text", text: "fixture complete" }]);
-    const invocation = parseDsmmInvocationView(result.meta);
-    assert.deepEqual(result.meta, (result.value as { invocation: object }).invocation);
+    const { original, label, details } = goCard(result.meta);
+    const invocation = parseDsmmInvocationView(original);
+    assert.deepEqual(original, (result.value as { invocation: object }).invocation);
+    assert.ok(label.includes(invocation.role) && label.includes("已完成"));
+    for (const field of [invocation.label, invocation.level, invocation.routeSource, "whitelist-model", "high"]) assert.ok(details.includes(field), details);
     assert.equal(invocation.delivery, "caller");
     assert.equal(invocation.phase, "settled");
     assert.equal(invocation.stopReason, "completed");
     assert.deepEqual(invocation.routeComparison?.liveRoute, observed.actualRoute);
     assert.doesNotMatch(JSON.stringify(result.meta), /Return a local answer|fixture complete|temperature|END|diagnostic/u);
-    const legacy = { ...invocation, "dsh-go/view": { v: 2, type: "collapsible", children: [] } };
-    assert.deepEqual(actualRoleTool("dsmm_category", legacy, false), invocation);
-    assert.throws(() => parseDsmmInvocationView(legacy), TypeError);
+    assert.deepEqual(actualRoleTool("dsmm_category", result.meta, false), invocation);
+    assert.throws(() => parseDsmmInvocationView(result.meta), TypeError);
     assert.deepEqual(Object.keys(observed.initialRoute.status === "known" ? observed.initialRoute.route : {}).sort(), ["model", "provider", "reasoningEffort"]);
     assert.ok(Object.keys(observed.actualRoute.status === "known" ? observed.actualRoute.route : {}).every(key => ["model", "provider", "reasoningEffort"].includes(key)));
     const meta = result.meta as { route?: object; routeComparison?: { initialRoute: { status: string; route?: object }; liveRoute: { status: string; route?: object } } };
@@ -178,13 +196,25 @@ test("native background role receipt logs the original invocation and full descr
     const logged = root.session.snapshotEvents().find(event => event.type === "tool/result" && event.data.message.toolCallId === callId);
     assert.ok(logged?.type === "tool/result");
     assert.deepEqual(logged.data.meta, result.meta);
-    const { invocation } = result.value as { invocation: { label: string; delivery: string; stopReason?: string } };
-    assert.deepEqual(result.meta, invocation);
+    const { invocation } = result.value as { invocation: { label: string; delivery: string; stopReason?: string; routeComparison: object } };
+    const { original, label, details } = goCard(logged.data.meta);
+    assert.deepEqual(original, invocation);
+    assert.match(label, /dsmm-reviewer.*accepted/iu);
+    assert.doesNotMatch(label, /completed/iu);
+    assert.ok(details.includes("审查🔎"));
     assert.equal(invocation.label, description);
     assert.equal(invocation.delivery, "parent");
     assert.equal(invocation.stopReason, undefined);
     assert.match(result.content[0].type === "text" ? result.content[0].text : "", /^accepted subagent /u);
     assert.equal(actualRoleTool("dsmm_role", result.meta, false), undefined);
+    const present = root.ctx.tools.get("dsmm_role", root)!.output.presentationMeta!;
+    const unknown = { ...invocation, routeComparison: { ...invocation.routeComparison, liveRoute: { status: "unknown", reason: "not-observed" } } };
+    assert.match(goCard(present(args, { invocation: unknown })).details, /Not observed/u);
+    const oversized = { ...unknown, routeComparison: { ...unknown.routeComparison,
+      liveRoute: { status: "known", source: "own-native-request-header", route: { provider: "fixture", model: "模".repeat(3000) } } } };
+    const large = goCard(present(args, { invocation: oversized }));
+    assert.match(large.details, /模+…/u);
+    assert.deepEqual(large.original, oversized);
   } finally { held.release(); await fixture.dispose(); }
 });
 

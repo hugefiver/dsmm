@@ -309,7 +309,13 @@ test("native settings override localizes running tasks and preserves native tool
     assert.equal(meta.role, "dsmm-quick");
     assert.equal(meta.label, "Inspect the\nsession");
     assert.ok(result.text.includes(meta.childId));
-    assert.equal(Object.hasOwn(meta, "dsh-go/view"), false);
+    const card = meta["dsh-go/view"];
+    assert.ok(card, "completed category results need a native Go card");
+    assert.equal(card.type, "collapsible");
+    assert.equal(card.expanded, false);
+    assert.ok(card.label.includes(meta.role));
+    assert.ok(card.children[0].text.includes("Inspect the session"));
+    assert.doesNotMatch(JSON.stringify(card), /Local fixture answer/u);
     await rpc("mutate", { ns, expectedRevision: updated.revision, ops: [{ op: "unset", path: ["locale"] }] });
     assert.equal((await describe()).user?.locale, undefined);
     const inherited = await inspectLayers();
