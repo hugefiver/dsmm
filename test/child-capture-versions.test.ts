@@ -73,3 +73,17 @@ test("capture grammar rejects private configuration and incomplete policy while 
   assert.deepEqual(admitted.settings.roleRouting["dsmm-reviewer"]?.primary, raw.invocation.initialRoute);
   assert.equal(admitted.epoch, raw.originalAdmissionEpoch);
 });
+
+for (const version of [1, 2, 3] as const) test(`v${version} child capture accepts retired guards.planFormatValidation booleans and rejects invalid types`, () => {
+  for (const planFormatValidation of [true, false]) {
+    const raw = payload(version);
+    const withRetired = { ...raw, runtimePolicyCapture: { ...raw.runtimePolicyCapture, guards: { ...raw.runtimePolicyCapture.guards, planFormatValidation } } };
+    const captured = parseChildAdmissionCapture(withRetired);
+    const restored = admissionFromChildCapture(captured, resolveConfig());
+    assert.equal(Object.hasOwn(restored.settings.guards, "planFormatValidation"), false);
+  }
+  for (const invalid of [null, "true", 1]) {
+    const raw = payload(version);
+    assert.throws(() => parseChildAdmissionCapture({ ...raw, runtimePolicyCapture: { ...raw.runtimePolicyCapture, guards: { ...raw.runtimePolicyCapture.guards, planFormatValidation: invalid } } }));
+  }
+});

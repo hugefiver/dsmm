@@ -164,7 +164,7 @@ export function parseChildAdmissionCapture(input: unknown): ChildAdmissionCaptur
   }
   const policyKeys = ["modules", "roleRouting", "runtimePolicy", "workflow", "guards", "runtimeRecovery", "defaultActive", "skills", "subagents", ...version === 3 ? [] : HISTORICAL_POLICY_FIELDS];
   const policy = object(row.runtimePolicyCapture, policyKeys);
-  const guards = object(policy.guards, Object.keys(CAPTURE_POLICY_SHAPE.guards).filter(key => key !== "gitWriteScope"), ["gitWriteScope"]);
+  const guards = object(policy.guards, Object.keys(CAPTURE_POLICY_SHAPE.guards).filter(key => key !== "gitWriteScope"), ["gitWriteScope", "planFormatValidation"]);
   // All capture versions permit omission with the original all-writes behavior.
   if (!Object.hasOwn(guards, "gitWriteScope")) guards.gitWriteScope = "all-writes";
   if (version !== 3) for (const key of HISTORICAL_POLICY_FIELDS) {
@@ -189,14 +189,20 @@ export function parseChildAdmissionCapture(input: unknown): ChildAdmissionCaptur
   if (!(ceiling.roles as unknown[]).includes(row.role) || !(modules as { deepwork: { enabled: boolean } }).deepwork.enabled) fail();
   if (typeof row.toolTopology !== "string" || !["per-role", "parameterized"].includes(row.toolTopology)) fail();
   validateSparseConfig({ ...execution, ...(Object.hasOwn(row, "locale") ? { locale: row.locale } : {}), subagents: { ...background, toolTopology: row.toolTopology, allowRouteOverride: ceiling.allowRouteOverride, maxDepth: ceiling.maxDepth } }, true);
-  for (const key of ["modules", "runtimePolicy", "workflow", "guards", "runtimeRecovery"] as const) completeResolvedObject(policy[key], CAPTURE_POLICY_SHAPE[key]);
+  for (const key of ["modules", "runtimePolicy", "workflow", "guards", "runtimeRecovery"] as const) completeResolvedObject(execution[key], CAPTURE_POLICY_SHAPE[key]);
   return freezeSettings(row) as unknown as ChildAdmissionCapture;
 }
 
 // Persisted protocol completeness is independent of current configuration defaults.
 const HISTORICAL_POLICY_FIELDS = ["deepseekV4ProCalibration", "deepseekV4ProDefaultReasoningEffort", "deepseekFlashCalibration", "deepseekFlashDefaultReasoningEffort"];
 function executionPolicy(policy: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(policy).filter(([key]) => !HISTORICAL_POLICY_FIELDS.includes(key)));
+  const result = Object.fromEntries(Object.entries(policy).filter(([key]) => !HISTORICAL_POLICY_FIELDS.includes(key)));
+  if (result.guards !== null && typeof result.guards === "object" && !Array.isArray(result.guards) && Object.hasOwn(result.guards, "planFormatValidation")) {
+    const { planFormatValidation, ...guards } = result.guards as Record<string, unknown>;
+    boolean(planFormatValidation);
+    result.guards = guards;
+  }
+  return result;
 }
 const CAPTURE_SKILLS = ["brainstorming", "writing-plans", "requesting-code-review", "receiving-code-review", "subagent-driven-development", "dispatching-parallel-agents", "remove-ai-slops", "debugging", "frontend", "git-master", "ast-grep", "coding-agent-sessions", "init-deep", "using-git-worktrees"];
 const CAPTURE_POLICY_SHAPE = {

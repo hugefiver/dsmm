@@ -5,7 +5,8 @@ import type { DshContext } from "../lib/dsh-types.js";
 import { DSMM_STATUS_COMMAND } from "../lib/commands.js";
 import { DEFAULT_DSMM_LSP_SETTINGS } from "../lib/lsp.js";
 import { DSMM_ROLES } from "../lib/roles.js";
-import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, DSMM_SKILL_NAMES, DEFAULT_DSMM_SETTINGS, resolveConfig, resolveRoleRuntimePolicy, registerSettings } from "../lib/settings.js";
+import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, DSMM_SKILL_NAMES, DEFAULT_DSMM_SETTINGS, deploymentEditorSchema, resolveConfig, resolveDeployment, resolveRoleRuntimePolicy, registerSettings, validateNativeConfig, validateSparseConfig } from "../lib/settings.js";
+import { DsmmConfigValidationError } from "../lib/profile-diagnostics.js";
 import { DEFAULT_DSMM_RUNTIME_POLICY, DSMM_RATE_LIMIT_BOUNDS } from "../lib/routing-policy.js";
 import type { DsmmPluginConfig, DsmmSettings } from "../lib/settings.js";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
@@ -490,4 +491,45 @@ test("Config normalizes reserved command names for getters and installation", ()
   });
   assert.equal(getSettings().modeName, DEFAULT_DSMM_SETTINGS.modeName);
   assert.deepEqual(installed, [DEFAULT_DSMM_SETTINGS.modeName]);
+});
+
+test("retired guards.planFormatValidation and presets.materialize booleans are accepted and stripped without re-exposing them", () => {
+  for (const enabled of [true, false]) {
+    const raw = { guards: { planFormatValidation: enabled, shellCommandSafety: false }, presets: { materialize: enabled, root: "custom" } };
+    const expected = { guards: { shellCommandSafety: false }, presets: { root: "custom" } };
+    assert.deepEqual(validateNativeConfig(raw), expected);
+    assert.deepEqual(validateSparseConfig(raw, true), expected);
+    assert.deepEqual(DSMM_CONFIG_SCHEMA(raw as unknown as DsmmPluginConfig), expected);
+    const native = DSMM_NATIVE_CONFIG_SCHEMA(raw as unknown as DsmmPluginConfig) as unknown as { guards: { get(): unknown }; presets: { get(): unknown } };
+    assert.deepEqual(native.guards.get(), expected.guards);
+    assert.deepEqual(native.presets.get(), expected.presets);
+    const standard = DSMM_NATIVE_CONFIG_SCHEMA["~standard"].validate(raw) as { value?: { guards: { get(): unknown }; presets: { get(): unknown } } };
+    assert.deepEqual(standard.value?.guards.get(), expected.guards);
+    assert.deepEqual(standard.value?.presets.get(), expected.presets);
+    const resolved = resolveConfig(raw as unknown as DsmmPluginConfig);
+    assert.equal(Object.hasOwn(resolved.guards, "planFormatValidation"), false);
+    assert.equal(Object.hasOwn(resolved.presets, "materialize"), false);
+    assert.equal(resolved.guards.shellCommandSafety, false);
+    assert.equal(resolved.presets.root, "custom");
+    const deployed = resolveDeployment(raw as unknown as DsmmPluginConfig, { guards: { planFormatValidation: !enabled } } as unknown as DsmmPluginConfig);
+    assert.equal(Object.hasOwn(deployed.guards, "planFormatValidation"), false);
+    assert.equal(Object.hasOwn(deployed.presets, "materialize"), false);
+  }
+  for (const [input, field] of [
+    [{ guards: { planFormatValidation: "yes" } }, "guards.planFormatValidation"],
+    [{ presets: { materialize: 1 } }, "presets.materialize"]
+  ] as const) {
+    for (const run of [
+      () => validateNativeConfig(input),
+      () => validateSparseConfig(input, true),
+      () => DSMM_NATIVE_CONFIG_SCHEMA(input as unknown as DsmmPluginConfig),
+      () => resolveConfig(input as unknown as DsmmPluginConfig)
+    ]) {
+      assert.throws(run, (error: unknown) => error instanceof DsmmConfigValidationError && error.diagnostic.code === "invalid-type" && error.diagnostic.field === field);
+    }
+  }
+  for (const schema of [deploymentEditorSchema(false), deploymentEditorSchema(true)]) {
+    assert.equal(Object.hasOwn(schema.fields?.guards?.fields ?? {}, "planFormatValidation"), false);
+    assert.equal(Object.hasOwn(schema.fields?.presets?.fields ?? {}, "materialize"), false);
+  }
 });

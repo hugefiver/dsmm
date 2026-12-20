@@ -50,6 +50,21 @@ test("sparse transport, full merge, arrays and exact unset preserve layer semant
   assert.throws(() => parseGlobalConfig('{"defaultActive":true,"defaultActive":false}'));
 });
 
+test("retired guards.planFormatValidation and presets.materialize stay compatible on upgrade without allowing new edits", async () => {
+  assert.deepEqual(parseGlobalConfig('{"guards":{"planFormatValidation":true,"shellCommandSafety":false},"presets":{"materialize":false}}'), { guards: { shellCommandSafety: false }, presets: {} });
+  assert.throws(() => editGlobalConfig({}, [{ op: "set", path: ["guards", "planFormatValidation"], value: true }]));
+  assert.throws(() => editGlobalConfig({}, [{ op: "set", path: ["presets", "materialize"], value: false }]));
+  const f = await nativeRoutingFixture({ guards: { planFormatValidation: true }, presets: { materialize: false } } as never, { spawn: false, managedRuntime: true });
+  try {
+    const deployment = f.ctx.get("dsmmDeploymentConfig");
+    assert.ok(deployment);
+    const desired = await deployment.readDesired();
+    assert.equal(Object.hasOwn(desired.settings.guards, "planFormatValidation"), false);
+    assert.equal(Object.hasOwn(desired.settings.presets, "materialize"), false);
+    assert.equal(desired.settings.roles["dsmm-orchestrator"], true);
+  } finally { await f.dispose(); }
+});
+
 test("Deepwork module is a strict global-only ceiling; absence/unset defaults on without pinning other defaults", () => {
   const off = { modules: { deepwork: { enabled: false } } };
   for (const global of [{}, { modules: {} }, { modules: { deepwork: {} } }, { modules: { deepwork: { enabled: true } } }]) {

@@ -264,3 +264,14 @@ test("locale allowlist has no default, alias or implicit normalization; override
   assert.equal(resolveProfileSettings({ subagents: { allowRouteOverride: true } }, { subagents: { toolTopology: "parameterized" } }).subagents.allowRouteOverride, true);
   for (const key of ["allowRouteOverride", "maxDepth", "enableRunInBackground", "backgroundMode"]) validation(() => parseProfileDocument(content({ subagents: { [key]: true } })));
 });
+
+test("named profiles accept and strip retired guards.planFormatValidation booleans and report exact field on invalid type", () => {
+  for (const enabled of [true, false]) {
+    const doc = parseProfileDocument(content({ guards: { planFormatValidation: enabled, shellCommandSafety: false } }));
+    assert.deepEqual(doc.settings.guards, { shellCommandSafety: false });
+    assert.equal(Object.hasOwn(doc.settings.guards!, "planFormatValidation"), false);
+  }
+  const invalid = validateProfileDocument(content({ guards: { planFormatValidation: "true" } }));
+  assert.equal(invalid.diagnostics[0]?.code, "invalid-type");
+  assert.equal(invalid.diagnostics[0]?.field, "settings.guards.planFormatValidation");
+});

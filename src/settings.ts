@@ -527,10 +527,12 @@ function sparseSchema(schema: Schema, nativeForm = false): Schema {
 }
 const TRANSPORT_FIELDS_SCHEMA = sparseSchema(NATIVE_FIELDS_SCHEMA, true);
 describeNativeSettings(TRANSPORT_FIELDS_SCHEMA);
-export const DSMM_CONFIG_SCHEMA = Schema.intersect([
-  Schema.transform(Schema.any(), (input: unknown) => { resolveConfig(validateNativeConfig(input ?? {})); return {}; }),
-  sparseSchema(NATIVE_FIELDS_SCHEMA)
-]).default({}) as Schema<DsmmNativeConfig>;
+const SPARSE_NATIVE_FIELDS_SCHEMA = sparseSchema(NATIVE_FIELDS_SCHEMA);
+export const DSMM_CONFIG_SCHEMA = Schema.transform(Schema.any(), (input: unknown) => {
+  const normalized = validateNativeConfig(input ?? {});
+  resolveConfig(normalized);
+  return SPARSE_NATIVE_FIELDS_SCHEMA(normalized);
+}).default({}) as Schema<DsmmNativeConfig>;
 for (const [key, schema] of Object.entries(TRANSPORT_FIELDS_SCHEMA.dict!)) {
   TRANSPORT_FIELDS_SCHEMA.set(key, schema.volatile());
 }
@@ -538,21 +540,34 @@ for (const [key, schema] of Object.entries(TRANSPORT_FIELDS_SCHEMA.dict!)) {
 // intersection. Keep that schema intact and validate through the public protocol.
 export const DSMM_NATIVE_CONFIG_SCHEMA = new Proxy(TRANSPORT_FIELDS_SCHEMA.default({}), {
   apply(target, receiver, args) {
-    validateNativeConfig(args[0] ?? {});
-    return Reflect.apply(target, receiver, args);
+    const normalized = validateNativeConfig(args[0] ?? {});
+    return Reflect.apply(target, receiver, args.length === 0 ? [] : [args[0] === undefined ? undefined : normalized, ...args.slice(1)]);
   },
   get(target, key, receiver) {
     if (key !== "~standard") return Reflect.get(target, key, receiver);
     return { version: 1, vendor: "schemastery", validate(input: unknown) {
-      validateNativeConfig(input ?? {});
-      return target["~standard"].validate(input);
+      const normalized = validateNativeConfig(input ?? {});
+      return target["~standard"].validate(input === undefined ? undefined : normalized);
     } };
   }
 }) as unknown as Schema<DsmmNativeConfig>;
 
+function stripRetiredConfigFields(config: unknown): void {
+  if (!isRoutingRecord(config)) return;
+  if (isRoutingRecord(config.guards) && Object.hasOwn(config.guards, "planFormatValidation")) {
+    if (typeof config.guards.planFormatValidation !== "boolean") throw new DsmmConfigValidationError("invalid-type", ["guards", "planFormatValidation"]);
+    delete config.guards.planFormatValidation;
+  }
+  if (isRoutingRecord(config.presets) && Object.hasOwn(config.presets, "materialize")) {
+    if (typeof config.presets.materialize !== "boolean") throw new DsmmConfigValidationError("invalid-type", ["presets", "materialize"]);
+    delete config.presets.materialize;
+  }
+}
+
 export function validateNativeConfig(input: unknown): DsmmNativeConfig {
   const config = copyJson(input) as DsmmNativeConfig;
   if (typeof config === "object" && config !== null) rejectDeprecatedFields(config);
+  stripRetiredConfigFields(config);
   validateShape(config, NATIVE_FIELDS_SCHEMA);
   validateSparseConfig(config);
   return config;
@@ -683,6 +698,7 @@ function validateShape(value: unknown, schema: Schema, path: (string | number)[]
 export function validateSparseConfig(input: unknown, global = false): DsmmPluginConfig {
   if (isRoutingRecord(input)) rejectDeprecatedFields(input);
   const config = copyJson(input) as DsmmPluginConfig;
+  stripRetiredConfigFields(config);
   if (isRoutingRecord(config.roleRouting)) {
     for (const [role, policy] of Object.entries(config.roleRouting)) if (isRoutingRecord(policy) && Object.hasOwn(policy, "levels")) {
       if (!(DSMM_ROLE_IDS as readonly string[]).includes(role)) throw new DsmmConfigValidationError("unknown-field", ["roleRouting", role]);
@@ -844,8 +860,15 @@ export function isRootRoleEnabled(settings: DsmmSettings, id: DsmmRoleId): boole
 }
 
 function resolvePresetSettings(config: DsmmPluginConfig["presets"]): DsmmPresetSettings {
-  if (config !== undefined) validateShape(config, PRESETS_SCHEMA, ["presets"]);
-  return config?.root === undefined ? {} : { root: config.root };
+  let normalized = config;
+  if (isRoutingRecord(config) && Object.hasOwn(config, "materialize")) {
+    const record = config as Record<string, unknown>;
+    if (typeof record.materialize !== "boolean") throw new DsmmConfigValidationError("invalid-type", ["presets", "materialize"]);
+    const { materialize: _retired, ...rest } = record;
+    normalized = rest as DsmmPluginConfig["presets"];
+  }
+  if (normalized !== undefined) validateShape(normalized, PRESETS_SCHEMA, ["presets"]);
+  return normalized?.root === undefined ? {} : { root: normalized.root };
 }
 
 function resolveWorkflowSettings(config: DsmmPluginConfig["workflow"]): DsmmWorkflowSettings {
@@ -859,23 +882,30 @@ function resolveWorkflowSettings(config: DsmmPluginConfig["workflow"]): DsmmWork
 
 export function resolveGuardSettings(config: DsmmPluginConfig["guards"]): DsmmGuardSettings {
   const defaults = DEFAULT_DSMM_SETTINGS.guards;
-  if (config !== undefined && Object.hasOwn(config, "gitWriteScope")) validateShape(config.gitWriteScope, GIT_WRITE_SCOPE_SCHEMA, ["guards", "gitWriteScope"]);
+  let normalized = config;
+  if (isRoutingRecord(config) && Object.hasOwn(config, "planFormatValidation")) {
+    const record = config as Record<string, unknown>;
+    if (typeof record.planFormatValidation !== "boolean") throw new DsmmConfigValidationError("invalid-type", ["guards", "planFormatValidation"]);
+    const { planFormatValidation: _retired, ...rest } = record;
+    normalized = rest as DsmmPluginConfig["guards"];
+  }
+  if (normalized !== undefined && Object.hasOwn(normalized, "gitWriteScope")) validateShape(normalized.gitWriteScope, GIT_WRITE_SCOPE_SCHEMA, ["guards", "gitWriteScope"]);
 
   return {
     ...defaults,
-    ...config,
+    ...normalized,
     toolOutputTruncation: {
       ...defaults.toolOutputTruncation,
-      ...config?.toolOutputTruncation,
+      ...normalized?.toolOutputTruncation,
       maxInlineBytes: normalizePositiveInteger(
-        config?.toolOutputTruncation?.maxInlineBytes,
+        normalized?.toolOutputTruncation?.maxInlineBytes,
         defaults.toolOutputTruncation.maxInlineBytes
       )
     },
     questionLabelHelper: {
       ...defaults.questionLabelHelper,
-      ...config?.questionLabelHelper,
-      maxLabelChars: normalizePositiveInteger(config?.questionLabelHelper?.maxLabelChars, defaults.questionLabelHelper.maxLabelChars)
+      ...normalized?.questionLabelHelper,
+      maxLabelChars: normalizePositiveInteger(normalized?.questionLabelHelper?.maxLabelChars, defaults.questionLabelHelper.maxLabelChars)
     }
   };
 }
