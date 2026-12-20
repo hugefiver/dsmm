@@ -103,15 +103,6 @@ function commandDisposer(value: unknown): () => void {
   return typeof value === "function" ? value as () => void : () => {};
 }
 
-export function registerDeepworkCommand(
-  readyCtx: DshContext,
-  controller: DeepworkModeController,
-  getSettings: DsmmSettingsGetter
-): () => void {
-  const commands = readyCtx.get?.<DshCommandsRegistry>("commands") ?? readyCtx.commands;
-  return commands === undefined ? () => {} : commandDisposer(commands.register(createDeepworkCommandDefinition(controller, getSettings)));
-}
-
 export function registerDsmmStatusCommand(
   readyCtx: DshContext,
   controller: DeepworkModeController,

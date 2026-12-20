@@ -18,7 +18,7 @@ export function fieldLabel(path: readonly string[], t: Locale["t"]): string {
   const key = path.at(-1)!;
   if (path[0] === "permissionControl" && ["outsideReads", "webSearch", "webFetch", "rules", "nativeCommands", "rule"].includes(key)) return permissionText(t)(key as PermissionLocaleKey);
   if (path[0] === "guards") {
-    const guard: Partial<Record<string, PermissionLocaleKey>> = { scope: "guardScope", shellCommandSafety: "shellSafety", gitWriteGuard: "gitWrite", toolOutputTruncation: "toolOutputTruncation", planFormatValidation: "planValidation", questionLabelHelper: "questionLabels", todoDisciplineHelper: "todoDiscipline",
+    const guard: Partial<Record<string, PermissionLocaleKey>> = { scope: "guardScope", shellCommandSafety: "shellSafety", gitWriteGuard: "gitWrite", toolOutputTruncation: "toolOutputTruncation", questionLabelHelper: "questionLabels", todoDisciplineHelper: "todoDiscipline",
       enabled: "enabled", maxInlineBytes: "maxInlineBytes", maxLabelChars: "maxLabelChars" };
     const mapped = guard[key]; if (mapped !== undefined) return permissionText(t)(mapped);
   }

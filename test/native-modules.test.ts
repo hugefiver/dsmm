@@ -231,7 +231,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
     // Same first-party bundle installed, but DW substrate never mounts on this Host.
     let foreignProvider: ReturnType<typeof mounted.subagents.getProvider>;
     let gitBodies = 0, readBodies = 0;
-    const cold = await nativeRoutingFixture({ ...config, guards: { scope: "always", gitWriteGuard: "deny" }, presets: { materialize: true }, lsp: { enabled: true, command: "module-off-must-not-spawn" } }, {
+    const cold = await nativeRoutingFixture({ ...config, guards: { scope: "always", gitWriteGuard: "deny" }, lsp: { enabled: true, command: "module-off-must-not-spawn" } }, {
       nativePresets: true, home: mounted.home, profileDir: mounted.profileDir,
       fixtureTools: [{ name: "read", description: "Public native read stub; no filesystem access", parameters: {},
         output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: String(value) }] },
@@ -261,7 +261,6 @@ test("real Loader module admission preserves busy captures, fences off work, and
     assert.equal(DSMM_ROLE_IDS.filter((role) => cold.subagents.getProvider(`dsmm-role-${role.slice(5)}`) !== undefined).length, 1, "zero DSMM providers; only the preexisting foreign provider survives");
     assert.equal((await cold.ctx.agentPresets.list()).filter((preset) => preset.id.startsWith("dsmm-")).length, 1, "zero DSMM standing registrations; static legacy picker entry remains");
     const desiredCold = await coldDeployment.readDesired();
-    assert.equal(existsSync(desiredCold.profile.presets!.root!), false, "cold-off does not materialize DW assets");
     const coldRoot = await cold.create();
     assert.deepEqual(await cold.ctx.skills.list({ scope: coldRoot }), []);
     const foreignTool = await executeFixtureTool(coldRoot.ctx.tools, { agent: coldRoot, name: "dsmm_coding", arguments: {}, callId: ToolCallId("foreign-module-off"), signal: new AbortController().signal });

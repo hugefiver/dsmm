@@ -42,7 +42,6 @@ export const Config = new Proxy(DSMM_NATIVE_CONFIG_SCHEMA, { apply(_target, _rec
 export type { DeepworkSessionEventMap } from "./dsh-events.js";
 export type { DsmmRoleDefinition, DsmmRoleId } from "./roles.js";
 export { DSMM_ROLE_IDS, DSMM_ROLES, isDsmmRoleId, renderAgentCordis, renderPresetMetadata } from "./roles.js";
-export { DSMM_MANAGED_PRESET_MARKER, materializeRolePresets, reconcileRolePresets, resolveManagedPresetRoot } from "./preset-materializer.js";
 export { DSMM_GUARD_PREFIX, decidePostToolExecution, decidePreToolExecution, isSafetyScopeActive, registerSafetyGuards, truncateTextMiddle } from "./guards.js";
 export { DEFAULT_DSMM_LSP_SETTINGS, DSMM_LSP_SERVER_NAME, DSMM_LSP_TOOL_NAMES, parseLspSmokeCommand, publicLspToolName, renderLspMcpPatch, resolveLspSettings, toDshMcpClientConfig } from "./lsp.js";
 export type { DshMcpStdioConfig, DsmmLspSettings, DsmmLspToolName, DsmmLspRuntimeState } from "./lsp.js";
@@ -89,8 +88,8 @@ export type { DsmmHostStartupOptions } from "./runtime-integration.js";
 export { DsmmNativeLlmRuntime } from "./llm-runtime.js";
 export type { DsmmLlmAdmission, DsmmLlmCallConfig, DsmmLlmHostOwner, DsmmLlmGeneration, DsmmJson } from "./host-llm.js";
 export { registerRuntimeRecovery } from "./runtime-recovery.js";
-export { classifyRecoveryFailure, foldAttemptedRecoveryRoutes, foldDurableRecoveryWork, selectFallbackRoute } from "./recovery-policy.js";
-export type { DurableRecoveryWork, RecoveryFailureDecision } from "./recovery-policy.js";
+export { foldDurableRecoveryWork } from "./recovery-policy.js";
+export type { DurableRecoveryWork } from "./recovery-policy.js";
 
 export function createDsmmHostPlugin(startup: DsmmHostStartupOptions) {
   assertSupportedHostStartup(startup);

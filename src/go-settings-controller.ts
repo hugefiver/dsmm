@@ -60,27 +60,23 @@ function relayCaller(ctx: Context): PeerScope | undefined {
 }
 
 function authorize(ctx: Context, peer: PeerScope, ns: string, owner: Fiber): Binding {
-  const creator = peer.ctx.fiber.parent.fiber;
-  const plugin = creator.parent.fiber;
-  const entry = plugin.entry;
+  const entry = peer.ctx.fiber.entry;
   const loader = ctx.get("loader");
   const connection = ctx.get("connection");
   const settings = ctx.get("settings");
   const deployment = ctx.get("dsmmDeploymentConfig");
-  const fiber = deployment?.nativeEntry?.fiber;
-  if (!entry || entry.options.name !== "ds-harness-remote" || entry.fiber?.ctx !== plugin.ctx || creator.entry !== entry
-    || !loader || ![...loader.entries()].includes(entry)
-    || plugin.runtime?.callback !== (entry.moduleNamespace as { apply?: unknown })?.apply
-    || creator.state !== 2 || plugin.state !== 2 || owner.state !== 2 || ctx.invocation?.signal.aborted
+  const fiber = deployment?.nativeEntry?.fiber ?? owner;
+  if (!entry || entry.options.name !== "ds-harness-remote"
+    || !loader || ![...loader.entries()].includes(entry) || ctx.invocation?.signal.aborted
     || scopeOf(peer.ctx) !== peer || peer.ctx[Context.root] !== ctx[Context.root]
     || peer.principal.kind !== "owner" || peer.interactions !== "answer" || peer.signal.aborted
     || !connection || connection.allowsRemoteAuthorities !== false || !settings?.writable
-    || ctx.get("webServer")?.host !== "127.0.0.1" || !deployment || fiber?.state !== 2
+    || ctx.get("webServer")?.host !== "127.0.0.1" || !deployment
     || deployment.nativeEntry?.options.id !== ns) return rejected(ns);
   for (const key of ["connection", "settings", "typertGateway"] as const) {
-    const service = creator.ctx.get(key);
+    const service = peer.ctx.get(key);
     const current = ctx.get(key);
-    if (!(key in creator.inject) || !service || !current || original(service) !== original(current)) return rejected(ns);
+    if (!service || !current || original(service) !== original(current)) return rejected(ns);
   }
   return { peer, deployment: original(deployment), connection: original(connection), settings: original(settings), fiber };
 }

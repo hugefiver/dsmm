@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { test, mock } from "node:test";
+import { test } from "node:test";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
 import { foldSubagentDescriptor } from "@deepseek-ai/dsh-subagent";
 import { getTraceable } from "@deepseek-ai/cordis";
 import type { StreamChunk } from "@deepseek-ai/dsh-llm";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { ToolRestriction } from "@deepseek-ai/dsh-tools";
-import fs, { mkdirSync, writeFileSync } from "node:fs";
-import { syncBuiltinESMExports } from "node:module";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { counterTools, executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import type { DshAgent as PackageDshAgent, DshContext } from "../lib/dsh-types.js";
@@ -390,41 +389,6 @@ test("opt-in native continuable role accepts a second message on the same child,
   } finally { await f.dispose(); }
 });
 
-test("host-denied plan edits must not read or disclose the target outside the native read boundary", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: true });
-  try {
-    const directory = join(f.profileDir, "docs", "superpowers", "plans");
-    mkdirSync(directory, { recursive: true });
-    const path = join(directory, "host-denied.md");
-    writeFileSync(path, "- [private-checklist] HOST_READ_DENIED_SENTINEL\nreplace me\n");
-    const parent = await f.create({ cwd: f.profileDir });
-    const before = fs.readFileSync(path, "utf8");
-    let reads = 0, dispatches = 0;
-    const readFile = fs.readFileSync;
-    const spy = mock.method(fs, "readFileSync", (...args: Parameters<typeof fs.readFileSync>) => {
-      if (args[0] === path) reads++;
-      return readFile(...args);
-    });
-    syncBuiltinESMExports();
-    f.ctx.on("tools/execute", async (exec, next) => { if (exec.name === "edit" || exec.name === "read") dispatches++; return next(); });
-    let hostDecisions = 0;
-    f.ctx.on("tools/pre-execute", async (exec, next) => {
-      if (exec.name === "read" || exec.name === "edit") { hostDecisions++; return { kind: "deny", reason: "HOST_FILE_POLICY_DENIED" }; }
-      return next();
-    });
-    try {
-      const result = await executeFixtureTool(parent.ctx.tools, { name: "edit", callId: ToolCallId("host-denied-plan-edit"), arguments: { file_path: path, old_string: "replace me", new_string: "replacement" }, agent: parent, signal: new AbortController().signal });
-      assert.equal(result.isError, true);
-      assert.match(JSON.stringify(result), /unsupported-full-preview/);
-      assert.doesNotMatch(JSON.stringify(result), /HOST_READ_DENIED_SENTINEL/, "format helpers must not turn a denied target into a Node.js filesystem read oracle");
-      assert.equal(reads, 0);
-      assert.equal(dispatches, 0);
-      assert.equal(hostDecisions, 0, "the unsupported protected edit refuses before requesting downstream work");
-    } finally { spy.mock.restore(); syncBuiltinESMExports(); }
-    assert.equal(fs.readFileSync(path, "utf8"), before);
-  } finally { await f.dispose(); }
-});
-
 test("alias capability checks also reject route options contributed by its admitted configuration", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "configured-review" } } } }, {
     spawn: false, nativePresets: true, managedRuntime: true, async beforeDsmm(ctx) {
@@ -444,36 +408,5 @@ test("alias capability checks also reject route options contributed by its admit
     assert.equal(result.isError, true); assert.equal(result.error?.info?.code, "UNSUPPORTED_CAPABILITY");
     assert.equal(f.adapter.calls.length, 0);
     assert.deepEqual(f.agents.list(), [parent]);
-  } finally { await f.dispose(); }
-});
-
-test("native complete plan writes preserve host refusal, observation/CAS, malformed-content rejection and ordinary edit semantics", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: true }, { nativeFs: true });
-  try {
-    const parent = await f.create({ cwd: f.profileDir });
-    const path = join(f.profileDir, "docs", "superpowers", "plans", "complete.md");
-    mkdirSync(join(f.profileDir, "docs", "superpowers", "plans"), { recursive: true });
-    const run = (name: string, args: unknown) => executeFixtureTool(parent.ctx.tools, { name, arguments: args, callId: ToolCallId(`native-plan-${name}`), agent: parent, signal: new AbortController().signal });
-    const content = "# Complete native plan\n\n- [ ] Verify implementation\n";
-    assert.equal((await run("write", { file_path: path, content })).isError, false);
-    assert.equal(fs.readFileSync(path, "utf8"), content);
-    assert.equal((await run("write", { file_path: path, content: "- [private-checklist] supplied malformed plan\n" })).isError, true);
-    assert.equal(fs.readFileSync(path, "utf8"), content);
-    let denyWrite = true;
-    f.ctx.on("tools/pre-execute", async (exec, next) => exec.name === "write" && denyWrite ? { kind: "deny", reason: "NATIVE_STRONGER_WRITE_DENY" } : next());
-    assert.match(JSON.stringify(await run("write", { file_path: path, content: "# Approved shape\n- [ ] still denied\n" })), /NATIVE_STRONGER_WRITE_DENY/);
-    assert.equal(fs.readFileSync(path, "utf8"), content);
-    denyWrite = false;
-    writeFileSync(path, "# External change\n- [ ] external\n");
-    const stale = await run("write", { file_path: path, content });
-    assert.equal(stale.isError, true); assert.match(JSON.stringify(stale), /stale|changed|version/i);
-    assert.equal(fs.readFileSync(path, "utf8"), "# External change\n- [ ] external\n");
-    const ordinary = join(f.profileDir, "ordinary.txt");
-    writeFileSync(ordinary, "old old\n");
-    assert.equal((await run("edit", { file_path: ordinary, old_string: "old", new_string: "new" })).isError, true, "unobserved native edit cannot gain a read pin from DSMM");
-    assert.equal((await run("read", { file_path: ordinary })).isError, false);
-    assert.equal((await run("edit", { file_path: ordinary, old_string: "old", new_string: "new" })).isError, true, "native unique-match refusal remains");
-    assert.equal((await run("edit", { file_path: ordinary, old_string: "old", new_string: "new", replace_all: true })).isError, false);
-    assert.equal(fs.readFileSync(ordinary, "utf8"), "new new\n");
   } finally { await f.dispose(); }
 });

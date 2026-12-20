@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { canonicalModelRouteJson, normalizeModelRouteJson, sameModelRouteJson } from "../src/route-json.ts";
 import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, deploymentEditorSchema, normalizeLevelOverride, resolveConfig, resolveDeployment, validateDeploymentPath, validateSparseConfig } from "../src/settings.ts";
 import { parseProfileDocument, resolveProfileSettings, validateProfileOverlay } from "../src/profiles.ts";
 import { parseChildAdmissionCapture } from "../src/child-capture.ts";
 import type { ChildAdmissionCapture, ChildAdmissionCaptureV3 } from "../src/child-capture.ts";
-import { ProfileStore } from "../src/profile-store.ts";
 import { parseDsmmInvocationView, TYPERT_REMOTE } from "../src/profile-remote.ts";
 
 const route = { provider: "fixture", model: "finite-model", reasoningEffort: "medium", temperature: 0, maxTokens: 1, stop: [],
@@ -117,23 +113,17 @@ function capture(initialRoute: ChildAdmissionCapture["invocation"]["initialRoute
     authorityCeiling: { roles: ["dsmm-reviewer"], readOnly: true, allowRouteOverride: false, maxDepth: 1 }, toolTopology: "per-role" };
 }
 
-test("v3 persists full routes and capture grammar rejects degraded or non-route policy", async () => {
-  const root = await mkdtemp(join(tmpdir(), "dsmm-route-json-"));
-  try {
-    const store = new ProfileStore(join(root, "dsmm-profiles"));
-    const saved = await store.save({ id: "raw-route", expectedRevision: null, content });
-    assert.equal((await new ProfileStore(store.profileDir).read(saved.id)).content, content);
+test("v3 captures retain full routes and reject degraded or non-route policy", () => {
     const input = capture(route);
-    const written = await store.createChildAdmission(input);
+    const written = parseChildAdmissionCapture(input);
     assert.deepEqual(written, input);
     assert.ok(Object.isFrozen(written.invocation.initialRoute.custom_nested));
-    assert.deepEqual(await new ProfileStore(store.profileDir).readChildAdmission(input.childSessionId, input.parentSessionId), input);
     const { modelParameterPolicy: _policy, delegationMode: _delegationMode, invocation: { requestedRoute: _requested, effortSource: _source, ...invocation }, ...legacy } = capture({ provider: "fixture", model: "old", reasoningEffort: "low" });
     const old: ChildAdmissionCapture = { ...legacy, version: 1, invocation, runtimePolicyCapture: { ...legacy.runtimePolicyCapture,
       deepseekV4ProCalibration: "auto", deepseekV4ProDefaultReasoningEffort: "high", deepseekFlashCalibration: "off", deepseekFlashDefaultReasoningEffort: "low" } };
     old.runtimePolicyCapture.roleRouting = {};
   old.runtimePolicyCapture.runtimeRecovery.fallbackRoutes = [];
-  await assert.rejects(store.createChildAdmission(old), { code: "validation" });
+    assert.deepEqual(parseChildAdmissionCapture(old).version, 1);
     assert.throws(() => parseChildAdmissionCapture({ ...input, parameters: {} }));
     const missingGuard = structuredClone(input); Reflect.deleteProperty(missingGuard.runtimePolicyCapture.guards, "gitWriteGuard");
     assert.throws(() => parseChildAdmissionCapture(missingGuard));
@@ -141,7 +131,6 @@ test("v3 persists full routes and capture grammar rejects degraded or non-route 
     assert.throws(() => parseChildAdmissionCapture({ ...old, invocation: { ...old.invocation, initialRoute: route } }));
     assert.throws(() => parseChildAdmissionCapture({ ...old, runtimePolicyCapture: { ...old.runtimePolicyCapture, modelParameters: { passthrough: true } } }));
     assert.throws(() => parseChildAdmissionCapture({ ...old, version: 3 }));
-  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("strict native route DTO codecs preserve extras while non-route unknown fields remain rejected", () => {

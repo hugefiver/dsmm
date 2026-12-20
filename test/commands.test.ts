@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { createSession } from "./session-fixture.ts";
 import type { DshCommandInvocation, DshCommandsRegistry, DshContext } from "../lib/dsh-types.js";
-import { DSMM_STATUS_COMMAND, parseDeepworkCommandInput, registerDeepworkCommand, registerDsmmStatusCommand } from "../lib/commands.js";
+import { DSMM_STATUS_COMMAND, createDeepworkCommandDefinition, parseDeepworkCommandInput, registerDsmmStatusCommand } from "../lib/commands.js";
 import { DEFAULT_DSMM_SETTINGS, resolveConfig } from "../lib/settings.js";
 import type { DsmmSettingsGetter } from "../lib/settings.js";
 import { liveRolePolicyIdentity, pinRoleRoute } from "../lib/role-routing.js";
@@ -13,45 +13,13 @@ import { DeepworkModeController } from "../lib/state.js";
 type RegisteredCommand = Parameters<DshCommandsRegistry["register"]>[0];
 
 function captureCommand(settings = DEFAULT_DSMM_SETTINGS): RegisteredCommand {
-  let command: RegisteredCommand | undefined;
-  const controller = new DeepworkModeController({});
-  const ctx: DshContext = {
-    commands: { register(value) { command = value; } }
-  };
-
-  registerDeepworkCommand(ctx, controller, () => settings);
-  assert.ok(command);
-  return command;
+  return createDeepworkCommandDefinition(new DeepworkModeController({}), () => settings);
 }
 
 test("parseDeepworkCommandInput handles off and message forms", () => {
   assert.deepEqual(parseDeepworkCommandInput(""), { action: "on", message: "" });
   assert.deepEqual(parseDeepworkCommandInput(" off"), { action: "off", message: "" });
   assert.deepEqual(parseDeepworkCommandInput(" build the feature"), { action: "on", message: "build the feature" });
-});
-
-test("registerDeepworkCommand is optional when commands service is absent", () => {
-  const controller = new DeepworkModeController({});
-  assert.doesNotThrow(() => registerDeepworkCommand({}, controller, () => DEFAULT_DSMM_SETTINGS));
-});
-
-test("registerDeepworkCommand resolves the optional commands service without an inject declaration", () => {
-  let command: RegisteredCommand | undefined;
-  const controller = new DeepworkModeController({});
-  const ctx = new Proxy({
-    get(name: string) {
-      if (name !== "commands") return undefined;
-      return { register(value: RegisteredCommand) { command = value; } };
-    }
-  }, {
-    get(target, property, receiver) {
-      if (property === "commands") throw new Error("commands was read directly without inject");
-      return Reflect.get(target, property, receiver);
-    }
-  }) as unknown as DshContext;
-
-  assert.doesNotThrow(() => registerDeepworkCommand(ctx, controller, () => DEFAULT_DSMM_SETTINGS));
-  assert.equal(command?.name, "deepwork");
 });
 
 test("registerDsmmStatusCommand is optional and resolves commands through get without direct property access", () => {

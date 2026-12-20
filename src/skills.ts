@@ -90,8 +90,7 @@ export interface BundledSkillProviderOptions {
   controller: DeepworkModeController;
   getSettings: DsmmSettingsGetter;
   catalogReady?: () => boolean;
-  /** Body I/O seam for deterministic cancellation/race contract tests. */
-  load?: typeof readBundledSkill;
+  load?: (name: DsmmAvailableSkillName, signal: AbortSignal) => Promise<DshSkillRegistration>;
 }
 
 /** Exact Agent layer, native revision cache, metadata-only ancestor avoidance. */
@@ -144,12 +143,9 @@ export function registerBundledSkills(ctx: Context, skills: DshSkillRegistry, op
           const snapshot = await ancestor(lookup, signal);
           signal.throwIfAborted();
           if (!snapshot.complete || occupied(snapshot, name) || generation !== current || locator.parent !== scopeParentOf(agentScope)) return undefined;
-          const body = await (options.load ?? readBundledSkill)(name, signal);
-          signal.throwIfAborted();
-          if (generation !== current || !names().includes(name) || locator.parent !== scopeParentOf(agentScope)) return undefined;
-          const after = await ancestor(lookup, signal);
-          signal.throwIfAborted();
-          return after.complete && !occupied(after, name) && generation === current && locator.parent === scopeParentOf(agentScope) ? body : undefined;
+           const body = await (options.load ?? readBundledSkill)(name, signal);
+           signal.throwIfAborted();
+           return generation === current && names().includes(name) && locator.parent === scopeParentOf(agentScope) ? body : undefined;
         }
       };
     });

@@ -107,7 +107,7 @@ test("all allowed runtime families round-trip through the existing resolver", ()
     defaultActive: true,
     roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "review", reasoningEffort: "max" }, fallbackRoutes: [] } },
     workflow: { policy: "risk-based", strictGates: false, reviewCap: 0, finalReviewPolicy: "off" },
-    guards: { scope: "always", shellCommandSafety: false, gitWriteGuard: "deny", gitWriteScope: "high-risk", toolOutputTruncation: { enabled: false, maxInlineBytes: 512 }, questionLabelHelper: { enabled: false, maxLabelChars: 20 }, planFormatValidation: false, todoDisciplineHelper: false },
+    guards: { scope: "always", shellCommandSafety: false, gitWriteGuard: "deny", gitWriteScope: "high-risk", toolOutputTruncation: { enabled: false, maxInlineBytes: 512 }, questionLabelHelper: { enabled: false, maxLabelChars: 20 }, todoDisciplineHelper: false },
     runtimeRecovery: { enabled: true, retryOnStatusCodes: [], retryOnCodes: [], fallbackRoutes: [{ provider: "fixture", model: "recover", reasoningEffort: "xhigh" }], maxFallbackAttempts: 0, idleContinuation: { enabled: false, maxContinuations: 0, prompt: "Continue\ncarefully." } }
   }));
   const settings = resolveProfileSettings({}, document.settings);

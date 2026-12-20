@@ -13,7 +13,6 @@ import type {
   DshRequestErrorAction,
   DshSessionEvent
 } from "../lib/dsh-types.js";
-import { foldAttemptedRecoveryRoutes } from "../lib/recovery-policy.js";
 import { registerRuntimeRecovery } from "../lib/runtime-recovery.js";
 import { DEFAULT_DSMM_SETTINGS, resolveConfig } from "../lib/settings.js";
 import type { DsmmSettings } from "../lib/settings.js";
@@ -366,33 +365,6 @@ test("an empty target-step route history fails open even when the live request h
   const downstream = config();
 
   assert.equal(await harness.error(errorFrame(agent.agent)), undefined);
-  assert.equal(await harness.request(requestFrame(agent.agent), downstream), downstream);
-  assert.deepEqual(harness.warnings, []);
-});
-
-test("malformed boundaries do not hide the exact live route from durable cap enforcement", async () => {
-  const events: DshSessionEvent[] = [
-    { type: "request/header", data: { reason: "initial", header: { config: { provider: "primary", model: "a" } } } },
-    { type: "step/start", data: { turn: 1, step: 1 } },
-    { type: "request/header", data: { reason: "change", header: { config: { provider: "fallback", model: "b" } } } },
-    { type: "step/start", data: { turn: -1, step: 1 } },
-    { type: "request/header", data: { reason: "change", header: { config: { provider: "fallback", model: "c" } } } },
-    { type: "step/end", data: { turn: 1, step: 1 } }
-  ];
-  const settings = recoverySettings({
-    fallbackRoutes: [{ provider: "fallback", model: "d" }],
-    maxFallbackAttempts: 2
-  });
-  const harness = runtimeRecoveryHarness(() => settings);
-  const agent = harness.createAgent(events, { config: { provider: "fallback", model: "c" } });
-  const downstream = config({ provider: "fallback", model: "c" });
-
-  assert.deepEqual(foldAttemptedRecoveryRoutes(events, 1, 1), [
-    { provider: "primary", model: "a" },
-    { provider: "fallback", model: "b" },
-    { provider: "fallback", model: "c" }
-  ]);
-  assert.equal(await harness.error(errorFrame(agent.agent, { provider: "fallback" })), undefined);
   assert.equal(await harness.request(requestFrame(agent.agent), downstream), downstream);
   assert.deepEqual(harness.warnings, []);
 });

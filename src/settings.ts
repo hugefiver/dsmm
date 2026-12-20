@@ -46,7 +46,6 @@ export interface DsmmWorkflowSettings {
 }
 
 export interface DsmmPresetSettings {
-  materialize: boolean;
   root?: string;
 }
 
@@ -80,7 +79,6 @@ export interface DsmmGuardSettings {
     enabled: boolean;
     maxInlineBytes: number;
   };
-  planFormatValidation: boolean;
   questionLabelHelper: {
     enabled: boolean;
     maxLabelChars: number;
@@ -247,9 +245,7 @@ export const DEFAULT_DSMM_SETTINGS: DsmmSettings = {
   roles: createDefaultRoleSettings(),
   roleRouting: {},
   runtimePolicy: DEFAULT_DSMM_RUNTIME_POLICY,
-  presets: {
-    materialize: false
-  },
+  presets: {},
   subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false, encourageSubagent: false } },
   workflow: {
     policy: "risk-based",
@@ -266,7 +262,6 @@ export const DEFAULT_DSMM_SETTINGS: DsmmSettings = {
       enabled: true,
       maxInlineBytes: 12000
     },
-    planFormatValidation: true,
     questionLabelHelper: {
       enabled: true,
       maxLabelChars: 30
@@ -355,7 +350,6 @@ const ROLE_ROUTING_VALIDATION_SCHEMA = Schema.transform(Schema.any(), (input: un
 });
 
 const PRESETS_SCHEMA = Schema.object({
-  materialize: Schema.boolean().default(DEFAULT_DSMM_SETTINGS.presets.materialize),
   root: Schema.string()
 });
 const NATIVE_MODEL_ROUTING_SCHEMA = Schema.object({
@@ -428,7 +422,6 @@ const GUARDS_SCHEMA = Schema.object({
   gitWriteGuard: GIT_WRITE_POLICY_SCHEMA,
   gitWriteScope: GIT_WRITE_SCOPE_SCHEMA,
   toolOutputTruncation: TOOL_OUTPUT_TRUNCATION_SCHEMA,
-  planFormatValidation: Schema.boolean().default(DEFAULT_DSMM_SETTINGS.guards.planFormatValidation),
   questionLabelHelper: QUESTION_LABEL_HELPER_SCHEMA,
   todoDisciplineHelper: Schema.boolean().default(DEFAULT_DSMM_SETTINGS.guards.todoDisciplineHelper)
 });
@@ -852,10 +845,7 @@ export function isRootRoleEnabled(settings: DsmmSettings, id: DsmmRoleId): boole
 
 function resolvePresetSettings(config: DsmmPluginConfig["presets"]): DsmmPresetSettings {
   if (config !== undefined) validateShape(config, PRESETS_SCHEMA, ["presets"]);
-  return {
-    materialize: config?.materialize ?? DEFAULT_DSMM_SETTINGS.presets.materialize,
-    ...(config?.root === undefined ? {} : { root: config.root })
-  };
+  return config?.root === undefined ? {} : { root: config.root };
 }
 
 function resolveWorkflowSettings(config: DsmmPluginConfig["workflow"]): DsmmWorkflowSettings {

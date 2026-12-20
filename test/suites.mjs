@@ -25,14 +25,14 @@ export const moduleSuites = Object.freeze({
   ]),
   "routing-model": Object.freeze([
     /^(?:agent-presets|child-|commands|configured-root-|mode|model-|role-|roles|root-|route-|subagent-routing-)/u,
-    /^client-(?:children|native-model-intent|role-tool|subagent-routing)/u,
+     /^client-(?:native-model-intent|role-tool|subagent-routing)/u,
     /^native-(?:context-identification|delegation|model|request|root|route|role|subagent-routing)/u,
   ]),
   "frontend-package": Object.freeze([
     /^(?:assets|client-|frontend-|generate-role-assets|ordinary-module-delivery|package)/u,
   ]),
   "workflow-resources": Object.freeze([
-    /^(?:plan-validation|prompt-|prompts|skills)/u,
+    /^(?:prompt-|prompts|skills)/u,
   ]),
 });
 
@@ -44,7 +44,6 @@ export const integrationSuites = Object.freeze({
   ]),
   "host-boundaries": Object.freeze([
     "native-host-route-boundaries.test.ts",
-    "web-fetch-fakeip-rc1.test.ts",
   ]),
   "native-runtime": Object.freeze([
     "host-core-integration.test.ts",

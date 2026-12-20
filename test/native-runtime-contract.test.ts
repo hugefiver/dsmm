@@ -14,7 +14,6 @@ import { SystemPrompt, renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
 import type { DshAgent as PackageDshAgent, DshContext, DshSkillCandidate, DshSkillProvider, DshSkillRegistry } from "../lib/dsh-types.js";
 import { registerSafetyGuards } from "../lib/guards.js";
-import { resolveManagedPresetRoot } from "../lib/preset-materializer.js";
 import { DSMM_ROLE_IDS, DSMM_ROLES } from "../lib/roles.js";
 import { buildRoleIdentity } from "../lib/prompt-content.js";
 import { resolveConfig, type DsmmPluginConfig } from "../lib/settings.js";
@@ -27,40 +26,6 @@ type DshAgent = Omit<PackageDshAgent, "ctx">;
 const noRoles = Object.fromEntries(DSMM_ROLE_IDS.map((id) => [id, false]));
 const native = () => nativeRoutingFixture({ roles: noRoles }, { nativePresets: true, spawn: false });
 const adapterAgent = (agent: import("@deepseek-ai/dsh-agent").Agent): DshAgent => agent;
-
-test("fixture Hosts isolate default preset roots without relocating shared profiles or explicit caller roots", async () => {
-  const profileDir = mkdtempSync(join(tmpdir(), "dsmm-fixture-root-contract-"));
-  const marker = join(profileDir, ".run-owner"), owner = `native-fixture-root-contract:${profileDir}`;
-  writeFileSync(marker, owner, { flag: "wx" });
-  const fixtures: Awaited<ReturnType<typeof nativeRoutingFixture>>[] = [];
-  try {
-    await Promise.all([0, 1].map(async () => {
-      const f = await nativeRoutingFixture({}, { profileDir, spawn: false }); fixtures.push(f);
-    }));
-    const [a, b] = fixtures;
-    const runtime = (f: typeof a) => f.ctx.get("dsmmProfileRuntime") as import("../lib/profile-runtime.js").DsmmProfileRuntime;
-    const roots = fixtures.map((f) => resolveManagedPresetRoot(runtime(f).getSettings()));
-    assert.notEqual(roots[0], roots[1], "independent Hosts must not inherit the shared DSH_HOME preset root");
-    assert.equal(a.profileDir, profileDir); assert.equal(b.profileDir, profileDir);
-    const saved = await runtime(a).save({ id: "fixture-shared", expectedRevision: null,
-      content: '{"version":1,"id":"fixture-shared","settings":{}}' });
-    assert.equal((await runtime(b).read(saved.id)).revision, saved.revision);
-    const explicitRoot = join(profileDir, "caller-presets");
-    mkdirSync(explicitRoot);
-    const callerFile = join(explicitRoot, "caller.txt");
-    writeFileSync(callerFile, "caller-owned preset content", { flag: "wx" });
-    const c = await nativeRoutingFixture({ presets: { root: explicitRoot, materialize: true } }, { profileDir, spawn: false, nativePresets: true, managedRuntime: true });
-    fixtures.push(c);
-    assert.equal(resolveManagedPresetRoot(runtime(c).getSettings()), explicitRoot);
-    assert.equal(runtime(c).getSettings().presets.materialize, true);
-    await c.dispose();
-    assert.equal(readFileSync(callerFile, "utf8"), "caller-owned preset content", "fixture disposal must not delete caller-owned content");
-  } finally {
-    for (const f of fixtures) await f.dispose();
-    assert.equal(readFileSync(marker, "utf8"), owner);
-    rmSync(profileDir, { recursive: true, force: true });
-  }
-});
 
 test("Agent scope-only assembly resolves the common section without context.agent", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true });

@@ -7,7 +7,7 @@ import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixtu
 
 test("the dispatcher is the only selectable standing root; the retired planner-root switch fails closed", () => {
   const config = resolveConfig(DSMM_CONFIG_SCHEMA({}));
-  assert.deepEqual(Object.keys(config.presets).sort(), ["materialize"]);
+  assert.deepEqual(Object.keys(config.presets), []);
   assert.equal(config.roles["dsmm-planner"], true);
   assert.equal(isRootRoleEnabled(config, "dsmm-orchestrator"), true);
   for (const role of ["dsmm-planner", "dsmm-builder", "dsmm-reviewer"] as const) {

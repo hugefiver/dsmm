@@ -397,14 +397,13 @@ test("effective settings are an exhaustive defensive copy with private paths and
     modelParameters: { passthrough: false },
     skills: { brainstorming: false },
     roles: { "dsmm-reviewer": false },
-    presets: { materialize: true, root: "C:/presets" },
+    presets: { root: "C:/presets" },
     workflow: { strictGates: false, reviewCap: 3, finalReviewPolicy: "reviewer-only" },
     guards: {
       scope: "always",
       shellCommandSafety: false,
       gitWriteGuard: "deny",
       toolOutputTruncation: { enabled: false, maxInlineBytes: 400 },
-      planFormatValidation: false,
       questionLabelHelper: { enabled: false, maxLabelChars: 11 },
       todoDisciplineHelper: false
     },

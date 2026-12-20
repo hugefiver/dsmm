@@ -21,7 +21,6 @@ The default scope is `deepwork-or-dsmm-agent`: helpers apply when the agent is i
       toolOutputTruncation:
         enabled: true
         maxInlineBytes: 12000
-      planFormatValidation: true
       questionLabelHelper:
         enabled: true
         maxLabelChars: 30
@@ -39,7 +38,6 @@ All DSMM guard messages begin with `[dsmm safety]`.
 - Git approval requests identify the applicable automatic Git actions. With `gitWriteGuard: ask`, uncovered DSMM rules require host approval; unavailable approval fails closed. Valid live-Agent rule approvals may satisfy later matching DSMM asks.
 - Git denial messages reject actions within `gitWriteScope` when `gitWriteGuard: deny`; approval memory cannot override deny.
 - `[dsmm safety] truncated ... output` marks accepted plain-text tool results that were replaced with a head/tail preview.
-- `[dsmm safety] plan file contains a malformed checklist entry: ...` rejects malformed checkbox lines in writes to `docs/superpowers/plans/*.md` and `.omo/plans/*.md`.
 - `[dsmm safety] question option label exceeds ... characters: ...` rejects `ask_user_question` option labels longer than `maxLabelChars`.
 - `[dsmm safety] todo list must keep at least one in_progress item while unfinished work remains; parallel work follows the host todo policy.` rejects unfinished lists without an active item; DSMM does not reject legitimate parallel active items supported by the host.
 - `[dsmm safety] todo content must use "[WHERE] [HOW] to [WHY] - expect [RESULT]": ...` applies only to explicitly selected legacy workflow policy. Risk-based policy preserves the native todo contract.

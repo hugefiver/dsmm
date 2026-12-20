@@ -145,7 +145,6 @@ const DEFAULT_GUARD_SETTINGS = {
     enabled: true,
     maxInlineBytes: 12000
   },
-  planFormatValidation: true,
   questionLabelHelper: {
     enabled: true,
     maxLabelChars: 30
@@ -186,9 +185,7 @@ test("default settings keep deepwork opt-in", () => {
     roles: DEFAULT_ROLE_SETTINGS,
     roleRouting: {},
     runtimePolicy: DEFAULT_DSMM_RUNTIME_POLICY,
-    presets: {
-      materialize: false
-    },
+    presets: {},
     subagents: { enableRunInBackground: false, forceBackground: false, backgroundMode: "one-shot", toolTopology: "per-role", allowRouteOverride: false, nativeModelRouting: { enabled: false, orchestratorEnabled: false, encourageSubagent: false } },
     workflow: DEFAULT_WORKFLOW_SETTINGS,
     guards: DEFAULT_GUARD_SETTINGS,
@@ -461,16 +458,6 @@ test("resolveConfig supports per-role toggles", () => {
 
   assert.equal(settings.roles["dsmm-reviewer"], false);
   assert.equal(settings.roles["dsmm-orchestrator"], true);
-});
-
-test("resolveConfig supports preset materialization settings", () => {
-  const settings = resolveConfig({ presets: { materialize: true, root: "/tmp/dsmm-presets" } });
-
-  assert.deepEqual(settings.presets, {
-    materialize: true,
-    root: "/tmp/dsmm-presets"
-  });
-  assert.deepEqual(resolveConfig({ presets: { materialize: true } }).presets, { materialize: true });
 });
 
 test("restart-scoped Config is the only deployment input, even on a legacy-shaped host", () => {

@@ -2,7 +2,6 @@ import type { DshContentBlock, DshContext, DshPostToolDecision, DshPreToolDecisi
 import { isDsmmRoleId } from "./roles.js";
 import type { DsmmSettings, DsmmSettingsGetter } from "./settings.js";
 import { resolveSelectedAgentPreset } from "./session-scope.js";
-import { validatePlanMutation } from "./plan-validation.js";
 import { evaluateGitCommand, classifyShellDialectViolation } from "./shell-command.js";
 import type { GitCommandAction, ShellDialect, ShellDialectViolation } from "./shell-command.js";
 import { isAbsolute, resolve } from "node:path";
@@ -241,11 +240,6 @@ export function decidePreToolExecution(exec: DshToolExecution, settings: DsmmSet
   const git = gitWriteDecision(exec, settings, simple);
   if (git !== undefined) return git;
   if (!settings.modules.deepwork.enabled) return undefined;
-
-  if (settings.guards.planFormatValidation) {
-    const plan = validatePlanMutation(exec);
-    if (plan !== undefined) return plan;
-  }
 
   const question = questionLabelDecision(exec, settings);
   if (question !== undefined) return question;

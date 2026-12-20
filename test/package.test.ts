@@ -105,10 +105,7 @@ test("source entry exports a dsh plugin function and config schema", async () =>
     "classifyModelFamily",
     "registerModelRouting",
     "resolveSelectedAgentPreset",
-    "classifyRecoveryFailure",
-    "foldAttemptedRecoveryRoutes",
-    "foldDurableRecoveryWork",
-    "selectFallbackRoute",
+     "foldDurableRecoveryWork",
     "registerRuntimeRecovery"
   ]) {
     assert.equal(typeof mod[name as keyof typeof mod], "function", name);

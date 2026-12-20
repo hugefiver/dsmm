@@ -1,5 +1,4 @@
-import { createUserMessage, expandAssistantStream } from "@deepseek-ai/dsh-llm";
-import type { AssistantStreamRecord } from "@deepseek-ai/dsh-llm";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { AssistantStreamFrame } from "@deepseek-ai/dsh-agent";
 import type { AgentRequestFrame, DshLlmCallConfig, AgentRequestErrorFrame, DshAgent, DshAgentsRegistry, DshContext, DshEpochHeader, DshLlmFailure, DshLlmRuntime } from "./dsh-types.js";
 import { foldDurableRecoveryWork, isCurrentRecoveryStep } from "./recovery-policy.js";
@@ -69,10 +68,6 @@ function recoveryEvents(agent: DshAgent): ReturnType<typeof sessionEvents> {
   return agent.session.header?.origin === "subagent" ? childOwnedSessionEvents(agent.session) : sessionEvents(agent.session);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function isRateLimit(failure: DshLlmFailure): boolean {
   if (["AUTH", "PERMISSION", "PERMISSION_DENIED", "FORBIDDEN", "MISSING_CREDENTIAL", "INVALID_CREDENTIAL", "QUOTA", "ACCOUNT_QUOTA", "CONTEXT_WINDOW_EXCEEDED", "INVALID_ARGS", "CANCELLED", "ABORTED"].includes(failure.code) || failure.status === 401 || failure.status === 403 || failure.status === 402) return false;
   return failure.code === "RATE_LIMIT" || failure.status === 429;
@@ -84,25 +79,9 @@ function outputChunk(chunk: { type: string }): boolean {
 }
 
 function positiveNoOutput(frame: Pick<AgentRequestErrorFrame, "agent" | "failure" | "turn" | "step" | "provider">, attempt: AttemptEvidence | undefined, consumed = false): attempt is AttemptEvidence {
-  if (attempt === undefined || !attempt.valid || attempt.output || (attempt.consumed && !consumed) || attempt.failure !== frame.failure
-    || attempt.turn !== frame.turn || attempt.step !== frame.step || attempt.eventType !== "assistant/attempt"
-    || attempt.seq === undefined || attempt.route.provider !== frame.provider) return false;
-  const events = recoveryEvents(frame.agent);
-  if (frame.agent.session.requestHeader?.() !== attempt.header) return false;
-  const settlements = events.filter((event) => "seq" in event && event.seq === attempt.seq);
-  if (settlements.length !== 1) return false;
-  const settlement = settlements[0];
-  if (settlement?.type !== "assistant/attempt" || !isRecord(settlement.data)
-    || settlement.data.turn !== frame.turn || settlement.data.step !== frame.step || !Array.isArray(settlement.data.stream)) return false;
-  const later = events.slice(events.indexOf(settlement) + 1);
-  if (later.some((event) => ["assistant/attempt", "assistant/message", "tool/call", "tool/result", "request/header", "step/start", "step/end", "turn/end"].includes(event.type))) return false;
-  try {
-    const chunks = expandAssistantStream(settlement.data.stream as AssistantStreamRecord[]);
-    const finish = chunks.at(-1)?.chunk;
-    return chunks.length === attempt.chunks && chunks.every(({ chunk }) => !outputChunk(chunk))
-      && finish?.type === "finish" && finish.reason.kind === "error"
-      && JSON.stringify(finish.reason.failure) === JSON.stringify(frame.failure);
-  } catch { return false; }
+  return attempt !== undefined && attempt.valid && !attempt.output && (!attempt.consumed || consumed)
+    && attempt.failure === frame.failure && attempt.turn === frame.turn && attempt.step === frame.step
+    && attempt.route.provider === frame.provider;
 }
 
 export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkModeController, getSettings: DsmmSettingsGetter, bindRequest?: (prepare: (frame: AgentRequestFrame, proposal: DshLlmCallConfig) => Promise<DshLlmCallConfig>) => void): void {

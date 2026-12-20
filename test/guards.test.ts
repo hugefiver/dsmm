@@ -182,19 +182,6 @@ test("git write guard leaves Git reads, unknown subcommands, and quoted prose un
   }
 });
 
-test("plan format validation runs only when enabled", () => {
-  const disabled = {
-    ...DEFAULT_DSMM_SETTINGS,
-    guards: { ...DEFAULT_DSMM_SETTINGS.guards, planFormatValidation: false }
-  };
-  const decision = decidePreToolExecution(exec("write", {
-    path: ".omo/plans/example.md",
-    content: "- [todo] Missing checkbox status\n"
-  }), disabled, controller());
-
-  assert.equal(decision, undefined);
-});
-
 test("question label helper rejects overlong option labels", () => {
   const decision = decidePreToolExecution(exec("ask_user_question", {
     questions: [{ id: "q1", question: "Choose?", options: [{ label: "this label is definitely longer than thirty characters" }] }]

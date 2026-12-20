@@ -264,13 +264,3 @@ export function AdvancedSettings({ state, actions, disabled, document: propDoc, 
     </div>
   </div>;
 }
-
-/** The same raw draft drives every control; there is no form-to-document rewrite. */
-export function StructuredEditor({ state, actions, disabled, t }: Locale & {
-  state: ProfilesViewSnapshot; actions: ProfilesActions; disabled: boolean;
-}) {
-  return <div className="dsmm-structured" data-dsmm-structured>
-    <BasicSettings state={state} actions={actions} disabled={disabled} t={t} />
-    <AdvancedSettings state={state} actions={actions} disabled={disabled} t={t} />
-  </div>;
-}

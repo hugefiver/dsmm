@@ -7,7 +7,6 @@ import { isProfileReference } from "./config-revision.js";
 import type { DsmmRoleId } from "./roles.js";
 import { DSMM_ROLE_IDS } from "./roles.js";
 
-import { CHILD_EVIDENCE_FIELDS } from "./child-evidence.js";
 import type { ChildAdmissionLimitation, ChildEvidenceField } from "./child-evidence.js";
 export { CHILD_EVIDENCE_FIELDS, parseChildAdmissionEvidenceView } from "./child-evidence.js";
 export type { ChildAdmissionEvidenceView, ChildAdmissionLimitation, ChildEvidenceField } from "./child-evidence.js";
@@ -141,29 +140,6 @@ function filter(value: unknown): void {
     list.forEach(value => text(value, 128));
   }
 }
-function fields(value: unknown): void {
-  if (!Array.isArray(value) || value.length > CHILD_EVIDENCE_FIELDS.length || new Set(value).size !== value.length || value.some(field => !(CHILD_EVIDENCE_FIELDS as readonly unknown[]).includes(field))) fail();
-}
-function limitations(value: unknown): void {
-  if (!Array.isArray(value) || value.length > CHILD_EVIDENCE_FIELDS.length) fail();
-  for (const input of value) {
-    const row = object(input, ["field", "code", "effect"]);
-    if (!(CHILD_EVIDENCE_FIELDS as readonly unknown[]).includes(row.field) || typeof row.code !== "string" || !["missing-evidence", "not-persisted", "unverified", "parent-denied"].includes(row.code) || typeof row.effect !== "string" || !["capability-denied", "native-default", "display-only"].includes(row.effect)) fail();
-  }
-}
-export function parseLegacyChildEvidence(input: unknown): LegacyChildEvidence {
-  const row = object(copyJson(input), ["version", "mode", "childSessionId", "parentSessionId", "role", "route", "depth", "provenFields", "limitations"], ["toolFilter", "active"]);
-  if (row.version !== 1 || row.mode !== "legacy-conservative") fail();
-  text(row.childSessionId, 256); text(row.parentSessionId, 256); role(row.role); legacyRoute(row.route); integer(row.depth);
-  if (row.childSessionId === row.parentSessionId) fail();
-  if (Object.hasOwn(row, "toolFilter")) filter(row.toolFilter);
-  if (Object.hasOwn(row, "active")) boolean(row.active);
-  fields(row.provenFields); limitations(row.limitations);
-  const proven = row.provenFields as string[];
-  if (!["lineage", "role", "route"].every(field => proven.includes(field)) || proven.includes("admission-epoch") || proven.includes("profile-pin") || proven.includes("invocation-level")) fail();
-  if (Object.hasOwn(row, "toolFilter") !== proven.includes("tool-filter") || Object.hasOwn(row, "active") !== proven.includes("active-intent")) fail();
-  return freezeSettings(row) as unknown as LegacyChildEvidence;
-}
 export function parseChildAdmissionCapture(input: unknown): ChildAdmissionCapture {
   const plain = copyJson(input);
   const version = (plain as { version?: unknown } | null)?.version;
@@ -227,7 +203,7 @@ const CAPTURE_POLICY_SHAPE = {
   modules: { deepwork: { enabled: null } },
   runtimePolicy: { strategy: null, rateLimit: { maxRetries: null, initialDelayMs: null, maxDelayMs: null, maxTotalDelayMs: null, switchAfterRateLimits: null, maxSwitches: null } },
   workflow: { policy: null, strictGates: null, reviewCap: null, finalReviewPolicy: null },
-  guards: { scope: null, shellCommandSafety: null, gitWriteGuard: null, gitWriteScope: null, toolOutputTruncation: { enabled: null, maxInlineBytes: null }, planFormatValidation: null, questionLabelHelper: { enabled: null, maxLabelChars: null }, todoDisciplineHelper: null },
+  guards: { scope: null, shellCommandSafety: null, gitWriteGuard: null, gitWriteScope: null, toolOutputTruncation: { enabled: null, maxInlineBytes: null }, questionLabelHelper: { enabled: null, maxLabelChars: null }, todoDisciplineHelper: null },
   runtimeRecovery: { enabled: null, retryOnStatusCodes: null, retryOnCodes: null, fallbackRoutes: null, maxFallbackAttempts: null, idleContinuation: { enabled: null, maxContinuations: null, prompt: null } },
 };
 function validateLegacyRoutes(policy: Record<string, unknown>): void {
