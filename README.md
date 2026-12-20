@@ -71,7 +71,7 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.10 --save-exact --ignore-scripts --r
 
 **会话操作**：在已打开的主会话中发送 `/dsmm`，从原生提问卡片选择开启或关闭 Deepwork、查看状态或了解配置范围。跳过不会更改设置。如果客户端没有接通提问服务，可直接输入 `/dsmm on`、`/dsmm off` 或 `/dsmm brief`。`/dsmm config` 显示配置入口和会话选项。如果原先把 `modeName` 设为 `dsmm`，请用 `/dsmm-status menu` 打开菜单，原有 `/dsmm` 仍用于开启模式。
 
-本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.1/docs/plugins/hosts.md) 时，也可从会话信息、长按会话的菜单或聊天页「插件」打开 DSMM。Remote 中转不转发该面板，可使用上述命令。空白新对话可能只显示上次的命令列表，请先进入已有会话。
+本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.2/docs/plugins/hosts.md) 时，也可从会话信息、长按会话的菜单或聊天页「插件」打开 DSMM。Remote 中转不转发该面板，可使用上述命令。空白新对话可能只显示上次的命令列表，请先进入已有会话。
 
 | 命令 | 查看内容 |
 | --- | --- |
