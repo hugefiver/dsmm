@@ -3,14 +3,13 @@ import { test } from "node:test";
 import { getTraceable } from "@deepseek-ai/cordis";
 import type { Context } from "@deepseek-ai/cordis";
 import { mkdtempSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DshAgent } from "../src/dsh-types.ts";
 import type { DsmmProfileRuntime } from "../src/profile-runtime.ts";
 import type { SessionController } from "@deepseek-ai/dsh-api-session-controller";
 import { ToolCallId, ReasoningEffortId } from "@deepseek-ai/dsh-llm";
-import { ProfileStore } from "../src/profile-store.ts";
+import { ProfileStore, sessionChoiceKey } from "../src/profile-store.ts";
 import { DsmmProfileRuntime as ProfileRuntime } from "../src/profile-runtime.ts";
 import { resolveConfig } from "../src/settings.ts";
 import type { DsmmProfileAdmission } from "../src/settings.ts";
@@ -260,17 +259,15 @@ test("historical child identity reads ignore retired runtime fields but retain e
   const root = mkdtempSync(join(tmpdir(), "dsmm-resume-metadata-"));
   const store = new ProfileStore(join(root, "dsmm-profiles"));
   try {
-    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
     const directory = join(store.stateDir, ".children", "v1"); mkdirSync(directory, { recursive: true });
     const capture = { version: 1, childSessionId: "child", parentSessionId: "parent", role: "dsmm-code-search", profilePin: { id: "chosen", revision: "missing-retired-revision" },
       invocation: { level: "high", initialRoute: { retired: "not a current route" } }, runtimePolicyCapture: { retiredFields: true }, authorityCeiling: "not restored" };
-    const path = join(directory, `${hash("child")}.json`);
-    writeFileSync(path, JSON.stringify({ version: 1, revision: hash(JSON.stringify(capture)), capture }));
+    const path = join(directory, `${sessionChoiceKey("child")}.json`);
+    writeFileSync(path, JSON.stringify({ version: 1, revision: "legacy", capture }));
     assert.deepEqual(await store.readChildIdentity("child", "parent"), { childSessionId: "child", parentSessionId: "parent", role: "dsmm-code-search", profileId: "chosen", level: "high" });
     await assert.rejects(store.readChildIdentity("child", "foreign"), { code: "corrupt-selection" });
-    await assert.rejects(store.readChildAdmission("child", "parent"), { code: "corrupt-selection" });
     writeFileSync(path, JSON.stringify({ version: 1, revision: "a".repeat(64), capture }));
-    await assert.rejects(store.readChildIdentity("child", "parent"), { code: "corrupt-selection" });
+    assert.deepEqual(await store.readChildIdentity("child", "parent"), { childSessionId: "child", parentSessionId: "parent", role: "dsmm-code-search", profileId: "chosen", level: "high" });
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

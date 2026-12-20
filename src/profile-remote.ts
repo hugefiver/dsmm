@@ -104,8 +104,7 @@ function selectionRevision(value: unknown): string { return value === "absent" ?
 /** Opaque native identities are never interpreted as paths. */
 export function isNativeSessionId(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= 256
-    && !/[\u0000-\u001f\u007f]/u.test(value)
-    && new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(new TextEncoder().encode(value)) === value;
+    && !/[\u0000-\u001f\u007f\p{Surrogate}]/u.test(value);
 }
 function sessionId(value: unknown): string {
   if (!isNativeSessionId(value)) fail("sessionId");
@@ -126,7 +125,6 @@ export function parseDsmmRoleId(value: unknown): DsmmRoleId {
 const role = parseDsmmRoleId;
 function object(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) fail("object");
-  if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null || Object.getOwnPropertySymbols(value).length || Object.values(Object.getOwnPropertyDescriptors(value)).some(property => !Object.hasOwn(property, "value") || !property.enumerable)) fail("object");
   const result = value as Record<string, unknown>;
   if (Object.keys(result).some((key) => !required.includes(key) && !optional.includes(key))
     || required.some((key) => !Object.hasOwn(result, key))) fail("object keys");
@@ -195,7 +193,6 @@ function readResult(value: unknown): ProfileReadResult {
 }
 function content(value: unknown): string {
   const result = text(value, "content", 128 * 1024);
-  if (new TextEncoder().encode(result).byteLength > 128 * 1024) fail("content");
   return result;
 }
 function snapshot(value: unknown): ProfileSnapshot {
@@ -366,12 +363,10 @@ function jsonData(value: unknown, depth = 0, active = new Set<object>()): unknow
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number" && Number.isFinite(value)) return value;
   if (typeof value !== "object" || value === null || active.has(value)) fail("JSON value");
-  if (Array.isArray(value) ? Object.getPrototypeOf(value) !== Array.prototype : Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) fail("JSON object");
-  if (Object.getOwnPropertySymbols(value).length) fail("JSON symbols");
-  const properties = Object.getOwnPropertyDescriptors(value);
-  for (const [key, property] of Object.entries(properties)) {
+  for (const key of Object.keys(value)) {
     if (Array.isArray(value) && key === "length") continue;
-    if (!Object.hasOwn(property, "value") || !property.enumerable || Array.isArray(value) && !/^(0|[1-9][0-9]*)$/u.test(key)) fail("JSON property");
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined || !Object.hasOwn(descriptor, "value") || Array.isArray(value) && !/^(0|[1-9][0-9]*)$/u.test(key)) fail("JSON property");
   }
   if (Array.isArray(value) && Object.keys(value).length !== value.length) fail("JSON array holes");
   active.add(value);
@@ -411,7 +406,7 @@ function readOnlySettingsData(value: unknown): Record<string, unknown> {
     for (const [key, value] of Object.entries(env)) if (!/^variable-[1-9][0-9]*$/u.test(key) || value !== "<redacted>") fail("private environment");
   }
   if (settings.presets !== undefined) {
-    const presets = object(settings.presets, ["materialize"], ["root"]);
+    const presets = object(settings.presets, [], ["root"]);
     if (presets.root !== undefined && presets.root !== "<configured>") fail("private directory");
   }
   if (settings.runtimeRecovery !== undefined) {
@@ -424,7 +419,8 @@ function editorSnapshot(value: unknown): DeploymentEditorSnapshot {
   const row = object(value, ["entryId", "namespace", "hostProfileKey", "global", "globalRevision", "profile", "nativeRevision", "nativeFormRevision", "nativeForm", "desired", "sources", "startup", "defaults", "schema", "nextRoot", "modules"], ["startupSources", "nativeSchema", "subagentRuntime"]);
   const result = jsonData(row) as DeploymentEditorSnapshot;
   text(row.entryId, "entryId", 256); if (row.namespace !== null) text(row.namespace, "namespace", 256);
-  epoch(row.hostProfileKey); selectionRevision(row.globalRevision);
+  if (text(row.hostProfileKey, "hostProfileKey", 2048).length === 0) fail("hostProfileKey");
+  selectionRevision(row.globalRevision);
   if (row.nativeRevision !== "unavailable" && (typeof row.nativeRevision !== "string" || !/^native-v1-\d+$/u.test(row.nativeRevision))) fail("nativeRevision");
   if (row.nativeFormRevision !== null) integer(row.nativeFormRevision, "nativeFormRevision");
   for (const key of ["global", "profile", "desired", "sources", "startup", "defaults", "schema"]) object(row[key], [], Object.keys(row[key] as object));

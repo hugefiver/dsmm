@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { test } from "node:test";
-import { ProfileStore, MAX_SESSION_PROFILE_CHOICES } from "../lib/profile-store.js";
+import { ProfileStore, MAX_SESSION_PROFILE_CHOICES, sessionChoiceKey } from "../lib/profile-store.js";
 import type { SessionProfileSelectRequest } from "../lib/profile-types.js";
 
 const epoch = "e".repeat(64);
 const body = (active = true) => JSON.stringify({ version: 1, id: "focus", settings: { defaultActive: active } });
-const key = (id: string) => createHash("sha256").update(id).digest("hex");
+const key = sessionChoiceKey;
 const request = (sessionId: string, revision?: string): SessionProfileSelectRequest => ({ sessionId, id: revision === undefined ? null : "focus", ...(revision === undefined ? {} : { expectedRevision: revision }), expectedSelectionRevision: "absent", expectedAdmissionEpoch: epoch });
 const commit = () => ({ assertCurrent() {}, committed() {} });
 function fixture() {

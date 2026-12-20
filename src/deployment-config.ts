@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { Context, symbols } from "@deepseek-ai/cordis";
 import { isDeepStrictEqual } from "node:util";
 import type { DshContext } from "./dsh-types.js";
@@ -66,7 +65,7 @@ export function editGlobalConfig(config: DsmmPluginConfig, edits: DeploymentPath
   return configResult;
 }
 
-function hash(input: unknown): string { return createHash("sha256").update(JSON.stringify(input)).digest("hex"); }
+function hostProfileKey(input: unknown): string { return Buffer.from(JSON.stringify(input), "utf8").toString("base64url"); }
 function presentValue(parsed: unknown, raw: unknown): unknown {
   if (raw !== null && typeof raw === "object" && !Array.isArray(raw)) {
     if (parsed === null || typeof parsed !== "object") configurationError();
@@ -136,7 +135,7 @@ export class DsmmDeploymentConfig {
     const entry = Context.is(ctx) ? ctx.fiber.entry : undefined;
     this.entryId = entry?.id ?? "trusted-direct";
     const identity = profile?.dir === undefined ? "trusted-direct" : resolve(profile.dir);
-    this.hostProfileKey = hash([process.platform === "win32" ? identity.toLowerCase() : identity, this.entryId]);
+    this.hostProfileKey = hostProfileKey([process.platform === "win32" ? identity.toLowerCase() : identity, this.entryId]);
   }
 
   private profile(): { config: DsmmPluginConfig; revision: string } {

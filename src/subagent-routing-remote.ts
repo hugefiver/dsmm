@@ -87,8 +87,8 @@ function profileId(value: unknown): string {
 }
 
 function revision(value: unknown): string {
-  const result = text(value, "revision", 64);
-  if (!/^[0-9a-f]{64}$/u.test(result)) fail("revision");
+  const result = text(value, "revision", 128);
+  if (!isConfigRevision(result)) fail("revision");
   return result;
 }
 

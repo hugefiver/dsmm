@@ -5,14 +5,13 @@ import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
-import { ProfileStore } from "../src/profile-store.ts";
+import { ProfileStore, sessionChoiceKey } from "../src/profile-store.ts";
 import { DsmmProfileRuntime } from "../src/profile-runtime.ts";
 import { FixedConfigFileStore } from "../src/config-file-store.ts";
 import { DsmmDeploymentConfig } from "../src/deployment-config.ts";
 import type { DshContext } from "../src/dsh-types.ts";
 import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, DSMM_SETTINGS_SCHEMA, resolveConfig, validateSparseConfig } from "../src/settings.ts";
 import { DsmmProfileError, MAX_PROFILE_BYTES, parseProfileDocument } from "../src/profiles.ts";
-import { createHash } from "node:crypto";
 
 const body = JSON.stringify({ version: 1, id: "focus", settings: { defaultActive: true } });
 
@@ -164,7 +163,7 @@ test("historical v1 pointer IDs load their referenced snapshot without rewriting
     mkdirSync(join(path, ".revisions"), { recursive: true }); mkdirSync(join(path, ".sessions"));
     const pointer = JSON.stringify({ version: 1, id: "focus", revision });
     const session = JSON.stringify({ version: 1, id: "focus", revision, sessionId: "session", epoch });
-    const sessionPath = join(path, ".sessions", `${createHash("sha256").update("session").digest("hex")}.json`);
+    const sessionPath = join(path, ".sessions", `${sessionChoiceKey("session")}.json`);
     writeFileSync(join(path, ".revisions", `${revision}.jsonc`), body);
     writeFileSync(join(path, "focus.jsonc"), body.replace("true", "false"));
     writeFileSync(join(path, ".selection.json"), pointer); writeFileSync(sessionPath, session);
@@ -214,7 +213,7 @@ for (const scope of ["global", "session"] as const) test(`a changed ${scope} poi
       ? await store.select({ id: "focus", expectedRevision: draft.revision, expectedSelectionRevision: "absent" })
       : await store.selectSession({ sessionId, id: "focus", expectedRevision: draft.revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: epoch }, epoch, () => null, { assertCurrent() {}, committed() {} });
     const pointerPath = scope === "global" ? join(store.stateDir, ".selection.json")
-      : join(store.stateDir, ".sessions", `${createHash("sha256").update(sessionId).digest("hex")}.json`);
+      : join(store.stateDir, ".sessions", `${sessionChoiceKey(sessionId)}.json`);
     let changed = false;
     const external = JSON.stringify({ version: 2, id: null, revision: null, ...(scope === "session" ? { sessionId, epoch } : {}) });
     t.mock.method(fs, "readSync", (fd: number, buffer: Buffer, offset: number, length: number, position: number) => {

@@ -1,6 +1,6 @@
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import type { Stats, BigIntStats } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { parseTree } from "jsonc-parser";
 import type { ParseError } from "jsonc-parser";
@@ -10,8 +10,8 @@ import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT, MAX_PROFILE_DIR
 import type { DsmmProfileDocument } from "./profiles.js";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
 import { inspectJsonDocument } from "./profile-diagnostics.js";
-import { parseChildAdmissionCapture, parseChildAdmissionIdentity } from "./child-capture.js";
-import type { ChildAdmissionCapture, ChildAdmissionIdentity } from "./child-capture.js";
+import { parseChildAdmissionIdentity } from "./child-capture.js";
+import type { ChildAdmissionIdentity } from "./child-capture.js";
 import { isProfileReference } from "./config-revision.js";
 import { validateAdmissionEpoch } from "./profiles.js";
 
@@ -103,7 +103,6 @@ export class ProfileStore {
   private readonly pollMs: number;
   private readonly rename: (source: string, destination: string) => void;
   private readonly observe?: (path: string) => void;
-  private rootIdentity?: Stats;
   readonly origin: ProfileStoreMetadata["origin"];
   private readonly hostProfile?: string;
   private readonly identities: DirectoryIdentities = new Map();
@@ -134,7 +133,7 @@ export class ProfileStore {
     }
     const identity = process.platform === "win32" ? canonicalHostProfile.toLowerCase() : canonicalHostProfile;
     const profileDir = join(root, "plugins", "dsmm", "profiles");
-    const stateDir = join(profileDir, ".state", digest(Buffer.from(JSON.stringify([identity, actualEntryId]), "utf8")));
+    const stateDir = join(profileDir, ".state", Buffer.from(JSON.stringify([identity, actualEntryId]), "utf8").toString("base64url"));
     const trusted: TrustedStoreOptions = { ...options, [trustedLayout]: { origin: "central", stateDir, hostProfile: canonicalHostProfile } };
     const store = new ProfileStore(profileDir, trusted);
     store.validateRoot(false);
@@ -466,11 +465,6 @@ export class ProfileStore {
   private validateRoot(create: boolean): boolean {
     if (this.hostProfile !== undefined) validateDirectories(this.hostProfile, false, false, this.identities);
     if (!validateDirectories(this.profileDir, create, this.origin === "central", this.identities)) return false;
-    const current = lstatSync(this.profileDir);
-    if (this.rootIdentity !== undefined && !sameFile(this.rootIdentity, current)) {
-      throw new DsmmProfileError("unsafe-path", "The profile storage directory was replaced during this Host's lifetime; no operation was committed.");
-    }
-    this.rootIdentity ??= current;
     return true;
   }
 
@@ -488,75 +482,12 @@ export class ProfileStore {
     if (this.origin === "legacy") throw new DsmmProfileError("unavailable", LEGACY_WRITE_RESTRICTION);
   }
 
-  /** Host-only immutable state. No RPC exposes this writer or a filesystem path. */
-  async createChildAdmission(input: ChildAdmissionCapture, assertCurrent?: () => void): Promise<ChildAdmissionCapture> {
-    this.assertWritable();
-    const capture = parseChildAdmissionCapture(input);
-    if (capture.version !== 3) throw new DsmmProfileError("validation", "New child admissions require capture v3.");
-    const revision = digest(Buffer.from(JSON.stringify(capture), "utf8"));
-    const bytes = Buffer.from(`${JSON.stringify({ version: 1, revision, capture })}\n`, "utf8");
-    if (bytes.length > MAX_PROFILE_BYTES) throw new DsmmProfileError("limit", "Child admission exceeds the supported size.");
-    return this.locked(assertLock => {
-      // The Host's synchronous admission fence runs after lock acquisition and
-      // before any child namespace or record write; this operation never awaits.
-      assertLock(); assertCurrent?.();
-      const directory = join(this.stateDir, ".children", "v1");
-      this.validateState(true);
-      validateDirectories(directory, true, false, this.identities);
-      const path = join(directory, `${sessionChoiceKey(capture.childSessionId)}.json`);
-      const existing = this.childAdmission(capture.childSessionId, capture.parentSessionId, parseChildAdmissionCapture);
-      if (existing !== null) {
-        if (JSON.stringify(existing) !== JSON.stringify(capture)) conflict("An immutable child admission already exists; it cannot be overwritten.");
-        return existing;
-      }
-      if (boundedEntries(directory, MAX_SESSION_PROFILE_CHOICES).length >= MAX_SESSION_PROFILE_CHOICES) throw new DsmmProfileError("limit", "The child admission inventory is full.");
-      assertLock();
-      let fd: number | undefined, owned: Stats | undefined;
-      try {
-        fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
-        owned = fstatSync(fd);
-        assertRegular(owned);
-        writeAll(fd, bytes);
-        fsyncSync(fd);
-        assertLock();
-        validateDirectories(directory, false, false, this.identities);
-        const named = status(path);
-        if (named === undefined || !sameFile(owned, named)) conflict("Child admission identity changed during creation.");
-        return capture;
-      } catch (error) {
-        if (owned !== undefined) {
-          try { assertLock(); const named = status(path); if (named !== undefined && sameFile(owned, named)) unlinkSync(path); } catch { /* Preserve a replacement or an invalidated root. */ }
-        }
-        throw error;
-      } finally { if (fd !== undefined) closeSync(fd); }
-    });
-  }
-
-  async readChildAdmission(childId: string, parentId: string): Promise<ChildAdmissionCapture | null> {
-    validateSessionProfileId(childId); validateSessionProfileId(parentId);
-    return this.readOperation(() => this.childAdmission(childId, parentId, parseChildAdmissionCapture));
-  }
-
   async readChildIdentity(childId: string, parentId: string): Promise<ChildAdmissionIdentity | null> {
     validateSessionProfileId(childId); validateSessionProfileId(parentId);
-    return this.readOperation(() => this.childAdmission(childId, parentId, parseChildAdmissionIdentity));
+    return this.readOperation(() => this.childAdmission(childId, parentId));
   }
 
-  /** Only a trusted native session-deleted handler may call this; drain never does. */
-  async deleteChildAdmission(childId: string, parentId: string): Promise<void> {
-    this.assertWritable(); validateSessionProfileId(childId); validateSessionProfileId(parentId);
-    await this.locked(assertLock => {
-      const capture = this.childAdmission(childId, parentId, parseChildAdmissionCapture);
-      if (capture === null) return;
-      const path = join(this.stateDir, ".children", "v1", `${sessionChoiceKey(childId)}.json`);
-      const file = regularFile(path, MAX_PROFILE_BYTES), owned = lstatSync(path);
-      assertLock();
-      if (!sameFile(owned, lstatSync(path)) || !regularFile(path, MAX_PROFILE_BYTES).bytes.equals(file.bytes)) conflict("Child capture changed before native deletion cleanup.");
-      unlinkSync(path);
-    });
-  }
-
-  private childAdmission<T extends { childSessionId: string; parentSessionId: string }>(childId: string, parentId: string, parse: (input: unknown) => T): T | null {
+  private childAdmission(childId: string, parentId: string): ChildAdmissionIdentity | null {
     this.validateRoot(false); this.validateState(false);
     const directory = join(this.stateDir, ".children", "v1");
     // Validate an existing parent sidecar directory even if the version path is absent.
@@ -571,9 +502,7 @@ export class ProfileStore {
       if (inspected.diagnostics.length) throw new Error("Invalid child JSON");
       const envelope = JSON.parse(file.content) as Record<string, unknown>;
       if (envelope === null || typeof envelope !== "object" || Array.isArray(envelope) || Object.keys(envelope).length !== 3 || envelope.version !== 1 || !Object.hasOwn(envelope, "revision") || !Object.hasOwn(envelope, "capture")) throw new Error("Invalid capture envelope");
-      validateAdmissionEpoch(envelope.revision, "revision");
-      if (digest(Buffer.from(JSON.stringify(envelope.capture), "utf8")) !== envelope.revision) throw new Error("Capture integrity mismatch");
-      const capture = parse(envelope.capture);
+      const capture = parseChildAdmissionIdentity(envelope.capture);
       if (capture.childSessionId !== childId || capture.parentSessionId !== parentId) throw new Error("Child capture identity mismatch");
       return capture;
     } catch { throw new DsmmProfileError("corrupt-selection", "The existing child admission is invalid; legacy recovery is not allowed."); }
@@ -602,17 +531,15 @@ async function locked<T>(directory: string, lockName: string, validateRoot: (cre
   operation: (assertLock: () => void) => T | Promise<T>): Promise<T> {
     let fd: number | undefined;
     let ownedStatus: Stats | undefined;
-    let ownedBytes: Buffer | undefined;
     const lockPath = join(directory, lockName);
     const assertLock = (): void => {
       validateRoot(false);
       const current = status(lockPath);
-      if (fd === undefined || ownedStatus === undefined || ownedBytes === undefined || current === undefined || !sameFile(ownedStatus, current) || !sameFile(ownedStatus, fstatSync(fd))) {
+      if (fd === undefined || ownedStatus === undefined || current === undefined || !sameFile(ownedStatus, current) || !sameFile(ownedStatus, fstatSync(fd))) {
         conflict("Profile lock ownership changed during this operation. No selection was committed; retry after the current owner finishes.");
       }
       assertRegular(current);
       assertRegular(fstatSync(fd));
-      if (!regularFile(lockPath, 256).bytes.equals(ownedBytes)) conflict("The profile lock was altered during this operation. No selection was committed; retry after the current owner finishes.");
     };
     try {
       validateRoot(true);
@@ -622,8 +549,7 @@ async function locked<T>(directory: string, lockName: string, validateRoot: (cre
         try {
           fd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
           ownedStatus = fstatSync(fd);
-          ownedBytes = Buffer.from(`${process.pid} ${randomUUID()}\n`, "utf8");
-          writeAll(fd, ownedBytes);
+          writeAll(fd, Buffer.from(`${process.pid} ${randomUUID()}\n`, "utf8"));
           fsyncSync(fd);
           break;
         } catch (error) {
@@ -645,7 +571,7 @@ async function locked<T>(directory: string, lockName: string, validateRoot: (cre
         try {
           validateRoot(false);
           const current = status(lockPath);
-          if (ownedStatus !== undefined && ownedBytes !== undefined && current !== undefined && sameFile(ownedStatus, current) && current.isFile() && !current.isSymbolicLink() && regularFile(lockPath, 256).bytes.equals(ownedBytes)) unlinkSync(lockPath);
+           if (ownedStatus !== undefined && current !== undefined && sameFile(ownedStatus, current) && current.isFile()) unlinkSync(lockPath);
         } catch { /* Do not delete a replacement lock or traverse an altered root. */ }
       }
     }
@@ -673,8 +599,6 @@ function atomicReplace(target: string, bytes: Buffer, beforeRename: (temporary: 
     if (status(target) !== undefined) assertRegular(status(target)!);
     beforeRename(temporary);
     assertAuthority();
-    const staged = regularFile(temporary, bytes.length);
-    if (!sameFile(owned, lstatSync(temporary)) || !staged.bytes.equals(bytes)) conflict("The staged file changed before commit. No file was replaced.");
     assertCurrent?.();
     rename(temporary, target);
     created = false;
@@ -706,9 +630,9 @@ function trustedHome(home: string): string {
 }
 
 /** @internal Shared only by the fixed config file adapter; not a wire-path storage API. */
-export const profileStoreFilePrimitives = { trustedHome, validateDirectories, status, regularFile, observeCommitted, boundedOption, locked, atomicReplace };
+export const profileStoreFilePrimitives = { trustedHome, validateDirectories, status, regularFile, observeCommitted, boundedEntries, boundedOption, locked, atomicReplace };
 
-function statRevision(stat: BigIntStats): string { return `stat-v1-${stat.mtimeNs}-${stat.ctimeNs}`; }
+function statRevision(stat: BigIntStats): string { return `stat-v1-${stat.mtimeNs}-${stat.ctimeNs}-${stat.size}`; }
 function assertPointerVersion(path: string, file: ProfileFile): void {
   if (observeCommitted(path, file.identity).revision !== file.revision) conflict("The selection version changed while reading its snapshot.");
 }
@@ -727,10 +651,6 @@ function boundedOption(value: number | undefined, fallback: number, minimum: num
   if (value === undefined) return fallback;
   if (!Number.isSafeInteger(value) || value < minimum || value > maximum) throw new DsmmProfileError("validation", "Profile lock timing is outside supported bounds.");
   return value;
-}
-
-function digest(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -760,11 +680,7 @@ function validateDirectories(directory: string, create: boolean, allowMissing = 
     if (found === undefined && allowMissing) {
       return false;
     }
-    if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) throw new DsmmProfileError("unsafe-path", "Profile directories and every ancestor must be real directories, not links or junctions.");
-    const canonical = resolve(realpathSync(path));
-    if ((process.platform === "win32" ? canonical.toLowerCase() : canonical) !== (process.platform === "win32" ? path.toLowerCase() : path)) {
-      throw new DsmmProfileError("unsafe-path", "Profile storage must not traverse redirected directories or reparse points.");
-    }
+    if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) throw new DsmmProfileError("unsafe-path", "Profile directories must resolve to directories.");
     const pinned = identities?.get(path);
     if (pinned !== undefined && !sameFile(pinned, found)) throw new DsmmProfileError("unsafe-path", "A storage directory was replaced; storage authority was invalidated.");
     identities?.set(path, found);
@@ -788,11 +704,9 @@ function regularFile(path: string, maximum: number): ProfileFile {
   if (before.size > maximum) throw new DsmmProfileError("limit", "Profile storage contains an oversized file.");
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
   try {
-    validateDirectories(dirname(path), false);
     const opened = fstatSync(fd);
     const openedVersion = fstatSync(fd, { bigint: true });
     assertRegular(opened);
-    if (!sameFile(before, opened)) conflict("The profile file changed while it was opened. Retry the operation.");
     const buffer = Buffer.alloc(maximum + 1);
     let size = 0;
     while (size < buffer.length) {
@@ -801,19 +715,10 @@ function regularFile(path: string, maximum: number): ProfileFile {
       size += count;
     }
     if (size > maximum) throw new DsmmProfileError("limit", "Profile storage contains an oversized file.");
-    const after = fstatSync(fd);
-    const afterVersion = fstatSync(fd, { bigint: true });
-    const named = status(path);
-    const namedVersion = lstatSync(path, { bigint: true });
-    validateDirectories(dirname(path), false);
-    assertRegular(after);
-    if (named !== undefined) assertRegular(named);
-    if (named === undefined || !sameFile(opened, named) || opened.size !== after.size || opened.mtimeMs !== after.mtimeMs || opened.ctimeMs !== after.ctimeMs) conflict("The profile file was edited while being read. Retry the operation.");
-    if (statRevision(openedVersion) !== statRevision(afterVersion) || statRevision(afterVersion) !== statRevision(namedVersion) || afterVersion.ino !== namedVersion.ino || afterVersion.dev !== namedVersion.dev) conflict("The file version changed while being read.");
     const bytes = buffer.subarray(0, size);
     let content: string;
     try { content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new DsmmProfileError("validation", "Profile files must contain valid UTF-8 text.", "content"); }
-    return { bytes, content, revision: statRevision(afterVersion), identity: afterVersion };
+    return { bytes, content, revision: statRevision(openedVersion), identity: openedVersion };
   } finally { closeSync(fd); }
 }
 
@@ -864,7 +769,16 @@ export function validateSessionProfileId(id: unknown): asserts id is string {
   }
 }
 
-function sessionChoiceKey(sessionId: string): string { return digest(Buffer.from(sessionId, "utf8")); }
+export function sessionChoiceKey(sessionId: string): string {
+  const bytes = Buffer.from(sessionId, "utf8");
+  let a = 0xcbf29ce484222325n, b = 0x84222325cbf29ce4n;
+  const mask = 0xffffffffffffffffn;
+  for (const byte of bytes) {
+    a = ((a ^ BigInt(byte)) * 0x100000001b3n) & mask;
+    b = ((b ^ BigInt(byte ^ 0x5a)) * 0x100000001b3n) & mask;
+  }
+  return a.toString(16).padStart(16, "0") + b.toString(16).padStart(16, "0");
+}
 
 function validateSelectionRequest(request: ProfileSelectRequest): void {
   if (request.id !== null) {

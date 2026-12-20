@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
-import { ProfileStore } from "../lib/profile-store.js";
+import { ProfileStore, sessionChoiceKey } from "../lib/profile-store.js";
 import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT } from "../lib/profiles.js";
 import { ABSENT_PROFILE_SELECTION_REVISION } from "../lib/profile-types.js";
 
@@ -176,8 +176,8 @@ test("losing the lock during asynchronous candidate validation prevents immutabl
   }
 });
 
-for (const mutation of ["remove", "replace", "rewrite"] as const) {
-  const description = { remove: "removed", replace: "replaced", rewrite: "rewritten" }[mutation];
+for (const mutation of ["remove", "replace"] as const) {
+  const description = { remove: "removed", replace: "replaced" }[mutation];
   test(`a ${description} audit lock retains the previously selected revision and does not remove foreign ownership`, async () => {
     const f = fixture();
     let foreignFd: number | undefined;
@@ -189,18 +189,18 @@ for (const mutation of ["remove", "replace", "rewrite"] as const) {
       await assert.rejects(f.store.select({ id: "focus", expectedRevision: next.revision, expectedSelectionRevision: selected.selection.selectionRevision }, async () => {
         const lockPath = join(f.root, ".lock");
         if (mutation === "remove") unlinkSync(lockPath);
-        else if (mutation === "replace") {
+        else {
           renameSync(lockPath, join(f.root, ".retired-lock"));
           foreignFd = openSync(lockPath, "wx");
           writeFileSync(foreignFd, "foreign-exclusive-lock\n");
-        } else writeFileSync(lockPath, "foreign-rewritten-lock\n");
+        }
         return "not-admitted";
       }), fault("conflict"));
       assert.equal(readFileSync(join(f.root, ".selection.json")).equals(previousPointer), true);
       assert.equal(readFileSync(join(f.root, ".revisions", `${selected.selection.appliedRevision}.jsonc`), "utf8"), first.content);
       assert.equal(readdirSync(join(f.root, ".revisions")).length, 1);
       if (mutation === "remove") assert.equal(existsSync(join(f.root, ".lock")), false);
-      else assert.equal(readFileSync(join(f.root, ".lock"), "utf8"), mutation === "replace" ? "foreign-exclusive-lock\n" : "foreign-rewritten-lock\n");
+      else assert.equal(readFileSync(join(f.root, ".lock"), "utf8"), "foreign-exclusive-lock\n");
     } finally {
       if (foreignFd !== undefined) closeSync(foreignFd);
       f.cleanup();
@@ -522,7 +522,7 @@ test("central scopes cooperate on the same documents lock and recheck scoped sta
     await assert.rejects(a.selectSession(request, "b".repeat(64), () => {
       const sessions = join(a.stateDir, ".sessions");
       mkdirSync(sessions);
-      writeFileSync(join(sessions, `${sha("session")}.json`), JSON.stringify({ version: 1, sessionId: "session", id: null, revision: null, epoch: "c".repeat(64) }));
+      writeFileSync(join(sessions, `${sessionChoiceKey("session")}.json`), JSON.stringify({ version: 1, sessionId: "session", id: null, revision: null, epoch: "c".repeat(64) }));
     }, sessionCommit), fault("conflict"));
   } finally { f.cleanup(); }
 });

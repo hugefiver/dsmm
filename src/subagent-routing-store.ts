@@ -1,7 +1,5 @@
-import { constants, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import type { Stats } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { renameSync, unlinkSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { ABSENT_PROFILE_SELECTION_REVISION } from "./profile-types.js";
 import { isProfileId } from "./profile-remote.js";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
@@ -9,6 +7,7 @@ import { inspectJsonDocument } from "./profile-diagnostics.js";
 import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT, MAX_PROFILE_DIRECTORY_ENTRIES, profileErrorInfo, validateProfileId, validateProfileRevision } from "./profiles.js";
 import { validateSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
 import type { SubagentRoutingProfileDeleteRequest, SubagentRoutingProfileDocument, SubagentRoutingProfileReadResult, SubagentRoutingProfileSaveRequest, SubagentRoutingProfileSelectRequest, SubagentRoutingProfileSelectionState, SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary } from "./subagent-routing-types.js";
+import { profileStoreFilePrimitives } from "./profile-store.js";
 
 export interface LoadedSubagentRoutingSelection extends SubagentRoutingProfileSelectionState {
   selectionError?: SubagentRoutingProfileSnapshot["selectionError"];
@@ -72,11 +71,11 @@ export class SubagentRoutingProfileStore {
     }
     const identity = process.platform === "win32" ? canonicalHostProfile.toLowerCase() : canonicalHostProfile;
     const profileDir = join(root, "plugins", "dsmm", "subagent-routing-profiles");
-    const stateDir = join(profileDir, ".state", sha256(Buffer.from(JSON.stringify([identity, actualEntryId]), "utf8")));
+    const stateDir = join(profileDir, ".state", Buffer.from(JSON.stringify([identity, actualEntryId]), "utf8").toString("base64url"));
     const trusted: TrustedLayoutOptions = { ...options, [trustedLayout]: { origin: "central", stateDir } };
     const store = new SubagentRoutingProfileStore(profileDir, trusted);
-    store.ensureDir(store.profileDir, false);
-    store.ensureDir(store.stateDir, false);
+    store.validateDir(store.profileDir, false);
+    store.validateDir(store.stateDir, false);
     return store;
   }
 
@@ -97,7 +96,7 @@ export class SubagentRoutingProfileStore {
     validateProfileId(request.id);
     const validated = validateSubagentRoutingProfileDocument(request.content, request.id);
     if (request.expectedRevision !== null) validateProfileRevision(request.expectedRevision);
-    return this.locked(() => {
+    return this.locked(assertLock => {
       assertCurrent?.();
       const entries = this.inventory();
       const existing = entries.includes(`${request.id}.jsonc`) ? this.readDraft(request.id, entries) : undefined;
@@ -109,8 +108,9 @@ export class SubagentRoutingProfileStore {
       }
       const bytes = Buffer.from(request.content, "utf8");
       const target = join(this.profileDir, `${request.id}.jsonc`);
-      atomicWrite(target, bytes, assertCurrent);
-      const revision = sha256(bytes);
+      assertLock();
+      const owned = profileStoreFilePrimitives.atomicReplace(target, bytes, () => {}, assertLock, renameSync, assertCurrent);
+      const revision = profileStoreFilePrimitives.observeCommitted(target, owned).revision;
       return {
         id: validated.document.id,
         ...(validated.document.label === undefined ? {} : { label: validated.document.label }),
@@ -130,9 +130,9 @@ export class SubagentRoutingProfileStore {
     if (request.expectedRevision !== undefined) {
       validateProfileRevision(request.expectedRevision, "expectedRevision");
     }
-    return this.locked(() => {
+    return this.locked(assertLock => {
       assertCurrent?.();
-      this.ensureDir(this.stateDir, true);
+      this.validateDir(this.stateDir, true);
       const current = this.readSelectionSync(true);
       if (current.selectionRevision !== request.expectedSelectionRevision) {
         throw new DsmmProfileError("conflict", "The active subagent routing selection changed. Refresh before selecting.");
@@ -148,7 +148,7 @@ export class SubagentRoutingProfileStore {
         pointer = { version: 1, id: draft.document.id, revision: draft.revision, sourceRevision: draft.revision };
       }
       const target = join(this.stateDir, "selection.json");
-      atomicWrite(target, Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`, "utf8"), assertCurrent);
+      profileStoreFilePrimitives.atomicReplace(target, Buffer.from(`${JSON.stringify(pointer, null, 2)}\n`, "utf8"), () => {}, assertLock, renameSync, assertCurrent);
       return this.committedSnapshot(pointer.id);
     });
   }
@@ -157,7 +157,7 @@ export class SubagentRoutingProfileStore {
     assertCurrent?.();
     validateProfileId(request.id);
     validateProfileRevision(request.expectedRevision);
-    return this.locked(() => {
+    return this.locked(assertLock => {
       assertCurrent?.();
       const entries = this.inventory();
       const existing = this.readDraft(request.id, entries);
@@ -169,7 +169,7 @@ export class SubagentRoutingProfileStore {
         throw new DsmmProfileError("conflict", "Deselect the active subagent routing profile before deleting it.");
       }
       const target = join(this.profileDir, `${request.id}.jsonc`);
-      assertRegularFile(target);
+      profileStoreFilePrimitives.regularFile(target, MAX_PROFILE_BYTES);
       assertCurrent?.();
       unlinkSync(target);
       return this.committedSnapshot(selected.selectedId);
@@ -238,15 +238,16 @@ export class SubagentRoutingProfileStore {
   }
 
   private readSelectionSync(identityOnly: boolean): LoadedSubagentRoutingSelection {
-    this.ensureDir(this.profileDir, false);
-    this.ensureDir(this.stateDir, false);
+    this.validateDir(this.profileDir, false);
+    this.validateDir(this.stateDir, false);
     const path = join(this.stateDir, "selection.json");
-    const stat = safeLstat(path);
+     const stat = profileStoreFilePrimitives.status(path);
     if (stat === undefined) {
       return { selectedId: null, appliedRevision: null, selectionRevision: ABSENT_PROFILE_SELECTION_REVISION, document: null, content: null };
     }
-    const { bytes, content } = readRegularFile(path, MAX_PROFILE_BYTES);
-    const selectionRevision = sha256(bytes);
+    const file = profileStoreFilePrimitives.regularFile(path, MAX_PROFILE_BYTES);
+    const { content } = file;
+    const selectionRevision = file.revision;
     const inspected = inspectJsonDocument(content, false);
     if (inspected.diagnostics.length > 0) {
       throw new DsmmProfileError("corrupt-selection", "Subagent routing selection pointer is corrupted.");
@@ -287,27 +288,11 @@ export class SubagentRoutingProfileStore {
   }
 
   private inventory(): string[] {
-    this.ensureDir(this.profileDir, false);
-    const stat = safeLstat(this.profileDir);
+    this.validateDir(this.profileDir, false);
+    const stat = profileStoreFilePrimitives.status(this.profileDir);
     if (stat === undefined) return [];
-    const dir = opendirSync(this.profileDir);
-    const names: string[] = [];
-    let total = 0;
-    try {
-      for (;;) {
-        const entry = dir.readSync();
-        if (entry === null) break;
-        total += 1;
-        if (total > MAX_PROFILE_DIRECTORY_ENTRIES) {
-          throw new DsmmProfileError("limit", "Subagent routing profiles directory contains too many entries.");
-        }
-        if (!entry.name.endsWith(".jsonc") || !isProfileId(entry.name.slice(0, -6))) continue;
-        names.push(entry.name);
-      }
-    } finally {
-      dir.closeSync();
-    }
-    return names.sort((a, b) => a.localeCompare(b));
+    return profileStoreFilePrimitives.boundedEntries(this.profileDir, MAX_PROFILE_DIRECTORY_ENTRIES)
+      .filter(name => name.endsWith(".jsonc") && isProfileId(name.slice(0, -6))).sort((a, b) => a.localeCompare(b));
   }
 
   private readDraft(id: string, entries: readonly string[]): RoutingDraft {
@@ -316,34 +301,19 @@ export class SubagentRoutingProfileStore {
       throw new DsmmProfileError("not-found", `Subagent routing profile "${id}" was not found.`, "id");
     }
     const path = join(this.profileDir, fileName);
-    const { bytes, content } = readRegularFile(path, MAX_PROFILE_BYTES);
+    const file = profileStoreFilePrimitives.regularFile(path, MAX_PROFILE_BYTES);
+    const { content } = file;
     const validated = validateSubagentRoutingProfileDocument(content, id);
     return {
       content,
-      revision: sha256(bytes),
+      revision: file.revision,
       document: validated.document,
       ...(validated.diagnostics.length ? { warnings: validated.diagnostics } : {}),
     };
   }
 
-  private ensureDir(target: string, create: boolean): void {
-    const parsed = parse(target);
-    const segments = target.slice(parsed.root.length).split(/[\\/]+/u).filter(Boolean);
-    let current = parsed.root;
-    for (const seg of segments) {
-      current = join(current, seg);
-      const stat = safeLstat(current);
-      if (stat === undefined) {
-        if (!create) return;
-        mkdirSync(current, { mode: 0o700 });
-        const created = safeLstat(current);
-        if (created === undefined || created.isSymbolicLink() || !created.isDirectory()) {
-          throw new DsmmProfileError("unsafe-path", "Subagent routing profile storage directory could not be verified.");
-        }
-      } else if (stat.isSymbolicLink() || !stat.isDirectory()) {
-        throw new DsmmProfileError("unsafe-path", "Subagent routing profile path cannot traverse symbolic links or files.");
-      }
-    }
+  private validateDir(target: string, create: boolean): void {
+    profileStoreFilePrimitives.validateDirectories(target, create, !create);
   }
 
   private async readOp<T>(fn: () => T): Promise<T> {
@@ -354,121 +324,11 @@ export class SubagentRoutingProfileStore {
     }
   }
 
-  private async locked<T>(operation: () => T | Promise<T>): Promise<T> {
-    this.ensureDir(this.profileDir, true);
-    const lockPath = join(this.profileDir, ".lock");
-    let fd: number | undefined;
-    let ownedBytes: Buffer | undefined;
-    try {
-      const deadline = performance.now() + this.timeoutMs;
-      for (;;) {
-        try {
-          fd = openSync(lockPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
-          ownedBytes = Buffer.from(`${process.pid} ${randomUUID()}\n`, "utf8");
-          writeAll(fd, ownedBytes);
-          fsyncSync(fd);
-          break;
-        } catch (error) {
-          if (fd !== undefined || (error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          if (performance.now() >= deadline) {
-            throw new DsmmProfileError("lock-timeout", "Another process owns the subagent routing profile lock.");
-          }
-          await new Promise<void>(resolveDelay => setTimeout(resolveDelay, Math.min(this.pollMs, Math.max(1, deadline - performance.now()))));
-        }
-      }
-      return await operation();
-    } catch (error) {
-      if (error instanceof DsmmProfileError) throw error;
-      throw new DsmmProfileError("io", "Subagent routing profile storage operation failed.");
-    } finally {
-      if (fd !== undefined) {
-        try { closeSync(fd); } catch { /* ignore close errors after commit */ }
-        try {
-          const stat = safeLstat(lockPath);
-          if (stat !== undefined && stat.isFile() && !stat.isSymbolicLink() && ownedBytes !== undefined && readRegularFile(lockPath, 256).bytes.equals(ownedBytes)) {
-            unlinkSync(lockPath);
-          }
-        } catch { /* ignore cleanup errors */ }
-      }
-    }
+  private async locked<T>(operation: (assertLock: () => void) => T | Promise<T>): Promise<T> {
+    return profileStoreFilePrimitives.locked(this.profileDir, ".lock", create => this.validateDir(this.profileDir, create), this.timeoutMs, this.pollMs, operation);
   }
-}
-
-function sha256(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
 }
 
 function clamp(value: number | undefined, fallback: number, min: number, max: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.floor(value))) : fallback;
-}
-
-function safeLstat(path: string): Stats | undefined {
-  try { return lstatSync(path); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-function assertRegularFile(path: string): Stats {
-  const stat = safeLstat(path);
-  if (stat === undefined) throw new DsmmProfileError("not-found", "Subagent routing profile file was not found.");
-  if (stat.isSymbolicLink() || !stat.isFile()) throw new DsmmProfileError("unsafe-path", "Subagent routing profile must be a regular file.");
-  return stat;
-}
-
-function readRegularFile(path: string, maxBytes: number): { bytes: Buffer; content: string } {
-  assertRegularFile(path);
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxBytes) {
-      throw new DsmmProfileError("validation", `Subagent routing profile exceeds ${maxBytes} bytes.`, "content");
-    }
-    const chunks: Buffer[] = [];
-    let total = 0;
-    const buffer = Buffer.allocUnsafe(Math.min(Math.max(stat.size, 1), 16384));
-    for (;;) {
-      const read = readSync(fd, buffer, 0, buffer.length, null);
-      if (read === 0) break;
-      total += read;
-      if (total > maxBytes) throw new DsmmProfileError("validation", `Subagent routing profile exceeds ${maxBytes} bytes.`, "content");
-      chunks.push(Buffer.from(buffer.subarray(0, read)));
-    }
-    const bytes = Buffer.concat(chunks, total);
-    return { bytes, content: bytes.toString("utf8") };
-  } finally {
-    closeSync(fd);
-  }
-}
-
-function writeAll(fd: number, bytes: Buffer): void {
-  let offset = 0;
-  while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset);
-}
-
-function atomicWrite(target: string, bytes: Buffer, assertCurrent?: () => void): void {
-  const existing = safeLstat(target);
-  if (existing !== undefined && (existing.isSymbolicLink() || !existing.isFile())) {
-    throw new DsmmProfileError("unsafe-path", "Target subagent routing file is not a regular file.");
-  }
-  const tmp = join(dirname(target), `.dsmm-routing-tmp-${randomUUID()}`);
-  let fd: number | undefined;
-  let created = false;
-  try {
-    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), 0o600);
-    created = true;
-    writeAll(fd, bytes);
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = undefined;
-    assertCurrent?.();
-    renameSync(tmp, target);
-    created = false;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-    if (created) {
-      try { unlinkSync(tmp); } catch { /* ignore */ }
-    }
-  }
 }
