@@ -4,7 +4,7 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 
 比如，让 Planner 拆解任务、Coding 写代码、Reviewer 检查结果，再由 Orchestrator 协调。各个角色可以用不同的模型，不必共用一套配置。
 
-安装 `@dsmm/dsmm@0.4.10` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`，DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.3` 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
+安装 `@dsmm/dsmm@0.4.11` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`，DSH `0.3.0-rc.1`、`0.3.0-rc.2` 和 `0.3.0-rc.3` 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
 
 使用 PTC 且需要向子代理传递原生工具权限的部署，请参阅[可选 PTC 接入说明](docs/compatibility.md#ptc-delegation)。
 
@@ -22,7 +22,7 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 ### 初次安装
 
 1. 打开 DeepSeek Harness Desktop，进入 **插件（Plugins）** 页面。
-2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.10` 并确认。
+2. 点击 **添加插件（Add plugin）**，输入 `@dsmm/dsmm@0.4.11` 并确认。
 3. 安装完成后，检查插件是否处于启用状态。如果界面提示需要重启，请按提示重启客户端。
 
 Desktop 的插件由客户端自己管理。全局 npm 安装和独立 npm 版 `dsh` 命令不能替代这一步。
@@ -34,7 +34,7 @@ DSH Desktop 当前不支持在界面中用同名版本原位覆盖更新插件�
 1. 保存好正在进行的任务，**正常退出并完全关闭 DSH Desktop**。
 2. 使用 Desktop 安装自带的命令行工具更新配置。以下示例适用于 Windows 默认安装路径（`%LOCALAPPDATA%\Programs\DeepSeek Harness\`）：
    ```powershell
-   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.10 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
+   & "$env:LOCALAPPDATA\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add @dsmm/dsmm@0.4.11 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
    ```
    *若安装在自定义路径，请替换为对应的实际位置；非 Windows 系统请参考 Desktop 自身菜单或官方指引，不要混用非 Desktop 的独立 CLI 命令。*
 3. 重新打开 DSH Desktop 即可加载新版本。
@@ -64,7 +64,7 @@ Deepwork 是 DSMM 提供的角色委派与模型路由工作流模块。
 将 DSMM 安装到**实际运行 DSH 的主机和 profile**。例如，SSH 或 Remote 连接的服务使用 `web` 时，在该主机执行：
 
 ```sh
-dsh plugin --profile web add @dsmm/dsmm@0.4.10 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
+dsh plugin --profile web add @dsmm/dsmm@0.4.11 --save-exact --ignore-scripts --registry=https://registry.npmjs.org
 ```
 
 重启对应服务并重新连接，选择 **DW Orchestrator** 使用角色委派。普通会话也能用 `/deepwork` 开启通用指导，`/deepwork off` 关闭；自定义了 `modeName` 时替换命令名。
