@@ -1,6 +1,6 @@
 # 显式选择 Fake-IP HTTP fetch
 
-`@dsmm/dsmm/web-fetch-fakeip` 是独立 Cordis 插件，向原生 `ctx.web` 注册唯一 fetch provider ID `dsmm-http-fakeip`。它在 DSH 0.2.1 使用包根公开的 `new HttpFetchProvider(limits, resolver)`；DSH 0.2.2 的无 resolver 路径按下述能力边界处理。DSH 0.3.0-rc.1 下的 resolver 注入能力尚未验证，启用前先用安装包探测确认实际行为（见[测试说明](testing.md)）。它不替换 WebRuntime，不注册 `http`，不改变 Search、工具审批、凭据或系统网络。只有用户主动挂载并选择该 provider 时才应启用；不要将它加入 DSMM 默认插件组合。原生 `http` 和 shell 的网络限制不因此得到修复。
+`@dsmm/dsmm/web-fetch-fakeip` 是独立 Cordis 插件，向原生 `ctx.web` 注册唯一 fetch provider ID `dsmm-http-fakeip`。运行时通过 `Object.hasOwn(new HttpFetchProvider(limits), "resolveAddresses")` 区分 Host 路径：支持该属性时注入 Fake-IP resolver 并执行地址答案、NAT64 和 pinned lookup 校验；不支持时由进程 dispatcher 发送请求，适配器不安装替代 dispatcher，能力边界见下文。它不替换 WebRuntime，不注册 `http`，不改变 Search、工具审批、凭据或系统网络。只有用户主动挂载并选择该 provider 时才应启用；不要将它加入 DSMM 默认插件组合。原生 `http` 和 shell 的网络限制不因此得到修复。
 
 ## 集成与选择
 
@@ -30,17 +30,17 @@ DSMM 包必须具备以下依赖和发布入口，才能使用此插件：
 
 ## Host 能力边界
 
-以下 DNS answer、NAT64 发现和 pinned lookup 保证适用于仍公开 resolver 注入的 DSH 0.2.1。DSH 0.2.2 的原生 HTTP provider 通过进程 dispatcher 发送请求，不再调用该 resolver；DSMM 不安装替代 dispatcher，也不把入口检查称为 DNS pinning。
+运行时若 `Object.hasOwn(new HttpFetchProvider(limits), "resolveAddresses")` 为 true，Host 支持 resolver 注入，以下 DNS answer、NAT64 发现和 pinned lookup 保证适用。若为 false，Host 通过进程 dispatcher 发送请求，不调用该 resolver；DSMM 不安装替代 dispatcher，也不把入口检查称为 DNS pinning。
 
-0.2.2 下配置 `denyCidrs` 时，无法检查最终解析地址的域名路径及无法验证 NAT64 内嵌目的地址的非 mapped IPv6 literal 均 fail-closed。IPv4 和 mapped IPv4 literal 继续执行入口 deny 校验。没有本地 deny 时，DNS 应答级检查与 NAT64 内嵌地址检查仍不可用；原生传输和代理策略由 Host 负责。代理与 literal 的既有入口限制保持有效。
+无 resolver 注入的进程 dispatcher 路径下，配置 `denyCidrs` 时无法检查域名的最终解析地址或非 mapped IPv6 literal 的 NAT64 内嵌目的；这些直接目标 fail-closed。IPv4 和 mapped IPv4 literal 继续执行入口 deny 校验。没有本地 deny 时，DNS 应答级检查与 NAT64 内嵌地址检查不可用；原生传输和代理策略由 Host 负责。代理与 literal 的既有入口限制保持有效。
 
-## 地址与代理边界（DSH 0.2.1 resolver 路径）
+## 地址与代理边界（按运行时路径）
 
 - 系统 DNS 使用 `all: true, order: 'verbatim'`。完整答案必须非空，每项 family 和地址须有效；任一地址被拒绝即拒绝整个请求，不筛掉坏答案继续连接。
 - 允许公网 unicast 和精确 Fake-IP `/16`；mapped IPv6 按内嵌 IPv4 判断。显式 deny 优先，loopback、私网、链路本地、`198.19.*` 及原生 transition/NAT64 特殊地址继续拒绝。
 - IPv6 答案使用 RFC 7050 的 `ipv4only.arpa` 识别 RFC 6052 `/32 /40 /48 /56 /64 /96` 前缀，校验内嵌目的地址。发现失败、空答案或不能识别的发现答案均不放宽。内嵌 IPv4 不继承 Fake-IP 例外，显式 deny 同样生效。
 - DNS 等待可以被取消；OS 中已经启动的 lookup 可能自行结束，但其结果不会被已取消请求使用。原生 provider 保持 deadline 的 timeout/caller-abort 分类。
-- 入口通过公开 `proxyRouteFor()` 读取原生实际路由，不自行解释环境变量，不安装或修改代理。应走代理的 Fake-IP 或 mapped Fake-IP literal 在调用原生 provider **之前**拒绝（`WEB_FAKEIP_PROXY_UNSUPPORTED`），因为 rc.2 自带 literal 分类器会让它们跳过代理、意外直连。每次原生 resolver 调用再次预检；跳过 resolver 的代理分支不受该预检保护。
+- 入口通过公开 `proxyRouteFor()` 读取原生实际路由，不自行解释环境变量，不安装或修改代理。应走代理的 Fake-IP 或 mapped Fake-IP literal 在调用原生 provider **之前**拒绝（`WEB_FAKEIP_PROXY_UNSUPPORTED`），因为原生 literal 分类器会让它们跳过代理、意外直连。每次原生 resolver 调用再次预检；跳过 resolver 的代理分支不受该预检保护。
 - 未配置额外 deny 的代理域名仍交给原生代理分支，由代理解析 DNS；本地 resolver 不会执行，**不承诺代理远端 DNS 满足本地地址策略**。这不是完整本地 SSRF/DNS 校验路径。需要这项保证时必须使用可控的代理策略或原生明确直连路由，不能把此插件视为修复远端 DNS。
 - 配置 `denyCidrs` 时，域名若走代理就 fail closed，不隐式改直连。已知允许的 IPv4 literal 可走原生代理；其地址 deny 在入口执行。代理 IPv6 literal 保守拒绝（mapped 公网 IPv4 除外），避免代理分支跳过本地 NAT64 检查。
 - 存在本地 deny，或请求目标是非 mapped IPv6 literal 时，重定向一律由原生零 hop 上限拒绝（`WEB_REDIRECT_BLOCKED`）。公开 resolver seam 不能检查后续跳转的代理分支，且进程路由可能在 DNS64 发现或响应期间变化；零跳限制确保本地 deny 和 IPv6 literal NAT64 检查不被跳过。无额外 deny 的域名、IPv4 和 mapped IPv4 literal 保留配置的原生同源重定向上限。

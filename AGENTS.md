@@ -7,7 +7,7 @@
 - `src/`, `prompts/`, and `skills/` are maintained sources. Preserve public APIs,
   native DSH ownership, permission ceilings and current runtime behavior unless a
   task explicitly changes them.
-- Keep `@dsmm/dsmm`, the package version, and all DSH `0.2.1-rc.2` dependencies
+- Keep `@dsmm/dsmm`, the package version, and the DSH dependency line declared in package.json
   unchanged unless the task explicitly authorizes a release or compatibility move.
 
 ## Permission design principle

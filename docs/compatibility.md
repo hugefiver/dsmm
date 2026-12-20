@@ -18,7 +18,7 @@ Native Web surfaces are Plugins bundle configuration, Settings Profiles, the com
 
 ### Conversation process summaries
 
-DSH `0.2.1-rc.2` classifies message-level process summaries by tool name: only `subagent` and `subagent_*` enter its subagent category. DSMM delegation tools therefore appear under the generic tools summary even when their individual call cards display the native subagent icon. The separate turn-level delegation classifier has the same name restriction.
+DSH classifies message-level process summaries by tool name: only `subagent` and `subagent_*` enter its subagent category. DSMM delegation tools therefore appear under the generic tools summary even when their individual call cards display the native subagent icon. The separate turn-level delegation classifier has the same name restriction.
 
 The public tool-view slot controls individual call cards, not these summary classifiers. This Host version exposes no dedicated classification contribution or process-group header extension; DSMM retains the native summary behavior. Correct subagent grouping requires a public tool-category contribution consumed by both classifiers, or native recognition of DSMM delegation tools. Recheck in-progress and completed summaries during an authorized DSH upgrade; card appearance alone is not evidence of correct grouping.
 
@@ -34,11 +34,15 @@ Stores use separate CAS and atomic-write boundaries. Committed saves aren't roll
 
 ## Execution and recovery
 
-### DSH 0.3.0-rc.1
+### DSH 0.3.0
 
 The Host fixes the model before each step. Configured fallback candidates can be selected during preflight; an in-step retry stays on the same route. Native subagent guidance follows the current allowed routes and the Host replaces or retires its prompt section as settings change.
 
 Native tools are checked against their exact execution definitions. A PTC program’s `run_code` entry does not grant its inner tools to a child. DSMM only transfers capabilities it can verify against the parent’s scoped bindings. Use the native tool registry for read-only roles that need direct filesystem access; DSMM does not grant arbitrary program execution to those roles.
+
+The bundle patch enables `@deepseek-ai/dsh-fs-observation-policy` to preserve write-before-observation checks; a user profile layer can still explicitly override it. A pending model selection is visible after admission, and cross-step route changes surface the Host's `[model changed: ...]` notice. When the Host requires Pi-AI image-offload bounds, DSMM supplies defaults (`maxRequestImages` 50 and `imageOffloadCountQuantum` min(10, max)).
+
+Idle session configuration switching uses current activity: completed or stopped roots can switch through native maintenance, while running descendants, observed pending work, queued input or conflicting maintenance prevent switching. Existing children retain their captured configuration; the root's next request and new delegations use the selected configuration. Native tree publication precedes child admission, so child requests and tools wait for verified publication and a supported cold member resumes only with its own restriction ceiling, current native identity and configuration.
 
 When a cold child’s previous model is unavailable, select a replacement through the native model picker. Saving the new selection does not run the child. Its next turn uses the new model subject to the current role and permission checks.
 
@@ -53,20 +57,6 @@ For a deployment that already uses PTC, replace the active `@deepseek-ai/dsh-too
 
 This optional entry mounts the native PTC registry and lets DSMM check the parent’s scoped bindings when a child inherits tools. The child still needs its own tool and role permission. With the stock PTC entry DSMM cannot verify arbitrary native bindings, so a delegated Coding agent can be denied `read` even when its parent can call `tools.read`. Ordinary native deployments need no change.
 
-### Historical DSH 0.2.2 Host differences
-
-DSMM 0.3.x ran identically on 0.2.1 and 0.2.2 Hosts except where 0.2.2 changed public contracts. DSMM 0.4.0 targets DSH 0.3.0 and no longer promises 0.2.x compatibility; the notes below record the 0.2.x behavior differences. Runtime capability detection (`agent.model.select` presence, provider-constructor shape) routes each surface; version strings are never consulted.
-
-- **Model selection is fixed before step preparation.** A configured root can start on its profile primary. Applying another profile keeps the effective model, and a later native picker choice takes effect on the next step under either policy. A request that conflicts with its step's fixed provider/model/effort is rejected before dispatch, without scheduling another selection or dropping parameters. A picker change racing a running step can therefore produce a refusal; change models while idle for the next-turn boundary. Plugin metadata associates DSMM-written selections and child setup selections observed between native Session and Agent announcements with their exact events. These remain distinguishable on cold activation without treating setup as new manual intent. The records convey no authority, and same-value selections create no synthetic intent.
-- **Cross-route model fallback is unavailable on 0.2.2** (blocked): the request-error contract only allows same-selection retries, so `rate-limit-fallback` route switching degrades to a bounded same-route retry with a one-time diagnostic, and unavailable-route switching refuses outright. 0.2.1 behavior is unchanged. The native `dsh-llm-retry` extension coexists with DSMM's retry ownership.
-- **Idle session configuration switching uses current activity.** Completed or stopped roots can select a saved profile or the deployment baseline through native maintenance, including on Hosts without `subagents.list()`. Running resident descendants, observed pending work, queued input and conflicting maintenance still prevent switching. Provider registration alone does not disable the action. Existing children retain their captured configuration; the root's next request and new delegations use the selected configuration.
-- **Native tree publication precedes child admission on newer Hosts.** Child requests and tools wait for verified native publication. New delegation requires its exact live creator. Existing members keep the durable creator distinct from the live root that owns admission lifetime. A supported cold member with a complete own restriction ceiling can resume while its creator is absent; native catalog/provider identity, current configuration and captured limits remain required. Legacy records without this evidence retain exact-live-creator recovery.
-- **Pending selection is visible at admission.** A DSMM-configured route becomes the client-visible pending model selection as soon as admission completes, and cross-step route changes surface the Host's `[model changed: ...]` notice. This is native 0.2.2 behavior and is not suppressed.
-- **fs overwrite observation is restored by the DSMM bundle patch.** 0.2.2 compositions disable `@deepseek-ai/dsh-fs-observation-policy` by default; DSMM's bundle patch re-enables it by id, restoring read-before-write and external-modification rejection (`FS_STALE_VERSION`). The user's profile layer still wins and can explicitly disable it.
-- **Adapter capacity defaults changed.** 0.2.2 assumes 1M context / 128K output for models that declare no capacity. Routes served by small endpoints must declare real limits; DSMM's raw seam keeps its explicit-capacity validation.
-- **Fake-IP web fetch loses answer-level enforcement.** 0.2.2's HTTP fetch provider neither resolves nor pins addresses (it dispatches through the process-wide proxy policy), so DSMM's Fake-IP adapter cannot validate DNS answers, NAT64-embedded destinations, or answer-level `denyCidrs`. With configured local denies, direct hostnames and native IPv6 literals fail closed where the resolved or translated destination cannot be checked; IPv4 and mapped IPv4 literals retain entry checks. Existing proxy restrictions remain enforced. DSMM never installs a global dispatcher — process transport policy stays Host-owned.
-- **pi-ai image-offload bounds are supplied by DSMM** where 0.2.2 requires them (defaults mirroring upstream: `maxRequestImages` 50, `imageOffloadCountQuantum` min(10, max)). 0.2.1 profiles carry no such fields.
-
 ### Native history composition
 
 DSMM runs against the unpatched native DSH packages: it installs no Host-side patches and injects no bootstrap flags. Historical support is limited to the existing native reader and validated continuation paths, with no blanket guarantee for historical package versions or additional behavior repair or migration. Native-readable records remain available through history surfaces. Supported persisted DSMM sessions resume with a fresh admission built from the current deployment; persisted mode choices remain user intent, while old delegation authority never survives.
@@ -75,7 +65,7 @@ Root and native continuable-child activations load current content without requi
 
 Saving a profile does not hot-switch resident Agents. When Core is replaced, a participating root retains its native history and receives a fresh admission for its next turn. Old tool calls and approvals do not transfer. Resident children are not adopted by the replacement Core; settled one-shot children stay non-resumable.
 
-On DSH `0.3.0-rc.1` and `0.3.0-rc.2`, native image admission checks `agent.model.current()` after model selection. The historical `agent.options` limitation applied to `0.2.1-rc.2`. For a cold continuable child, `subagents.selectModelByUser` records the selection without running the child. A subsequent `subagents.prompt` uses the selected model. A text-only selection rejects the entire image-bearing message with `subagent/attachment-invalid` and reason `MODEL_DOES_NOT_SUPPORT_IMAGES`; the root equivalent is `session/attachment-invalid`. Remove the image before resending text or select a model that accepts images. Native attachment limits still apply.
+On DSH `0.3.0`, native image admission checks `agent.model.current()` after model selection. For a cold continuable child, `subagents.selectModelByUser` records the selection without running the child. A subsequent `subagents.prompt` uses the selected model. A text-only selection rejects the entire image-bearing message with `subagent/attachment-invalid` and reason `MODEL_DOES_NOT_SUPPORT_IMAGES`; the root equivalent is `session/attachment-invalid`. Remove the image before resending text or select a model that accepts images. Native attachment limits still apply.
 
 Native continuation replays persisted persona and toolFilter. Current DSMM role tools do not store a persona override, so their role prompt is freshly installed. A historical format embedding a complete DSMM prompt into a native persona registration cannot be replaced through the available DSMM-owned registration interfaces. Such native content/filter restrictions remain effective; an independent historical preset that no longer resolves fails explicitly. A later Host public interface for replacing that owned persona/composition, with native restrictions preserved, is required before claiming that format fully refreshed. Labels or model-produced role text alone never supply missing native/host-owned role identity.
 
@@ -91,7 +81,7 @@ Standard supported model calls use native prepared calls. Raw/custom and Pi-AI s
 
 ## Retired compatibility surfaces
 
-No old SDK branch, legacy-read host, cold-profile migration, session repair or custom-owner selector is a 0.3.17 activation path. Old libraries, captures and unmarked history aren't copied, rewritten, repaired or adopted by same-name fallback. Retired brand calibration/default-effort and MaxReasoningPresets fields reject with `deprecated-field`; edit configuration deliberately using generic routes and parameters.
+No old SDK branch, legacy-read host, cold-profile migration, session repair or custom-owner selector is a supported activation path. Old libraries, captures and unmarked history aren't copied, rewritten, repaired or adopted by same-name fallback. Retired brand calibration/default-effort and MaxReasoningPresets fields reject with `deprecated-field`; edit configuration deliberately using generic routes and parameters.
 
 Published **0.3.0 retains its rc.1 identity**, immutable tag, package, assets and version-bound receipt grammar. Historical release controls interpret those records under their original identity, not as a runtime compatibility branch.
 

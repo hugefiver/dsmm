@@ -8,7 +8,7 @@ Permission control has two separately configured lanes: **additional protection*
 
 Permission improvements must not expand interception: operations that currently need no approval must not acquire another DSMM approval. Existing additional guards retain their own configuration. Restricting configured command elevation to the actual native standing `workspace-write` mode remains deferred pending a public source-binding interface; it is not a guarantee of the current implementation. See [native command authorization scope](roadmap.md#upstream-watch-native-command-authorization-scope). Direct loading of native bash/pwsh remains supported without replacement tools or a required adapter migration.
 
-Operator-created long-lived command/subcommand/path grants and model-proposed authorization scopes are deferred. DSH rc.2 has no native remembered-grant/revoke contract; implementing a separate scope-confirmation and revocation system is not part of the current extension. The [unified permission-control design](superpowers/specs/2026-10-23-unified-permission-control.md) describes that deferred target. Existing configured patterns and live-Agent command-rule memory remain available; neither is a general native grant store.
+Operator-created long-lived command/subcommand/path grants and model-proposed authorization scopes are deferred. DSH currently has no native remembered-grant/revoke contract; implementing a separate scope-confirmation and revocation system is not part of the current extension. Existing configured patterns and live-Agent command-rule memory remain available; neither is a general native grant store.
 
 ## Full access and approval
 
@@ -88,25 +88,9 @@ See [running-overlay and approval boundaries](deferred-native-approval-risk.md).
 
 Outside-read and web policies apply to their native tool surfaces. They don't provide complete filesystem/network isolation for arbitrary shell commands or replace operating-system checks on the final inode and socket target.
 
-### Native multi-file patches on DSH 0.2.2-rc.1
+### Native multi-file patches
 
-The native `tool-fs` plugin exposes `apply_patch` only when its `applyPatch` option is explicitly enabled. The default is `false`. Set the native profile composition row, including when it uses the DSMM `permission-fs` façade:
-
-```yaml
-- id: tool-fs
-  config:
-    applyPatch: true
-```
-
-Use this option only on a Host that supplies it; DSH `0.2.1-rc.2` has no DSMM replacement patch tool. Loading the native tool does not widen a captured Agent's role or inherited tool ceiling. Native approval, deny/never and cancellation retain ownership.
-
-DSMM's bundle enables native `fs-observation-policy`. Existing-file updates, deletes and moves require the native observation/version checks; a later profile override that disables this plugin removes that protection. Patch preflight reads do not grant the model an observation record.
-
-The native engine preflights the patch before committing. A syntax, hunk or observation preflight failure leaves files unchanged. Commit is sequential and can partially succeed when a later operation fails or is canceled; a move can write its destination before failing to delete its source. Inspect the returned per-operation results before continuing. Sandbox enforcement remains the responsibility of the effective filesystem provider; neither enabling the tool nor successful preflight grants an outside write.
-
-### Native multi-file patches on DSH 0.3.0
-
-On DSH 0.3.0, native `apply_patch` follows the `edit` setting when the composition leaves `tool-fs.config.applyPatch` unset; an explicit `applyPatch` value is still honored. Read-only roles hide and refuse `apply_patch`. DSMM's plan guard rejects `apply_patch` batches touching `docs/superpowers/plans/*.md` or `.omo/plans/*.md` before execution and requires a complete document `write` instead; a refused protected batch changes no file, and ordinary patches keep native observation, conflict, sandbox and sequential-commit semantics. 0.4.0 acceptance on this Host is pending.
+On DSH 0.3.0, native `apply_patch` follows the `edit` setting when the composition leaves `tool-fs.config.applyPatch` unset; an explicit `applyPatch` value is still honored. Loading the native tool does not widen a captured Agent's role or inherited tool ceiling; native approval, deny/never and cancellation retain ownership. Read-only roles hide and refuse `apply_patch`. DSMM's bundle enables native `fs-observation-policy`; existing-file updates, deletes and moves require its observation/version checks, while a user profile override can explicitly disable that plugin. Patch preflight reads do not grant the model an observation record. The native engine preflights syntax, hunks and observations before committing, so a preflight failure leaves files unchanged; commit is sequential and can partially succeed when a later operation fails or is canceled, including a move writing its destination before failing to delete its source. Sandbox enforcement remains the responsibility of the effective filesystem provider. DSMM's plan guard rejects `apply_patch` batches touching `docs/superpowers/plans/*.md` or `.omo/plans/*.md` before execution and requires a complete document `write` instead; a refused protected batch changes no file. Ordinary patches retain native observation, conflict, sandbox and sequential-commit semantics.
 
 ### Workspace and system-temp modifications
 
