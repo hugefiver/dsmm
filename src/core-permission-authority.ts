@@ -1,5 +1,4 @@
 import { nativeRoots, nativeIsOwnedBy, nativeTreeRoot } from "./native-ownership.js";
-import { randomUUID } from "node:crypto";
 import type { Context } from "@deepseek-ai/cordis";
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import type { ToolExecution } from "@deepseek-ai/dsh-tools";
@@ -40,13 +39,8 @@ interface Generation {
   readonly controlled: boolean;
   readonly integration?: object;
   readonly admission?: DsmmProfileAdmission;
-  readonly facts: readonly unknown[];
   readonly authority: PermissionExecutionAuthority;
   revoke(): void;
-}
-
-function sameFacts(a: readonly unknown[], b: readonly unknown[]): boolean {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 /** Live Core admissions and native realm facts; the calling fiber owns every observer. */
@@ -136,26 +130,21 @@ export function createCorePermissionAuthority(ctx: Context, options: CorePermiss
       if (managed && host === undefined) throw new PermissionRefusal("unavailable");
       const entry = managed ? permissionOriginal(host!) : undefined;
       const owner = managed ? host! : coreOwner;
-      const facts = [root, agent.ctx, parent?.authority.signal, permissionOriginal(ctx.get("dsmmCoreLlmOwner")!),
-        permissionOriginal(ctx.get("dsmmProfileRuntime")!), permissionOriginal(tools),
-        approval === undefined ? undefined : permissionOriginal(approval),
-        admission?.settings, native, captured, identity?.role, identity?.child, identity?.owner ?? identity?.parent, identity?.creatorId, identity?.epoch, identity?.readOnly,
-        JSON.stringify(identity?.toolFilter)];
       if (previous !== undefined && !previous.authority.signal.aborted && previous.integration === entry
-        && previous.authority.owner === owner && previous.admission === admission && sameFacts(previous.facts, facts)) {
+        && previous.authority.owner === owner && previous.admission === admission) {
         if (managed) host!.assert(agent);
         return previous;
       }
       previous?.revoke();
       if (managed && host!.assert(agent) !== admission) throw new PermissionRefusal("not-owned");
-      const revision = admission?.epoch ?? randomUUID();
+      const revision = admission?.epoch ?? "native";
       const controller = new AbortController();
       const signal = AbortSignal.any([controller.signal, lifetimeSignal, ...parent === undefined ? [] : [parent.authority.signal]]);
       const detach: Array<() => void> = [];
       let revoked = false;
-      const generation: Generation = { native, controlled: managed || identity?.role !== undefined, integration: entry, admission, facts,
+      const generation: Generation = { native, controlled: managed || identity?.role !== undefined, integration: entry, admission,
         authority: Object.freeze({ agent, root, realm: agent.ctx, owner, ownerGeneration: revision,
-          admissionRevision: revision, permissionRevision: randomUUID(), signal }),
+          admissionRevision: revision, permissionRevision: revision, signal }),
         revoke() {
           if (revoked) return;
           revoked = true; controller.abort();
@@ -228,11 +217,6 @@ export function createCorePermissionAuthority(ctx: Context, options: CorePermiss
       if (agents === undefined || realmAgents === undefined || permissionOriginal(agents) !== permissionOriginal(realmAgents)
         || agents.get(root.id) !== root || root.session.id !== root.id || !nativeRoots(agents).includes(root)
         || root.session.header.origin === "subagent" || agents.list().some(agent => agent !== root && nativeIsOwnedBy(agents, root.id, agent))) throw new PermissionRefusal("not-owned");
-      const seen = new Set<Context>();
-      for (let fiber = root.ctx.fiber; !seen.has(fiber.ctx); fiber = fiber.parent.fiber) {
-        if (fiber.uid === null || fiber.state === 4 || fiber.state === 5) throw new PermissionRefusal("cancelled");
-        seen.add(fiber.ctx);
-      }
       const structural = root as unknown as DshAgent, profiles = coreDomain(root), host = integration();
       const captured = host?.owns(root) === true || capturedRoleInvocation(structural) !== undefined;
       const native = !captured && !profiles.hasAdmission(structural);

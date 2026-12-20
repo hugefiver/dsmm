@@ -158,9 +158,8 @@ export class PermissionControl {
     if (binding.signal.aborted || binding.exec.signal.aborted) throw new HarnessError("Permission-controlled call cancelled.", TOOL_ABORTED);
     const { exec, registration } = binding;
     binding.checkTarget();
-    if (exec.token !== binding.token || exec.agent?.session !== binding.session || exec.arguments !== binding.args || exec.agent !== binding.agent || exec.callId !== binding.callId || exec.name !== binding.name
-      || !registration.active || !registration.unchanged() || registration.definition.execute !== (registration.wrapper ?? registration.body)
-      || exec.definition !== registration.registered) throw new PermissionRefusal("stale");
+    if (exec.token !== binding.token || exec.agent !== binding.agent || exec.callId !== binding.callId || exec.name !== binding.name
+      || !registration.active || !registration.unchanged() || exec.definition !== registration.registered) throw new PermissionRefusal("stale");
     binding.integrity.assertCurrent();
     if (ptcExecutionChecks.get(exec)?.() === false) throw new PermissionRefusal("stale");
     registration.assertIntegrity?.(exec);

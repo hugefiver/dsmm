@@ -330,9 +330,7 @@ export class DsmmAwareLlmRuntime extends LlmRuntime {
             const providerSignal = AbortSignal.any([captured.frame.signal, captured.admission.signal,
               ...captured.generation === undefined ? [] : [captured.generation.signal], captured.revocation.signal, runtime.lifetime.signal]);
             for await (const chunk of dispatchPrepared(request, providerSignal)) {
-              runtime.assertCaptured(captured);
               yield chunk;
-              runtime.assertCaptured(captured);
             }
             runtime.assertCaptured(captured);
           } finally { runtime.finishCaptured(captured); }

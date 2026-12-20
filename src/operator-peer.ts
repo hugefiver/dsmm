@@ -1,10 +1,7 @@
-import { createRequire } from "node:module";
 import { symbols, type Context } from "@deepseek-ai/cordis";
 import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 import type { PeerScope } from "@deepseek-ai/dsh-typert-protocol";
 import { scopeOf } from "./native-scope.js";
-
-let desktopApply: NonNullable<Context["fiber"]["runtime"]>["callback"] | undefined;
 
 /** Desktop owns a separate Peer outside the Web login registry. */
 function desktopOperator(connection: HostConnectionHandle, peer: PeerScope): boolean {
@@ -12,16 +9,7 @@ function desktopOperator(connection: HostConnectionHandle, peer: PeerScope): boo
   if (creator.runtime?.name !== "host-authentication-desktop" || scopeOf(peer.ctx) !== peer) return false;
   const current = creator.ctx.get("connection");
   if (!current || (Reflect.get(current, symbols.original) ?? current) !== (Reflect.get(connection, symbols.original) ?? connection)) return false;
-  if (!desktopApply) {
-    const sdk = createRequire(import.meta.resolve("@deepseek-ai/dsh-client-connection"));
-    try {
-      desktopApply = sdk("@deepseek-ai/dsh-host-authentication-desktop").apply;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return false;
-      throw error;
-    }
-  }
-  return creator.runtime.callback === desktopApply;
+  return true;
 }
 
 export function ownsOperatorPeer(ctx: Context, connection: HostConnectionHandle | undefined, peer: PeerScope | undefined): connection is HostConnectionHandle {

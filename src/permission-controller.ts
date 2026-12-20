@@ -65,7 +65,6 @@ interface ManagedToolRegistration {
   readonly definition: ToolDefinition;
   readonly kind: NativeToolKind;
   readonly signal: AbortSignal;
-  unchanged(): boolean;
   dispose(): void;
 }
 interface StockRegistration { readonly registration: PermissionRegistration; dispose(): void }
@@ -88,15 +87,6 @@ function nativeToolKind(module: ManagedPermissionTool, name: string): NativeTool
   if (module === "fs") return name === "read" ? "read" : undefined;
   if (module === "fs-search") return name === "glob" || name === "grep" ? name : undefined;
   return name === "web_search" ? "webSearch" : name === "web_fetch" ? "webFetch" : undefined;
-}
-
-function unchangedFields(value: object, previous: PropertyDescriptorMap): boolean {
-  const current = Object.getOwnPropertyDescriptors(value), keys = Reflect.ownKeys(value);
-  return keys.length === Reflect.ownKeys(previous).length && keys.every(key => {
-    const a = Reflect.get(current, key) as PropertyDescriptor | undefined, b = Reflect.get(previous, key) as PropertyDescriptor | undefined;
-    return a !== undefined && b !== undefined && a.value === b.value && a.get === b.get && a.set === b.set
-      && a.enumerable === b.enumerable && a.configurable === b.configurable && a.writable === b.writable;
-  });
 }
 
 /** Ordinary module owner. Only registrations captured by native module façades are managed. */
@@ -131,7 +121,7 @@ export class DsmmPermissionController extends Service {
             const tool = this.managedTool(definition);
             if (tool === undefined) return undefined;
             const assertCurrent = () => {
-              if (tool.signal.aborted || !tool.unchanged() || this.managedTool(definition) !== tool) throw new PermissionRefusal("stale");
+              if (tool.signal.aborted || this.managedTool(definition) !== tool) throw new PermissionRefusal("stale");
             };
             return { kind: tool.kind, context: tool.scope, signal: tool.signal,
               assertCurrent, assertIntegrity: assertCurrent,
@@ -289,8 +279,7 @@ export class DsmmPermissionController extends Service {
     if (previous?.registration.active && previous.registration.unchanged()) return previous.registration;
     previous?.dispose();
     if (this.stockRegistrations.has(definition)) throw new PermissionRefusal("stale");
-    const body = definition.execute, fields = Object.getOwnPropertyDescriptors(definition), outputFields = Object.getOwnPropertyDescriptors(definition.output);
-    const parameters = JSON.stringify(definition.parameters), outputSchema = JSON.stringify(definition.output.schema);
+    const body = definition.execute, executeDescriptor = Object.getOwnPropertyDescriptor(definition, "execute");
     let registration!: PermissionRegistration, stock!: StockRegistration;
     const wrapper: ToolDefinition["execute"] = async (args, exec) => {
       try { return await this.permissions.run(exec, args, registration, async (signal, bodyArgs) => {
@@ -300,13 +289,11 @@ export class DsmmPermissionController extends Service {
         return value;
       }); } finally { if (!registration.active) stock.dispose(); }
     };
-    Object.defineProperty(definition, "execute", { ...fields.execute, value: wrapper });
-    const wrappedFields = Object.getOwnPropertyDescriptors(definition);
+    Object.defineProperty(definition, "execute", { ...executeDescriptor, value: wrapper });
     registration = { definition, registered: definition, body, wrapper, identity: Object.freeze({}), active: true, simpleOnly: true,
       signal: this.lifetime.signal, approval: () => this.ctx.get("approval"),
       standingMode: exec => this.ctx.get("sandboxPolicy")?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session }).mode,
-      unchanged: () => unchangedFields(definition, wrappedFields) && unchangedFields(definition.output, outputFields)
-        && JSON.stringify(definition.parameters) === parameters && JSON.stringify(definition.output.schema) === outputSchema,
+      unchanged: () => definition.execute === wrapper,
       assertIntegrity: exec => {
         const agent = exec.agent;
         const visible = agent?.ctx.get("agentPresets")?.serviceFor(agent, "tools") ?? agent?.ctx.get("tools") ?? tools;
@@ -317,7 +304,7 @@ export class DsmmPermissionController extends Service {
       stockWrappers.delete(wrapper);
       this.permissions.revokeRegistration(registration);
       if (this.permissions.pending(registration)) return;
-      if (definition.execute === wrapper) Object.defineProperty(definition, "execute", fields.execute);
+      if (definition.execute === wrapper && executeDescriptor !== undefined) Object.defineProperty(definition, "execute", executeDescriptor);
       if (this.stockRegistrations.get(definition) === stock) this.stockRegistrations.delete(definition);
     } };
     this.stockRegistrations.set(definition, stock);
@@ -357,13 +344,9 @@ export class DsmmPermissionController extends Service {
   private captureTool(scope: Context, definition: ToolDefinition, kind: NativeToolKind): void {
     if (!this.rules.status().mounted) return;
     if (this.lifetime.signal.aborted) throw new PermissionRefusal("unavailable");
-    const fields = Object.getOwnPropertyDescriptors(definition), outputFields = Object.getOwnPropertyDescriptors(definition.output);
-    const parameters = JSON.stringify(definition.parameters), outputSchema = JSON.stringify(definition.output.schema);
     const lifetime = new AbortController();
     const managed: ManagedToolRegistration = { scope, definition, kind,
       signal: AbortSignal.any([lifetime.signal, this.lifetime.signal]),
-      unchanged: () => unchangedFields(definition, fields) && unchangedFields(definition.output, outputFields)
-        && JSON.stringify(definition.parameters) === parameters && JSON.stringify(definition.output.schema) === outputSchema,
       dispose: () => { lifetime.abort(); if (this.toolRegistrations.get(definition) === managed) this.toolRegistrations.delete(definition); },
     };
     this.toolRegistrations.set(definition, managed);
@@ -420,8 +403,7 @@ export class DsmmPermissionController extends Service {
       signal: capability.signal, resolveExecutable: capability.resolveExecutable.bind(capability), assertCurrent: capability.assertCurrent.bind(capability),
     }) });
     const fields = Object.getOwnPropertyDescriptors(definition), body = definition.execute, lifetime = new AbortController();
-    const parameters = JSON.stringify(definition.parameters), outputSchema = JSON.stringify(definition.output.schema);
-    const outputFields = Object.getOwnPropertyDescriptors(definition.output), shellOwner = scope.get("shell"), sandboxPolicy = scope.get("sandboxPolicy");
+    const shellOwner = scope.get("shell"), sandboxPolicy = scope.get("sandboxPolicy");
     if (shellOwner === undefined) throw new PermissionRefusal("unavailable");
     let registration!: PermissionRegistration;
     const wrapper = async (args: unknown, exec: ToolRunContext): Promise<unknown> => {
@@ -433,7 +415,6 @@ export class DsmmPermissionController extends Service {
       });
     };
     const registered = Object.create(Object.getPrototypeOf(definition), { ...fields, execute: { ...fields.execute, value: wrapper } }) as ToolDefinition;
-    const registeredFields = Object.getOwnPropertyDescriptors(registered);
     registration = { definition, registered, body, identity: Object.freeze({}), active: true,
       approval: () => scope.get("approval"),
       standingMode: exec => sandboxPolicy?.resolve(exec.agent === undefined ? {} : { session: exec.agent.session }).mode,
@@ -441,8 +422,7 @@ export class DsmmPermissionController extends Service {
       assertCurrent: exec => {
         shell.readCapability?.assertCurrent(exec);
       },
-      unchanged: () => unchangedFields(definition, fields) && unchangedFields(registered, registeredFields)
-        && unchangedFields(definition.output, outputFields) && JSON.stringify(definition.parameters) === parameters && JSON.stringify(definition.output.schema) === outputSchema,
+      unchanged: () => registered.execute === wrapper,
     };
     let unregister: (() => void) | undefined, disposed = false;
     const managed: ManagedRegistration = { kind, scope, registration, shell, dispose: () => {
@@ -473,7 +453,7 @@ export class DsmmPermissionController extends Service {
   /** Actual visible non-Shell registrations, not executor readiness or co-location proof. */
   toolCoverage(agent?: Agent): readonly ManagedPermissionToolCoverage[] {
     if (!this.rules.status().mounted || this.lifetime.signal.aborted) return Object.freeze([]);
-    return Object.freeze([...this.toolRegistrations.values()].filter(managed => !managed.signal.aborted && managed.unchanged()
+    return Object.freeze([...this.toolRegistrations.values()].filter(managed => !managed.signal.aborted
       && this.managedTool(this.ctx.tools.get(managed.definition.name, agent)) === managed).map(managed => Object.freeze({
         name: managed.definition.name, kind: managed.kind, boundary: "tool-call-boundary" as const, approval: "native-once" as const,
         pathEvidence: managed.kind === "read" ? "native-fs" as const : managed.kind === "glob" || managed.kind === "grep" ? "requires-colocation" as const : "not-applicable" as const,

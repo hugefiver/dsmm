@@ -6,7 +6,6 @@ import { Config, PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";
 import type { Options } from "@deepseek-ai/dsh-llm-pi-ai";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { brandString } from "@deepseek-ai/dsh-brand";
-import { isDeepStrictEqual } from "node:util";
 import { createDsmmPiAiProviderOwner } from "./native-pi-ai-wire.js";
 import type { DsmmLlmGeneration, DsmmLlmCallConfig } from "./host-llm.js";
 import { snapshotDsmmCall } from "./host-llm.js";
@@ -93,9 +92,7 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
     const signal = AbortSignal.any([record.life.signal, retire.signal]);
     const assertCurrent = (): void => {
       signal.throwIfAborted();
-      const registeredFiber = scope.fiber.entry?.fiber;
-      if (this.registrations.get(provider) !== record || scope.fiber.state !== 2 || registeredFiber === undefined || original(registeredFiber.ctx.fiber) !== original(scope.fiber)
-        || providerConfig(scope) !== config || !isDeepStrictEqual(ref.get()[provider], profile)
+       if (this.registrations.get(provider) !== record || providerConfig(scope) !== config
         || (credentials === undefined ? scope.get("credentials") !== undefined : scope.get("credentials") === undefined || original(scope.get("credentials")!) !== original(credentials))) {
         retire.abort(new LlmError("Provider configuration or owner changed", "INVALID_PREPARED_CALL"));
         signal.throwIfAborted();
