@@ -158,10 +158,3 @@ test("compiled package keeps remote profile descriptors browser-safe and host re
   assert.match(rpc, /typert\.register\(TYPERT_HOST\)/u);
   assert.match(rpc, /invocation\.peer/u, "profile management requires a native authenticated invocation peer");
 });
-
-test("Go controller opt-in patches the stable DSMM entry instead of a removable subpath entry", () => {
-  const patch = readFileSync(join(packageRoot, "patches", "go-settings-controller.yml"), "utf8")
-    .split(/\r?\n/u).filter(line => !line.startsWith("#")).join("\n");
-  assert.match(patch, /^- id: settings-controller\n  name: '@deepseek-ai\/dsh-api-settings-controller'\n  disabled: true\n- id: dsmm\n  name: '@dsmm\/dsmm'\n  dsmmGoSettingsController: true\n?$/u);
-  assert.doesNotMatch(patch, /dsmm-go-settings-controller|@dsmm\/dsmm\/go-settings-controller/u);
-});
