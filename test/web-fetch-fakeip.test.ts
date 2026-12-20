@@ -8,13 +8,13 @@ import { WebError, WebRuntime } from "@deepseek-ai/dsh-web";
 import { HttpFetchProvider } from "@deepseek-ai/dsh-web-fetch-http";
 import type { HttpFetchLimits } from "@deepseek-ai/dsh-web-fetch-http";
 import { installProxyFromEnvironment, proxyRouteFor } from "@deepseek-ai/dsh-http-proxy";
-import type { AddressResolver } from "../src/web-fetch-address-policy.ts";
 import * as FakeIpPlugin from "../src/web-fetch-fakeip.ts";
 import { FakeIpHttpFetchProvider, FETCH_PROVIDER_ID } from "../src/web-fetch-fakeip.ts";
 
 const result = { url: "http://example.invalid/", statusCode: 404, body: { kind: "text" as const, content: "missing" }, truncated: false };
 const limits: HttpFetchLimits = { maxResponseBytes: 100, maxBodyChars: 80, timeoutMs: 2_000, maxRedirects: 3, userAgent: "dsmm-native-test" };
 const hasResolver = Object.hasOwn(new HttpFetchProvider(limits), "resolveAddresses");
+type AddressResolver = (hostname: string, signal: AbortSignal) => Promise<{ address: string; family: 4 | 6 }[]>;
 const PinnedProvider: new (limits: HttpFetchLimits, resolve: AddressResolver) => HttpFetchProvider = HttpFetchProvider;
 const { Agent, MockAgent, getGlobalDispatcher, setGlobalDispatcher } = createRequire(import.meta.resolve("@deepseek-ai/dsh-web-fetch-http"))("undici");
 
@@ -82,14 +82,12 @@ test("explicit direct routing may delegate the Fake-IP literal but deny and canc
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("mixed answers are blocked by the native resolver or denied before dispatch when local policy cannot run", async t => {
-  const lookup = t.mock.fn(async () => [{ address: "198.18.0.1", family: 4 }, { address: "10.0.0.1", family: 4 }]);
+test("hostnames without a resolver seam are delegated to the native provider", async t => {
   if (!hasResolver) {
     const fetch = t.mock.method(HttpFetchProvider.prototype, "fetch", async () => result);
-    const denied = new FakeIpHttpFetchProvider({ denyCidrs: ["10.0.0.0/8"] }, lookup);
-    await assert.rejects(denied.fetch({ url: "http://dsmm-address-test.invalid/" }), { code: "WEB_FAKEIP_PROXY_UNSUPPORTED" });
-    assert.equal(lookup.mock.callCount(), 0);
-    assert.equal(fetch.mock.callCount(), 0);
+    const delegated = new FakeIpHttpFetchProvider({ denyCidrs: ["10.0.0.0/8"] });
+    assert.deepEqual(await delegated.fetch({ url: "http://dsmm-address-test.invalid/" }), result);
+    assert.equal(fetch.mock.callCount(), 1);
     return;
   }
   const mixed = new FakeIpHttpFetchProvider({}, lookup);
@@ -248,8 +246,8 @@ test("native loopback transport preserves Host, re-resolves same-origin redirect
     assert.deepEqual(requests.slice(countBeforePoison), ["/redirect"]);
   } else {
     const denied = new FakeIpHttpFetchProvider({ ...limits, denyCidrs: ["127.0.0.1"] });
-    await assert.rejects(denied.fetch({ url: `${origin}/redirect` }), { code: "WEB_FAKEIP_PROXY_UNSUPPORTED" });
-    assert.equal(requests.length, countBeforePoison);
+    await assert.rejects(denied.fetch({ url: `${origin}/redirect` }), { code: "WEB_REDIRECT_BLOCKED" });
+    assert.equal(requests.length, countBeforePoison + 1);
     const timeout = new FakeIpHttpFetchProvider({ ...limits, timeoutMs: 20 });
     await assert.rejects(timeout.fetch({ url: `${origin}/hang` }), { code: "WEB_FETCH_TIMEOUT" });
   }
