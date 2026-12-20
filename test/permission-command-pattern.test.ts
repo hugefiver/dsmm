@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { isAbsolute, join, normalize, parse, resolve } from "node:path";
 import { test } from "node:test";
 import { literalCommand, nativeCommandMatch, parseHostNativeCommands } from "../src/permission-native-command.ts";
-import { parseNativeCommandPattern, parseNativeCommands, resolvePermissionControl } from "../src/permission-settings.ts";
+import { matchCommandPattern, parseCommandPattern, parseNativeCommandPattern, parseNativeCommands, resolvePermissionControl } from "../src/permission-settings.ts";
 import type { NativeCommandEntry, NativeCommandsSettings } from "../src/permission-settings.ts";
 import { DSMM_CONFIG_SCHEMA, DSMM_NATIVE_CONFIG_SCHEMA, validateSparseConfig } from "../src/settings.ts";
 import type { DsmmPluginConfig } from "../src/settings.ts";
@@ -20,6 +20,17 @@ const policy = (...entries: NativeCommandEntry[]): NativeCommandsSettings => ({ 
 const settings = (...entries: NativeCommandEntry[]): PermissionControlSchemaInput => ({ nativeCommands: policy(...entries) });
 const identity = (tool: "bash" | "pwsh") => ({ executable: tool, dialect: tool === "bash" ? "posix" as const : "powershell" as const, commandField: "command", cwdField: "workdir" });
 const matchedId = (match: ReturnType<typeof nativeCommandMatch>) => typeof match === "object" ? match.id : match;
+
+test("command patterns support arbitrary-depth alternatives and a trailing argv tail", () => {
+  const pattern = parseCommandPattern("git remote show|get-url *");
+  assert.deepEqual(pattern.tokens, [["git"], ["remote"], ["show", "get-url"]]);
+  assert.equal(pattern.tail, true);
+  assert.equal(matchCommandPattern(pattern, ["git", "remote", "show", "origin"]), true);
+  assert.equal(matchCommandPattern(pattern, ["git", "remote", "get-url", "--push", "origin"]), true);
+  assert.equal(matchCommandPattern(pattern, ["git", "remote", "remove", "origin"]), false);
+  const nested = parseCommandPattern("docker compose ps|logs *");
+  assert.equal(matchCommandPattern(nested, ["docker", "compose", "logs", "-f"]), true);
+});
 
 test("command patterns: bounded browser-safe grammar accepts static prefixes and rejects shell or wildcard grammar", () => {
   for (const value of ["go build|test", "go build|test *", " \tgo\tbuild|test\t* \t"]) {

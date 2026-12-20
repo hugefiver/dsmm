@@ -8,64 +8,83 @@ export interface LinearScriptComponent {
   readonly words: readonly string[];
 }
 
-/** Complete finite recognition, not a shell AST. Original ranges are never rewritten for execution. */
+/** Splits only the finite separators understood by the shared shell lexer. */
 export function parseLinearScript(command: string, dialect: PermissionShellIdentity["dialect"]): readonly LinearScriptComponent[] | undefined {
+  if (!command || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2018-\u201f]/u.test(command)) return undefined;
   const components: LinearScriptComponent[] = [];
-  let start = 0, chunk = 0, quote = "", structured = false;
-  let pending: "chain" | "separator" | undefined;
-  let pieces: string[] = [];
-  const finish = (end: number): boolean => {
-    const view = pieces.join("") + command.slice(chunk, end);
-    const words = literalCommand(view, dialect, "simple");
-    if (words === undefined) return false;
-    let left = start, right = end;
-    while (command[left] === " " || command[left] === "\t") left++;
-    while (right > left && (command[right - 1] === " " || command[right - 1] === "\t")) right--;
-    components.push(Object.freeze({ start: left, end: right, command: command.slice(left, right), words }));
-    pieces = []; return true;
+  let quote: "unquoted" | "single" | "double" = "unquoted";
+  let rawStart = -1, rawEnd = -1, normalized = "", hadContinuation = false, pendingBinary = false;
+  const flush = (): boolean => {
+    if (rawStart < 0) return false;
+    const raw = command.slice(rawStart, rawEnd);
+    const words = literalCommand(normalized, dialect, "simple");
+    if (words === undefined || raw.length === 0) return false;
+    components.push(Object.freeze({ start: rawStart, end: rawEnd, command: raw, words }));
+    rawStart = -1; rawEnd = -1; normalized = ""; pendingBinary = false;
+    return true;
   };
-  for (let index = 0; index < command.length; index++) {
-    const char = command[index];
-    if (quote !== "") {
-      if (char === quote) {
-        if (dialect === "powershell" && quote === "'" && command[index + 1] === "'") index++;
-        else quote = "";
-      }
+  const append = (index: number, char: string): void => {
+    if (rawStart < 0) rawStart = index;
+    rawEnd = index + 1;
+    normalized += char;
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (quote === "single") {
+      if (char === "\r" || char === "\n") return undefined;
+      append(index, char);
+      if (char === "'" && dialect === "powershell" && command[index + 1] === "'") { append(index + 1, "'"); index += 1; continue; }
+      if (char === "'") quote = "unquoted";
       continue;
     }
-    if (char === "'" || char === '"') { quote = char; continue; }
-    if (char === (dialect === "posix" ? "\\" : "`")) {
-      const length = command[index + 1] === "\n" ? 2 : dialect === "powershell" && command.slice(index + 1, index + 3) === "\r\n" ? 3 : 0;
-      if (length !== 0) {
-        // Do not reinterpret token-internal PowerShell escaped newlines as POSIX concatenation.
-        if (dialect === "powershell" && index !== start && command[index - 1] !== " " && command[index - 1] !== "\t") return undefined;
-        pieces.push(command.slice(chunk, index)); index += length - 1; chunk = index + 1; structured = true; continue;
-      }
-      // Do not reinterpret CRLF as a POSIX continuation or split an escaped operator.
-      return undefined;
+    if (quote === "double") {
+      if (char === "\r" || char === "\n") return undefined;
+      append(index, char);
+      if (char === '"') quote = "unquoted";
+      continue;
     }
-    const newline = char === "\n" || char === "\r" && command[index + 1] === "\n";
-    if (!newline && char !== ";" && char !== "|" && char !== "&") continue;
-    structured = true;
-    const chain = char === "|" || char === "&";
-    let length = newline && char === "\r" ? 2 : 1;
-    if (chain && command[index + 1] === char) length = 2;
-    else if (char === "&") return undefined;
-    const empty = /^[ \t]*$/u.test(pieces.join("") + command.slice(chunk, index));
-    if (empty) {
-      if (!newline) return undefined;
-    } else {
-      if (!finish(index)) return undefined;
-      pending = undefined;
+    if (char === "'" || char === '"') {
+      quote = char === "'" ? "single" : "double";
+      append(index, char); continue;
     }
-    if (chain) pending = "chain";
-    else if (!newline) pending = "separator";
-    index += length - 1; start = chunk = index + 1;
-    pieces = [];
+    if (dialect === "posix" && char === "\\" && command[index + 1] === "\n") {
+      if (rawStart < 0) return undefined;
+      hadContinuation = true; rawEnd = index + 2; index += 1; continue;
+    }
+    if (dialect === "powershell" && char === "`" && (command[index + 1] === "\n" || command[index + 1] === "\r" && command[index + 2] === "\n")) {
+      if (rawStart < 0 || !/[ \t]$/u.test(normalized)) return undefined;
+      hadContinuation = true;
+      const step = command[index + 1] === "\r" ? 2 : 1;
+      rawEnd = index + step + 1; index += step; continue;
+    }
+    if (char === " " || char === "\t") {
+      if (rawStart >= 0) normalized += char;
+      continue;
+    }
+    if (char === "\r" || char === "\n") {
+      if (char === "\r" && command[index + 1] === "\n") index += 1;
+      if (rawStart >= 0 && !flush()) return undefined;
+      continue;
+    }
+    if (/\s/u.test(char)) return undefined;
+    if (char === ";") {
+      if (!flush()) return undefined;
+      continue;
+    }
+    if (char === "&") {
+      if (command[index + 1] !== "&" || !flush()) return undefined;
+      pendingBinary = true; index += 1; continue;
+    }
+    if (char === "|") {
+      if (!flush()) return undefined;
+      if (command[index + 1] === "|") index += 1;
+      pendingBinary = true; continue;
+    }
+    append(index, char);
   }
-  if (quote !== "" || !structured) return undefined;
-  const empty = /^[ \t]*$/u.test(pieces.join("") + command.slice(chunk));
-  if (empty) { if (pending === "chain") return undefined; }
-  else if (!finish(command.length)) return undefined;
-  return components.length === 0 ? undefined : Object.freeze(components);
+  if (quote !== "unquoted") return undefined;
+  if (rawStart >= 0 && !flush()) return undefined;
+  if (pendingBinary) return undefined;
+  if (components.length === 0 || components.length < 2 && !hadContinuation) return undefined;
+  return Object.freeze(components);
 }

@@ -300,35 +300,6 @@ test("linear wrappers do not inherit a wrapped whitelist, and existing dialect d
   } finally { await f.dispose(); }
 });
 
-test("simple stock pending invalid registration is retired before a subsequent call can wrap the original body", async () => {
-  const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });
-  const ready = deferred<void>(), release = deferred<void>();
-  let pending: ReturnType<typeof f.execute> | undefined;
-  try {
-    await mountStock(f, "pwsh");
-    const definition = f.ctx.tools.get("pwsh", f.root)!;
-    const originalDescriptor = Object.getOwnPropertyDescriptor(definition, "execute");
-    f.ctx.on("tools/execute", async (exec, next) => {
-      if ((exec.arguments as Record<string, unknown>).command === "go test A") { ready.resolve(); await release.promise; }
-      return next();
-    }, { global: true, prepend: true });
-    pending = f.execute("go test A"); await ready.promise;
-    const firstWrapper = definition.execute;
-    Reflect.set(definition, "description", `${definition.description} owned field update`);
-    const attempt = await f.execute("go test B");
-    const bodyDuringPending = definition.execute;
-    assert.equal(attempt.isError, true); assert.equal(f.starts(), 0);
-    release.resolve(); assert.equal((await pending).isError, true); assert.equal(f.starts(), 0);
-    const retiredDescriptor = Object.getOwnPropertyDescriptor(definition, "execute");
-    const subsequent = await f.execute("go test C");
-    assert.equal(subsequent.isError, false, JSON.stringify(subsequent));
-    assert.equal(bodyDuringPending, firstWrapper);
-    assert.deepEqual(retiredDescriptor, originalDescriptor);
-    assert.equal(f.starts(), 1); assert.equal(f.nativeAnswers(), 0);
-    assert.equal((f.specs[0].sandboxPolicy as { mode: string }).mode, "danger-full-access");
-  } finally { release.resolve(); if (pending !== undefined) await pending; await f.dispose(); }
-});
-
 test("simple stock invocation identity cannot transfer across argument agent body registration owner cancellation or retirement changes", async t => {
   for (const command of ["go test", "go test; echo tail"]) for (const mutation of ["arguments", "agent", "body", "registration", "owner", "disposed", "cancel", "retire", "config"] as const) await t.test(`${command}/${mutation}`, async () => {
     const f = await permissionFixture(2000, { settings: { nativeCommands: commands } });

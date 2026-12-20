@@ -1,10 +1,9 @@
 import { isAbsolute, normalize, parse, resolve } from "node:path";
-import { parseNativeCommandPattern, parseNativeCommands, parseSimpleCommandPattern } from "./permission-settings.js";
+import { matchCommandPattern, parseCommandPattern, parseNativeCommands } from "./permission-settings.js";
 import type { NativeCommandEntry, NativeCommandsSettings } from "./permission-settings.js";
 import type { PermissionShellIdentity } from "./permission-shell.js";
 import { PermissionRefusal } from "./permission-errors.js";
 
-/** Host-only validation: Windows drive-relative roots never authorize an enhancement. */
 export function parseHostNativeCommands(input: unknown = {}): NativeCommandsSettings {
   const settings = parseNativeCommands(input);
   return Object.freeze({ enabled: settings.enabled, entries: Object.freeze(settings.entries.map(entry => {
@@ -15,47 +14,67 @@ export function parseHostNativeCommands(input: unknown = {}): NativeCommandsSett
   })) });
 }
 
-/** Finite literal grammar: ASCII blanks, bare literal tokens, and static quotes.
- * POSIX quote fragments concatenate; PowerShell quotes must enclose a whole operand.
- * Unsupported syntax retains the ordinary native path. */
+/** Converts one static single-command string into argv without modeling shell expansion. */
+const shellKeywords = new Set([".", "!", "if", "then", "else", "elif", "fi", "for", "while", "until", "case", "esac", "in", "do", "done", "function", "time"]);
+const powershellKeywords = new Set(["return", "throw", "exit", "foreach", "configuration"]);
+const legacyWrappers = /^(?:eval|exec|invoke-expression|iex|cmd(?:\.exe)?|pwsh(?:\.exe)?|powershell(?:\.exe)?|bash|sh|zsh|env|sudo|node(?:\.exe)?|python[\d.]*(?:\.exe)?)$/iu;
 export function literalCommand(command: string, dialect: PermissionShellIdentity["dialect"], mode: "legacy" | "simple" = "legacy"): readonly string[] | undefined {
-  if (/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2018-\u201f]/u.test(command) || command.includes("--%")) return undefined;
+  if (!command || /[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2018-\u201f]/u.test(command) || command.includes("--%")) return undefined;
   const words: string[] = [];
-  let word = "", quote = "", started = false;
-  for (let index = 0; index < command.length; index++) {
-    const char = command[index];
-    if (quote !== "") {
-      if (char === quote) {
-        if (dialect === "powershell" && quote === "'" && command[index + 1] === "'") { word += "'"; index++; }
-        else {
-          // Adjacent PowerShell double quotes encode an embedded quote, not concatenation.
-          if (dialect === "powershell" && index + 1 < command.length && command[index + 1] !== " " && command[index + 1] !== "\t") return undefined;
-          quote = "";
-        }
-      } else if ((dialect === "powershell" && char === '"' && mode === "legacy") || (quote === '"' && (char === "$" || char === "`"))) return undefined;
-      else if (char === "\\" && dialect === "posix" && quote === '"' && /[\\$`"]/u.test(command[index + 1] ?? "")) return undefined;
-      else word += char;
-    } else if (char === "'" || char === '"') {
-      // A quoted PowerShell command name is an expression without a call operator.
-      if (dialect === "powershell" && (started || words.length === 0)) return undefined;
-      quote = char; started = true;
-    } else if (char === " " || char === "\t") { if (started) { words.push(word); word = ""; started = false; } }
-    else if (!/[\p{L}\p{M}\p{N}_./:=+%\-]/u.test(char) && !(char === "\\" && dialect === "powershell")) return undefined;
-    else { word += char; started = true; }
+  let word = "", started = false, sawPlain = false, sawQuote = false;
+  let quote: "unquoted" | "single" | "double" = "unquoted";
+  const finish = (): void => {
+    if (!started) return;
+    words.push(word); word = ""; started = false; sawPlain = false; sawQuote = false;
+  };
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (quote === "single") {
+      if (char === "'" && dialect === "powershell" && command[index + 1] === "'") { word += "'"; index += 1; continue; }
+      if (char === "'") { quote = "unquoted"; continue; }
+      if (dialect === "powershell" && mode === "legacy" && char === '"') return undefined;
+      word += char; continue;
+    }
+    if (quote === "double") {
+      if (char === '"') {
+        if (dialect === "powershell" && command[index + 1] === '"') return undefined;
+        quote = "unquoted"; continue;
+      }
+      if (char === "$" && (command[index + 1] === "(" || command[index + 1] === "{" || /[A-Za-z_]/u.test(command[index + 1] ?? ""))) return undefined;
+      if (char === "`") return undefined;
+      if (dialect === "posix" && char === "\\") {
+        const next = command[index + 1];
+        if (next === undefined || ["$", "`", '"', "\\"].includes(next)) return undefined;
+        word += char; continue;
+      }
+      word += char; continue;
+    }
+    if (char === " " || char === "\t") { finish(); continue; }
+    if (/\s/u.test(char)) return undefined;
+    if (char === "'" || char === '"') {
+      if (dialect === "powershell" && (sawPlain || sawQuote || words.length === 0)) return undefined;
+      quote = char === "'" ? "single" : "double"; started = true; sawQuote = true; continue;
+    }
+    if (dialect === "powershell" && sawQuote) return undefined;
+    if (";|&<>(){}[]*?`#~$".includes(char)) return undefined;
+    if (dialect === "posix" && char === "\\") return undefined;
+    if (dialect === "powershell" && (char === "@" || char === ",")) return undefined;
+    sawPlain = true; started = true; word += char;
   }
-  if (quote !== "") return undefined;
-  if (started) words.push(word);
-  if (!words.length || words[0] === "" || words[0].includes("=") || dialect === "powershell" && /^(?:[\d+\-]|\.\d)/u.test(words[0])
-    || (mode === "legacy"
-      ? /^(?:\.|eval|exec|invoke-expression|iex|cmd(?:\.exe)?|pwsh(?:\.exe)?|powershell(?:\.exe)?|bash|sh|zsh|env|sudo|node(?:\.exe)?|python[\d.]*(?:\.exe)?|command|builtin|time|if|then|elif|elseif|else|fi|for|foreach|while|until|do|done|case|esac|in|function|select|coproc|return|throw|exit|break|continue|trap|switch|try|catch|finally|class|enum|using|param|dynamicparam|filter|data|begin|process|end|configuration|workflow|parallel|sequence|default|define|from|var)$/iu
-      : /^(?:\.|time|if|then|elif|elseif|else|fi|for|foreach|while|until|do|done|case|esac|in|function|select|coproc|return|throw|exit|break|continue|trap|switch|try|catch|finally|class|enum|using|param|dynamicparam|filter|data|begin|process|end|configuration|workflow|parallel|sequence|default|define|from|var)$/iu).test(mode === "legacy" ? words[0].replace(/^.*[\\/]/u, "") : words[0])) return undefined;
+  if (quote !== "unquoted") return undefined;
+  finish();
+  if (!words.length || words[0] === "" || words[0]!.includes("=")) return undefined;
+  const first = words[0]!, lowered = first.toLowerCase();
+  if (shellKeywords.has(dialect === "powershell" ? lowered : first)) return undefined;
+  if (dialect === "powershell" && (powershellKeywords.has(lowered) || /^(?:[\d+\-]|\.\d)/u.test(first))) return undefined;
+  if (mode === "legacy" && legacyWrappers.test(first)) return undefined;
   return Object.freeze(words);
 }
+
 export function nativeCommandMatch(settings: NativeCommandsSettings, tool: "bash" | "pwsh", identity: PermissionShellIdentity, args: unknown, workspace: string): NativeCommandEntry | "ambiguous" | undefined {
   const matches = nativeCommandMatches(settings, tool, identity, args, workspace);
   return matches === "ambiguous" ? matches : matches.find(entry => entry.mode === "ask") ?? matches[0];
 }
-/** All matching entries retain provenance; mode ambiguity is resolved before any memory lookup. */
 export function nativeCommandMatches(settings: NativeCommandsSettings, tool: "bash" | "pwsh", identity: PermissionShellIdentity, args: unknown, workspace: string): readonly NativeCommandEntry[] | "ambiguous" {
   if (!settings.enabled || args === null || typeof args !== "object") return [];
   const command = Reflect.get(args, identity.commandField), modelCwd = identity.cwdField === undefined ? undefined : Reflect.get(args, identity.cwdField);
@@ -67,8 +86,7 @@ export function nativeCommandMatches(settings: NativeCommandsSettings, tool: "ba
     if (typeof entry === "string") return false;
     const match = entry.match;
     if (match.tool !== tool || normalize(match.workingDirectory) !== cwd) return false;
-    const pattern = parseNativeCommandPattern(match.commandPattern);
-    return pattern.executable === words[0] && pattern.subcommands.includes(words[1]);
+    return matchCommandPattern(parseCommandPattern(match.commandPattern), words, identity.dialect);
   });
   if (new Set(matches.map(entry => entry.sandboxMode)).size > 1) return "ambiguous";
   return matches;
@@ -86,16 +104,12 @@ export function simpleShellCommand(args: unknown): string | undefined {
   }
   return undefined;
 }
-/** A simple hit carries no legacy entry, cwd grant, read trust or sandbox target. */
 export function simpleCommandMatch(settings: NativeCommandsSettings, command: string, dialect: PermissionShellIdentity["dialect"]): boolean {
   if (!settings.enabled) return false;
   const words = literalCommand(command, dialect, "simple");
-  if (words === undefined) return false;
-  return simpleCommandWordsMatch(settings, words, dialect);
+  return words !== undefined && simpleCommandWordsMatch(settings, words, dialect);
 }
 export function simpleCommandWordsMatch(settings: NativeCommandsSettings, words: readonly string[], dialect: PermissionShellIdentity["dialect"]): boolean {
   if (!settings.enabled) return false;
-  const executable = (value: string): string => dialect === "powershell" ? value.replace(/\.exe$/iu, "") : value;
-  return settings.entries.some(entry => typeof entry === "string" && parseSimpleCommandPattern(entry).every((alternatives, index) =>
-    words[index] !== undefined && alternatives.some(value => index === 0 ? executable(value) === executable(words[0]) : value === words[index])));
+  return settings.entries.some(entry => typeof entry === "string" && matchCommandPattern(parseCommandPattern(entry), words, dialect));
 }

@@ -6,6 +6,8 @@ import { literalCommand, nativeCommandMatch, simpleCommandMatch, simpleCommandWo
 import { parseLinearScript } from "../src/permission-linear-script.ts";
 import { classifyPermissionShell } from "../src/permission-shell.ts";
 import { parseSimpleCommandPattern } from "../src/permission-settings.ts";
+import { evaluateCommand } from "../src/shell-command.ts";
+import type { CliCommandSpec } from "../src/shell-command.ts";
 import type { NativeCommandEntry, NativeCommandsSettings } from "../src/permission-settings.ts";
 import type { PermissionShellIdentity } from "../src/permission-shell.ts";
 
@@ -18,6 +20,16 @@ function settings(changes: Partial<NativeCommandEntry["match"]> = {}): NativeCom
   } }] };
 }
 const matchedId = (value: ReturnType<typeof nativeCommandMatch>) => typeof value === "object" ? value.id : value;
+
+test("custom CLI specs classify multi-level commands without changing built-ins", () => {
+  const spec: CliCommandSpec = { executable: "acme", fallbackRisk: "read", subcommands: [
+    { path: ["deploy", "preview"], risk: "read" },
+    { path: ["deploy", "apply"], risk: "high-risk" },
+  ] };
+  assert.equal(evaluateCommand("acme deploy preview --json", "posix", [spec])[0]?.risk, "read");
+  assert.equal(evaluateCommand("acme deploy apply prod", "posix", [spec])[0]?.risk, "high-risk");
+  assert.equal(evaluateCommand("acme status", "posix", [spec])[0]?.risk, "read");
+});
 
 test("literal words matching keeps prefix positions, alternatives, case and dialect executable rules", () => {
   const settings = { enabled: true, entries: ["go build|test", "git remote add"] };
@@ -111,7 +123,7 @@ test("simple prefixes match complete literal tokens across dialects without lega
   assert.equal(match("go", "go.exe test", "posix"), false);
   assert.equal(literalCommand('python -c \'print("ok")\'', "powershell"), undefined);
   assert.deepEqual(literalCommand('python -c \'print("ok")\'', "powershell", "simple"), ["python", "-c", 'print("ok")']);
-  for (const input of ["", "*", "git|node", "git status|", "git status * x", "git **", "git status extra|other", "git status;other", "git\nstatus", "git $HOME"]) assert.throws(() => parseSimpleCommandPattern(input));
+  for (const input of ["", "*", "git|node", "git status|", "git status * x", "git **", "git status;other", "git\nstatus", "git $HOME"]) assert.throws(() => parseSimpleCommandPattern(input));
   assert.equal(simpleShellCommand({ command: 1, cmd: "git status", script: "ignored" }), "git status");
   assert.equal(simpleShellCommand({ command: "", cmd: "git status" }), "");
   for (const name of ["bash", "sh", "ZSH"]) assert.equal(simpleShellDialect(name), "posix");

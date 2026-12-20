@@ -35,27 +35,41 @@ export interface PermissionControlSchemaInput {
   readonly nativeCommands?: Partial<NativeCommandsSettings>;
 }
 export interface NativeCommandPattern { readonly executable: string; readonly subcommands: readonly string[] }
-/** Bounded static prefix grammar; the optional final star always denotes the whole argv tail. */
-export function parseNativeCommandPattern(input: unknown): NativeCommandPattern {
-  if (typeof input !== "string" || input.length > 32768) throw new PermissionRefusal("validation");
-  const tokens = input.replace(/^[ \t]+|[ \t]+$/gu, "").split(/[ \t]+/u);
-  if (tokens.length !== 2 && (tokens.length !== 3 || tokens[2] !== "*")
-    || tokens[0].length === 0 || /[^\p{L}\p{M}\p{N}_./:=+%\\\-]/u.test(tokens[0])) throw new PermissionRefusal("validation");
-  const subcommands = tokens[1].split("|");
-  if (subcommands.some(value => value.length === 0 || /[^\p{L}\p{M}\p{N}_./:=+%\-]/u.test(value))) throw new PermissionRefusal("validation");
-  return Object.freeze({ executable: tokens[0], subcommands: Object.freeze(subcommands) });
+export interface CommandPattern {
+  readonly tokens: readonly (readonly string[])[];
+  readonly tail: boolean;
 }
-/** Literal token prefixes; only the second token may contain alternatives. */
-export function parseSimpleCommandPattern(input: unknown): readonly (readonly string[])[] {
+const executableToken = /[^\p{L}\p{M}\p{N}_./:=+%\\\-]/u;
+const patternToken = /[^\p{L}\p{M}\p{N}_./:=+%\-]/u;
+/** Static command-prefix grammar. Alternatives are supported at every non-executable token. */
+export function parseCommandPattern(input: unknown): CommandPattern {
   if (typeof input !== "string" || input.length > 32768) throw new PermissionRefusal("validation");
-  const tokens = input.replace(/^[ \t]+|[ \t]+$/gu, "").split(/[ \t]+/u);
-  if (tokens.at(-1) === "*") tokens.pop();
-  if (!tokens.length) throw new PermissionRefusal("validation");
-  return Object.freeze(tokens.map((token, index) => {
-    const values = index === 1 ? token.split("|") : [token];
-    if (values.some(value => !value.length || /[^\p{L}\p{M}\p{N}_./:=+%\\\-]/u.test(value))) throw new PermissionRefusal("validation");
+  const text = input.replace(/^[ \t]+|[ \t]+$/gu, "");
+  if (!text || /[^\x09\x20-\x7e\p{L}\p{M}\p{N}_./:=+%\\\-|]/u.test(text)) throw new PermissionRefusal("validation");
+  const raw = text.split(/[ \t]+/u), tail = raw.at(-1) === "*";
+  if (tail) raw.pop();
+  if (!raw.length || raw.some(token => token.length === 0 || token === "*")) throw new PermissionRefusal("validation");
+  const tokens = raw.map((token, index) => {
+    const values = index === 0 ? [token] : token.split("|");
+    const invalid = index === 0 ? executableToken : patternToken;
+    if (values.some(value => value.length === 0 || invalid.test(value))) throw new PermissionRefusal("validation");
     return Object.freeze(values);
-  }));
+  });
+  return Object.freeze({ tokens: Object.freeze(tokens), tail });
+}
+export function matchCommandPattern(pattern: CommandPattern, words: readonly string[], dialect: "posix" | "powershell" = "posix"): boolean {
+  if (words.length < pattern.tokens.length) return false;
+  return pattern.tokens.every((alternatives, index) => alternatives.some(value => index === 0 && dialect === "powershell"
+    ? value.replace(/\.exe$/iu, "") === words[index]!.replace(/\.exe$/iu, "") : value === words[index]));
+}
+/** Compatibility view of the old two-token parser; matching uses parseCommandPattern for all depths. */
+export function parseNativeCommandPattern(input: unknown): NativeCommandPattern {
+  const pattern = parseCommandPattern(input);
+  if (pattern.tokens.length !== 2) throw new PermissionRefusal("validation");
+  return Object.freeze({ executable: pattern.tokens[0]![0]!, subcommands: Object.freeze(pattern.tokens.slice(1).flatMap(values => values)) });
+}
+export function parseSimpleCommandPattern(input: unknown): readonly (readonly string[])[] {
+  return parseCommandPattern(input).tokens;
 }
 export function parseNativeCommands(input: unknown = {}): NativeCommandsSettings {
   const row = permissionRuleRow(input, [], ["enabled", "entries"]);
