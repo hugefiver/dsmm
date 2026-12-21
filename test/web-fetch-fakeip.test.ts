@@ -13,9 +13,6 @@ import { FakeIpHttpFetchProvider, FETCH_PROVIDER_ID } from "../src/web-fetch-fak
 
 const result = { url: "http://example.invalid/", statusCode: 404, body: { kind: "text" as const, content: "missing" }, truncated: false };
 const limits: HttpFetchLimits = { maxResponseBytes: 100, maxBodyChars: 80, timeoutMs: 2_000, maxRedirects: 3, userAgent: "dsmm-native-test" };
-const hasResolver = Object.hasOwn(new HttpFetchProvider(limits), "resolveAddresses");
-type AddressResolver = (hostname: string, signal: AbortSignal) => Promise<{ address: string; family: 4 | 6 }[]>;
-const PinnedProvider: new (limits: HttpFetchLimits, resolve: AddressResolver) => HttpFetchProvider = HttpFetchProvider;
 const { Agent, MockAgent, getGlobalDispatcher, setGlobalDispatcher } = createRequire(import.meta.resolve("@deepseek-ai/dsh-web-fetch-http"))("undici");
 
 function proxyEnvironment(values: Record<string, string>) {
@@ -82,21 +79,11 @@ test("explicit direct routing may delegate the Fake-IP literal but deny and canc
   assert.equal(fetch.mock.callCount(), 1);
 });
 
-test("hostnames without a resolver seam are delegated to the native provider", async t => {
-  if (!hasResolver) {
-    const fetch = t.mock.method(HttpFetchProvider.prototype, "fetch", async () => result);
-    const delegated = new FakeIpHttpFetchProvider({ denyCidrs: ["10.0.0.0/8"] });
-    assert.deepEqual(await delegated.fetch({ url: "http://dsmm-address-test.invalid/" }), result);
-    assert.equal(fetch.mock.callCount(), 1);
-    return;
-  }
-  const mixed = new FakeIpHttpFetchProvider({}, lookup);
-  await assert.rejects(mixed.fetch({ url: "http://dsmm-address-test.invalid/" }), { code: "WEB_BLOCKED_URL" });
-  const timeout = new FakeIpHttpFetchProvider({ timeoutMs: 20 }, async () => new Promise(() => {}));
-  // The native deadline is unref'ed; keep the test process alive until it fires.
-  const keepAlive = setInterval(() => {}, 1_000);
-  try { await assert.rejects(timeout.fetch({ url: "http://dsmm-address-test.invalid/" }), { code: "WEB_FETCH_TIMEOUT" }); }
-  finally { clearInterval(keepAlive); }
+test("hostnames are delegated to the native provider", async t => {
+  const fetch = t.mock.method(HttpFetchProvider.prototype, "fetch", async () => result);
+  const delegated = new FakeIpHttpFetchProvider({ denyCidrs: ["10.0.0.0/8"] });
+  assert.deepEqual(await delegated.fetch({ url: "http://dsmm-address-test.invalid/" }), result);
+  assert.equal(fetch.mock.callCount(), 1);
 });
 
 test("IPv6 literal redirects cannot dispatch a second hop after proxy policy changes mid-request", async t => {
@@ -105,30 +92,26 @@ test("IPv6 literal redirects cannot dispatch a second hop after proxy policy cha
   const origin = "http://[2606:4700:4700::1111]";
   const url = `${origin}/start`;
   mock.get(origin).intercept({ path: "/start" }).reply(302, async () => {
-    if (!hasResolver) await switchProxy();
+    await switchProxy();
     return "";
   }, { headers: { location: "/next" } });
   mock.get(origin).intercept({ path: "/next" }).reply(200, "accepted", { headers: { "content-type": "text/plain" } });
   const dispatches: { path: string; viaProxy: boolean }[] = [];
   const restoreDirect = await installProxyFromEnvironment(proxyEnvironment({}), () => {});
   const previous = getGlobalDispatcher();
-  if (!hasResolver) setGlobalDispatcher(mock);
+  setGlobalDispatcher(mock);
   let restoreProxy: (() => Promise<void>) | undefined;
   const switchProxy = async () => {
     restoreProxy = await installProxyFromEnvironment(proxyEnvironment({ HTTP_PROXY: "http://127.0.0.1:9" }), () => {});
   };
-  t.mock.method(hasResolver ? Agent.prototype : mock, "dispatch", function (this: object, options: { origin: string | URL; path: string }, handler: unknown) {
+  t.mock.method(mock, "dispatch", function (this: object, options: { origin: string | URL; path: string }, handler: unknown) {
     const route = proxyRouteFor(new URL(options.origin));
     dispatches.push({ path: options.path, viaProxy: route.proxied && route.dispatcher === this });
     return mock.get(String(options.origin)).dispatch(options, handler);
   });
   try {
     assert.equal(proxyRouteFor(new URL(url)).proxied, false);
-    const provider = new FakeIpHttpFetchProvider({}, async hostname => {
-      assert.equal(hostname, "ipv4only.arpa");
-      await switchProxy();
-      return [{ address: "192.0.0.170", family: 4 }, { address: "192.0.0.171", family: 4 }];
-    });
+    const provider = new FakeIpHttpFetchProvider();
     let responseStatus: number | undefined;
     let failure: unknown;
     try { responseStatus = (await provider.fetch({ url })).statusCode; }
@@ -143,33 +126,30 @@ test("IPv6 literal redirects cannot dispatch a second hop after proxy policy cha
   } finally {
     try { await restoreProxy?.(); }
     finally {
-      if (!hasResolver) setGlobalDispatcher(previous);
+      setGlobalDispatcher(previous);
       try { await restoreDirect(); } finally { await mock.close(); }
     }
   }
 });
 
-test("safe adapter IPv4, mapped IPv4 and hostname redirects retain the configured hop budget", async t => {
+test("safe adapter IPv4, mapped IPv4 and hostname redirects retain the configured hop budget", async () => {
   const mock = new MockAgent();
   mock.disableNetConnect();
   const restore = await installProxyFromEnvironment(proxyEnvironment({}), () => {});
   const previous = getGlobalDispatcher();
-  if (hasResolver) t.mock.method(Agent.prototype, "dispatch", (options: { origin: string | URL }, handler: unknown) => mock.get(String(options.origin)).dispatch(options, handler));
-  else setGlobalDispatcher(mock);
+  setGlobalDispatcher(mock);
   try {
     for (const origin of ["http://8.8.8.8", "http://[::ffff:808:808]", "http://dsmm-redirect.invalid"]) {
       mock.get(origin).intercept({ path: "/start" }).reply(302, "", { headers: { location: "/next" } });
       mock.get(origin).intercept({ path: "/next" }).reply(200, "accepted", { headers: { "content-type": "text/plain" } });
-      const provider = new FakeIpHttpFetchProvider({ maxRedirects: 1 }, async hostname => hostname === "ipv4only.arpa"
-        ? [{ address: "192.0.0.170", family: 4 }, { address: "192.0.0.171", family: 4 }]
-        : [{ address: "8.8.8.8", family: 4 }]);
+      const provider = new FakeIpHttpFetchProvider({ maxRedirects: 1 });
       const response = await provider.fetch({ url: `${origin}/start` });
       assert.equal(response.statusCode, 200);
       assert.equal(response.url, `${origin}/next`);
     }
     mock.assertNoPendingInterceptors();
   } finally {
-    if (!hasResolver) setGlobalDispatcher(previous);
+    setGlobalDispatcher(previous);
     try { await restore(); } finally { await mock.close(); }
   }
 });
@@ -197,23 +177,17 @@ test("native loopback transport preserves Host, re-resolves same-origin redirect
   let resolutions = 0;
   // Deliberately injected loopback is a native transport fixture, NOT the
   // production address policy and NOT evidence of a Fake-IP wire route.
-  const resolve: AddressResolver = async hostname => {
-    assert.equal(hostname, "dsmm-pinned-test.invalid"); resolutions++;
-    return [{ address: "127.0.0.1", family: 4 }];
-  };
-  if (!hasResolver) {
-    const previous = getGlobalDispatcher();
-    const agent = new Agent({ pipelining: 0, connect: {
-      autoSelectFamily: false,
-      lookup(hostname: string, _options: unknown, done: (error: null, address: string, family: number) => void) {
-        assert.equal(hostname, "dsmm-pinned-test.invalid"); resolutions++;
-        done(null, "127.0.0.1", 4);
-      },
-    } });
-    setGlobalDispatcher(agent);
-    t.after(() => { setGlobalDispatcher(previous); return agent.destroy(); });
-  }
-  const provider = hasResolver ? new PinnedProvider(limits, resolve) : new FakeIpHttpFetchProvider(limits);
+  const previous = getGlobalDispatcher();
+  const agent = new Agent({ pipelining: 0, connect: {
+    autoSelectFamily: false,
+    lookup(hostname: string, _options: unknown, done: (error: null, address: string, family: number) => void) {
+      assert.equal(hostname, "dsmm-pinned-test.invalid"); resolutions++;
+      done(null, "127.0.0.1", 4);
+    },
+  } });
+  setGlobalDispatcher(agent);
+  t.after(() => { setGlobalDispatcher(previous); return agent.destroy(); });
+  const provider = new FakeIpHttpFetchProvider(limits);
   const missing = await provider.fetch({ url: `${origin}/redirect` });
   assert.equal(missing.statusCode, 404);
   assert.equal(missing.body.content, "missing");
@@ -234,24 +208,12 @@ test("native loopback transport preserves Host, re-resolves same-origin redirect
   await hanging;
   controller.abort();
   await cancelled;
-  const countBeforePoison = requests.length;
-  if (hasResolver) {
-    let poisonedResolutions = 0;
-    const poisoned = new PinnedProvider(limits, async () => {
-      if (++poisonedResolutions === 2) throw new WebError("destination denied", "WEB_BLOCKED_URL");
-      return [{ address: "127.0.0.1", family: 4 }];
-    });
-    await assert.rejects(poisoned.fetch({ url: `${origin}/redirect` }), { code: "WEB_BLOCKED_URL" });
-    assert.equal(poisonedResolutions, 2);
-    assert.deepEqual(requests.slice(countBeforePoison), ["/redirect"]);
-  } else {
-    const denied = new FakeIpHttpFetchProvider({ ...limits, denyCidrs: ["127.0.0.1"] });
-    await assert.rejects(denied.fetch({ url: `${origin}/redirect` }), { code: "WEB_REDIRECT_BLOCKED" });
-    assert.equal(requests.length, countBeforePoison + 1);
-    const timeout = new FakeIpHttpFetchProvider({ ...limits, timeoutMs: 20 });
-    await assert.rejects(timeout.fetch({ url: `${origin}/hang` }), { code: "WEB_FETCH_TIMEOUT" });
-  }
-  const zero = { ...limits, maxRedirects: 0 };
-  const noRedirects = hasResolver ? new PinnedProvider(zero, resolve) : new FakeIpHttpFetchProvider(zero);
+  const countBeforeDeny = requests.length;
+  const denied = new FakeIpHttpFetchProvider({ ...limits, denyCidrs: ["127.0.0.1"] });
+  await assert.rejects(denied.fetch({ url: `${origin}/redirect` }), { code: "WEB_REDIRECT_BLOCKED" });
+  assert.deepEqual(requests.slice(countBeforeDeny), ["/redirect"]);
+  const timeout = new FakeIpHttpFetchProvider({ ...limits, timeoutMs: 20 });
+  await assert.rejects(timeout.fetch({ url: `${origin}/hang` }), { code: "WEB_FETCH_TIMEOUT" });
+  const noRedirects = new FakeIpHttpFetchProvider({ ...limits, maxRedirects: 0 });
   await assert.rejects(noRedirects.fetch({ url: `${origin}/redirect` }), { code: "WEB_REDIRECT_BLOCKED" });
 });

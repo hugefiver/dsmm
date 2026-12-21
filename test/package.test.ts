@@ -24,13 +24,11 @@ import type {
   DsmmModelRoute,
   DsmmRoleRoutingConfig,
   DsmmRuntimeRecoverySettings,
-  DurableRecoveryWork,
-  RecoveryFailureDecision
+  DurableRecoveryWork
 } from "../src/index.js";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const publicRuntimeRecoveryTypes = null as unknown as [
-  RecoveryFailureDecision,
   DurableRecoveryWork,
   DsmmRecoveryRoute,
   DsmmModelRoute,
