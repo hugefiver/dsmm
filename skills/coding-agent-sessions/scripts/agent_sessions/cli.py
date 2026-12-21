@@ -243,7 +243,7 @@ def _annotate_search(item: Session, counts: dict[tuple[str, str], int], reasons:
 
 
 def _detail_hint(item: Session) -> str:
-    return f"python3 scripts/find-agent-sessions.py read {item.id} --platform {item.platform}"
+    return f"python3 -B scripts/find-agent-sessions.py read {item.id} --platform {item.platform}"
 
 
 def _events(item: Session) -> list[Json]:
@@ -277,6 +277,12 @@ def _match_reasons(item: Session, query: str) -> list[JsonMap]:
     for field, value in _search_fields(item):
         if needle in value.lower():
             reasons.append({"query": query, "platform": item.platform, "field": field, "snippet": _snippet(value, needle)})
+    for message in item.user_messages:
+        if message == item.first_user_message or message == item.last_user_message:
+            continue
+        if needle in message.lower():
+            reasons.append({"query": query, "platform": item.platform, "field": "user_message", "snippet": _snippet(message, needle)})
+            break
     return reasons
 
 

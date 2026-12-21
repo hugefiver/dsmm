@@ -2,7 +2,7 @@
 
 # Pitfalls — what breaks patterns and how to fix them
 
-This is the failure-mode field guide. The `scripts/ast_grep_helper.py validate` subcommand mechanically checks for the items in §1 before calling `sg`; the rest are lower-frequency but still common.
+This is the failure-mode field guide. The `scripts/ast_grep_helper.py validate` subcommand mechanically checks for regex misuse (§1) and common incomplete-node syntax mistakes (§2, such as Python trailing colons and missing function bodies) before calling `sg`; the rest are lower-frequency or require parsing with `sg`.
 
 ---
 
@@ -128,9 +128,9 @@ If you actually want two independent captures, name them differently: `$X = $Y`.
 
 ---
 
-## 6. `$$$` is greedy then commits
+## 6. `$$$` is lazy (non-greedy) and commits without backtracking
 
-`$$$` does **not** backtrack. It captures as much as possible, then commits. If your pattern needs a non-greedy match, structure it differently:
+`$$$` matches **lazily** (stopping at the first match of the following element) and does **not** backtrack to try alternative splits. At the same time, an unconstrained `$$$X` matches zero or more nodes, so narrow it when you need an exact arity:
 
 ```ts
 // You want "match foo($X), where $X is any single arg"
@@ -146,10 +146,10 @@ If you actually want two independent captures, name them differently: `$X = $Y`.
 
 ## 7. `kind` names depend on tree-sitter grammar
 
-`kind: function_declaration` works for JavaScript, but Python uses `function_definition`, Rust uses `function_item`, Go uses `function_declaration` (same as JS by coincidence). To find the right name, parse a known-good file:
+`kind: function_declaration` works for JavaScript, but Python uses `function_definition`, Rust uses `function_item`, Go uses `function_declaration` (same as JS by coincidence). To find the right name, pass a minimal code snippet as `-p` (`--debug-query=cst` prints the **pattern's** CST to stderr):
 
 ```bash
-sg run -p '$_' --lang python --debug-query=cst path/to/example.py | grep -i function
+sg run -p 'def example(x): return x' --lang python --debug-query=cst --stdin <<< '' 2>&1 >/dev/null | grep -i function
 ```
 
 Or open <https://ast-grep.github.io/playground.html> and click on a node to see its `kind`.

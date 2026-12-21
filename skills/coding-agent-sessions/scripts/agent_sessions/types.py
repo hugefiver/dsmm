@@ -38,6 +38,7 @@ class Session:
     parent_id: str | None = None
     agent: str | None = None
     last_user_message: str = ""
+    user_messages: tuple[str, ...] = ()
 
     def to_json(self) -> JsonMap:
         return {

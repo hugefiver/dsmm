@@ -64,7 +64,8 @@ Do not install a port inspector and never kill a port owner. If a listener is re
 - Namespace run-owned temp roots, ports, databases, containers, caches, and locks so concurrent tests cannot collide.
 - Restore globals and fake clocks during teardown. Await and close only resources created by the current run.
 - Use per-test fixtures or explicit reset boundaries instead of relying on suite order or process lifetime.
-- Add a failing-first deterministic regression that exercises the confirmed causal sequence, then make the minimal cause-oriented repair.
+- Add a failing-first deterministic regression that forces the confirmed causal sequence or colliding interleaving (using explicit barriers, deferred gates, or held responses rather than `sleep`), then make the minimal cause-oriented repair.
+- Never remove or weaken an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) to silence a flaky test without concrete evidence that the ordering invariant still holds.
 
 After two failed evidence rounds, the local workflow permits one `hard-reasoning` escalation only when the root cause is genuinely difficult. Reviewer and Oracle profiles are not debugging agents and must not be used for this triage.
 

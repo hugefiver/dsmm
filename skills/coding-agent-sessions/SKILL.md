@@ -41,13 +41,13 @@ Find local coding-agent sessions across agent products before answering from mem
 When the user remembers a task vaguely ("that OpenCode bug", "the dashboard PR", "when did we fix X"), derive 3-6 short query lanes before searching: product/tool aliases, repo/package names, exact error text, issue/PR/session IDs, English/Korean phrasing, and likely verbs such as `fix`, `review`, `plan`, `deploy`, or `merge`. Run the lanes together with repeated `--query` so `match_reasons` shows which wording found the hit.
 
 ```bash
-python3 scripts/find-agent-sessions.py list --limit 20
-python3 scripts/find-agent-sessions.py find "commit" --from 7d --platform senpi --platform opencode
-python3 scripts/find-agent-sessions.py find "proxy" --platform openclaw --platform droid --platform amp
-python3 scripts/find-agent-sessions.py find "refactor" --platform oh-my-pi --platform gajae-code
-python3 scripts/find-agent-sessions.py find --query "deploy" --query "token usage" --workers 64
-python3 scripts/find-agent-sessions.py find --query "opencode bug" --query "fix opencode" --query "OpenCode parent session" --include-subagents --workers 64
-python3 scripts/find-agent-sessions.py read <session-id>
+python3 -B scripts/find-agent-sessions.py list --limit 20
+python3 -B scripts/find-agent-sessions.py find "commit" --from 7d --platform senpi --platform opencode
+python3 -B scripts/find-agent-sessions.py find "proxy" --platform openclaw --platform droid --platform amp
+python3 -B scripts/find-agent-sessions.py find "refactor" --platform oh-my-pi --platform gajae-code
+python3 -B scripts/find-agent-sessions.py find --query "deploy" --query "token usage" --workers 64
+python3 -B scripts/find-agent-sessions.py find --query "opencode bug" --query "fix opencode" --query "OpenCode parent session" --include-subagents --workers 64
+python3 -B scripts/find-agent-sessions.py read <session-id>
 ```
 
 Use `python` instead of `python3` on systems where that is the available executable.
@@ -63,8 +63,8 @@ If scope is broad (multi-month, many repos/platforms, or a vague "what happened 
 ## Read a JSONL File by Path
 
 ```bash
-python3 scripts/find-agent-sessions.py read --path "/path/to/session.jsonl"
-python3 scripts/find-agent-sessions.py get --path "/path/to/session.jsonl" --from head --max-bytes 65536
+python3 -B scripts/find-agent-sessions.py read --path "/path/to/session.jsonl"
+python3 -B scripts/find-agent-sessions.py get --path "/path/to/session.jsonl" --from head --max-bytes 65536
 ```
 
 `read` and `get` accept one explicit regular `.jsonl` file. Path mode defaults to `--from tail --max-bytes 32768`; `--max-bytes` accepts `1` to `1048576`. Do not combine `--path` with session IDs or scan options. Outside path mode, `--from` remains a date filter.
@@ -92,7 +92,7 @@ The finder prints JSON for stdout and `jq`. Every result includes:
 | `detail_hint` | Ready-to-run `read` command for detailed inspection |
 | `match_reasons` | Search-only array explaining which field/content matched each query |
 
-Each `match_reasons` entry includes `query`, `platform`, `field`, and `snippet`, so you can tell which platform matched and what content caused the hit without opening every transcript.
+Each `match_reasons` entry includes `query`, `platform`, `field` (including `first_user_message`, `last_user_message`, and intermediate `user_message` hits), and `snippet`, so you can tell which platform matched and what content caused the hit without opening every transcript.
 
 ## Filters
 
@@ -134,9 +134,9 @@ When the user asks whether some specific work was ever done, search with `--incl
 For Codex sessions, use the same broad finder. It reads `state_*.sqlite`, rollout JSONL, and archived rollout files:
 
 ```bash
-python3 scripts/find-agent-sessions.py list --platform codex --from 7d
-python3 scripts/find-agent-sessions.py find "deploy" --platform codex
-python3 scripts/find-agent-sessions.py read <session-id> --platform codex
+python3 -B scripts/find-agent-sessions.py list --platform codex --from 7d
+python3 -B scripts/find-agent-sessions.py find "deploy" --platform codex
+python3 -B scripts/find-agent-sessions.py read <session-id> --platform codex
 ```
 
 Use `references/codex.md` for Codex storage details.

@@ -12,7 +12,7 @@ Registered platform keys: `codex`, `claude`, `senpi`, `oh-my-pi`, `gajae-code`, 
 |---|---|---|
 | Codex | `$CODEX_HOME`, `~/.codex` | `%CODEX_HOME%`, `%USERPROFILE%\.codex` |
 | Claude | `~/.claude` | `%USERPROFILE%\.claude`, `%APPDATA%\Claude` |
-| Senpi / pi | `~/.senpi/agent`, `~/.pi/agent` | `%USERPROFILE%\.senpi\agent`, `%USERPROFILE%\.pi\agent` |
+| Senpi / pi | `~/.senpi/agent`, `~/.pi/agent`, `~/.omo/agent` | `%USERPROFILE%\.senpi\agent`, `%USERPROFILE%\.pi\agent`, `%USERPROFILE%\.omo\agent` |
 | oh-my-pi (`omp`) | `~/.omp/agent`, `~/.omp/profiles/*/agent`, `$XDG_DATA_HOME/omp` | `%USERPROFILE%\.omp\agent` |
 | gajae-code (`gjc`) | `~/.gjc/agent`, `~/.gjc/profiles/*/agent`, `$XDG_DATA_HOME/gjc` | `%USERPROFILE%\.gjc\agent` |
 | OpenCode | `$OPENCODE_HOME`, `~/.opencode`, `~/.local/share/opencode` | `%OPENCODE_HOME%`, `%APPDATA%\opencode`, `%USERPROFILE%\.opencode` |
@@ -62,8 +62,8 @@ Do not add these as default transcript platforms without a separate prompt-recon
 The finder scans selected platforms concurrently, parses transcript files concurrently, joins OpenCode message/part files concurrently, and evaluates repeated `--query` values concurrently. Increase `--workers` for large local stores:
 
 ```bash
-python3 scripts/find-agent-sessions.py search --query "commit" --query "deploy" --workers 64
-python3 scripts/find-agent-sessions.py search --query "commit" --platform senpi --platform opencode --workers 64
+python3 -B scripts/find-agent-sessions.py search --query "commit" --query "deploy" --workers 64
+python3 -B scripts/find-agent-sessions.py search --query "commit" --platform senpi --platform opencode --workers 64
 ```
 
 Omit `--platform` for the full multi-platform search. Add repeated platform flags such as `--platform openclaw --platform droid` only when the user already knows the likely stores. Comma-separated platform values are intentionally unsupported.

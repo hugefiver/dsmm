@@ -34,7 +34,7 @@ Consider review when one or more applies:
 - The user or a governing project/release process requires review.
 - A focused concern would benefit from a second model perspective.
 
-A small, low-risk result with sufficient current evidence does not require review merely as ceremony. Reviewer approval is not unconditional, and an optional or redundant reviewer does not become a completion gate.
+When executing an approved plan, follow the plan's verification steps instead of repeating redundant per-task review passes, and retain a final whole-branch or whole-change review when risk or policy warrants it. A small, low-risk result with sufficient current evidence does not require review merely as ceremony. Reviewer approval is not unconditional, and an optional or redundant reviewer does not become a completion gate.
 
 ## Construct the Review Request
 
@@ -74,6 +74,8 @@ Typical choices:
 Review roles inspect implementation; they do not approve plans or decide unapproved product scope.
 
 Review against final valid requirements and committed contracts, not uncommitted intermediate behavior. Documents, code/comments, tests, and commit messages state only the concise final design and behavior. Tests must protect functionality and external interfaces, not lock descriptive documentation, commit messages, package information, or non-contractual error/log wording through strings, regex, snapshots, or parsed content. Don't require decision-counterexample or removed-component absence tests. Changed requirements update tests; removed components lose their dedicated tests. API, security, data, permission, and irreversible-operation authorization still applies.
+
+For a diff that writes business state, ask reviewers to trace the transaction and lock scopes. Check for short transactions, no database, table, or row locks across slow processing or external waits, and no extra database read or heavy content-integrity scan before writing back confirmed state. Findings about a change to internal, external, or database state need evidence. A real external constraint or concurrent-write contract needs only the narrowest atomic operation that satisfies it. Removing or weakening an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) without concrete evidence that the ordering invariant still holds is a blocking defect.
 
 ## Interpret the Result
 

@@ -249,7 +249,7 @@ def _file_session(root: Path, message_dir: Path) -> Session | None:
     path_info = as_map(first.get("path")) or {}
     stamps = [_message_millis(path) for path in messages]
     known = [stamp for stamp in stamps if stamp is not None]
-    first_prompt, last_prompt = _prompt_edges(root, session_id, messages)
+    first_prompt, last_prompt, user_messages = _prompt_edges(root, session_id, messages)
     return Session(
         "opencode",
         session_id,
@@ -262,12 +262,14 @@ def _file_session(root: Path, message_dir: Path) -> Session | None:
         first_prompt,
         {"message_count": len(messages)},
         last_user_message=last_prompt,
+        user_messages=user_messages,
     )
 
 
-def _prompt_edges(root: Path, session_id: str, messages: list[Path]) -> tuple[str, str]:
+def _prompt_edges(root: Path, session_id: str, messages: list[Path]) -> tuple[str, str, tuple[str, ...]]:
     first_prompt = ""
     last_prompt = ""
+    prompts: list[str] = []
     for path in messages:
         data = as_map(read_json(path))
         if data is None or data.get("role") != "user":
@@ -280,7 +282,8 @@ def _prompt_edges(root: Path, session_id: str, messages: list[Path]) -> tuple[st
                 if value:
                     first_prompt = first_prompt or value
                     last_prompt = value
-    return first_prompt, last_prompt
+                    prompts.append(value)
+    return first_prompt, last_prompt, tuple(prompts)
 
 
 def _message_millis(path: Path) -> int | None:

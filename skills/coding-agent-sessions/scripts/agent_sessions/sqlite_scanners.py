@@ -54,13 +54,16 @@ def _kodu_session(path: Path, conn: sqlite3.Connection, row: SqlRow) -> Session:
         (sid,),
     )
     first_user = last_user = ""
+    user_messages: list[str] = []
     model = None
     for message in messages:
         model = model or _row_text(message, 2)
         if _row_text(message, 0) == "user":
             prompt = _content(_row_text(message, 1))
-            first_user = first_user or prompt
-            last_user = prompt
+            if prompt:
+                first_user = first_user or prompt
+                last_user = prompt
+                user_messages.append(prompt)
     return Session(
         "kodu",
         sid,
@@ -73,6 +76,7 @@ def _kodu_session(path: Path, conn: sqlite3.Connection, row: SqlRow) -> Session:
         first_user,
         _usage(row, (5, "input"), (6, "output"), (7, "cacheRead"), (8, "cacheWrite"), (9, "cost_total")),
         last_user_message=last_user,
+        user_messages=tuple(user_messages),
     )
 
 
@@ -83,6 +87,7 @@ def _cursor_db(path: Path) -> list[Session]:
     except sqlite3.Error:
         return []
     first_user = last_user = ""
+    user_messages: list[str] = []
     for row in rows:
         data = _json_blob(_row_bytes(row, 0))
         if data is None or data.get("role") != "user":
@@ -91,6 +96,7 @@ def _cursor_db(path: Path) -> list[Session]:
         if prompt:
             first_user = first_user or prompt
             last_user = prompt
+            user_messages.append(prompt)
     if not first_user:
         return []
     return [
@@ -106,6 +112,7 @@ def _cursor_db(path: Path) -> list[Session]:
             first_user,
             {"blob_count": len(rows)},
             last_user_message=last_user,
+            user_messages=tuple(user_messages),
         )
     ]
 

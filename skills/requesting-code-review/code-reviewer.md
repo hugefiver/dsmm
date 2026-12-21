@@ -28,11 +28,16 @@ Assignment content (not a tool-call schema; send through a permitted callable na
     security, performance, data, compatibility, protocol/API, migration, release,
     or irreversible-operation risks.
 
-    Requirements describe the approved outcome but may not enumerate every valid
-    input class, environment, or failure condition. Check reasonable behavior
-    implied by that outcome and surrounding committed contracts when concrete
-    user impact or regression risk supports it. Do not turn silence into a new
-    feature, preference, or speculative scope.
+    Treat removing or weakening an existing concurrency or ordering guard (lock,
+    in-flight flag, epoch/generation check, retry deduplication, or serialization
+    boundary) without concrete evidence that the ordering invariant still holds as
+    a blocking defect.
+
+    Consider supported input classes and failure conditions implied by established
+    interfaces, existing behavior, and ordinary valid use, including important cases
+    the requirements do not enumerate. Specification silence does not make an
+    otherwise supported input disposable, but it also does not authorize new features
+    or expanded scope.
 
     Assess existing evidence by material relevance. Request missing or affected
     coverage; don't duplicate global/heavy checks coordinated by the controller.

@@ -57,7 +57,7 @@ The plan is guidance, not an immutable script. A worker may use a minimal eviden
 
 Explain only what the worker needs to act safely toward the outcome; these are useful prompts, not required fields or an exhaustive inventory:
 
-- the task/wave goal and ideal end state;
+- the overall plan goal alongside the task/wave goal and ideal end state;
 - acceptance criteria and useful evidence;
 - relevant current state, dependencies, and interfaces;
 - material scope and ownership boundaries;

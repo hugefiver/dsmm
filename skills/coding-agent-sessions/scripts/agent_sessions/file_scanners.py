@@ -80,6 +80,7 @@ def scan_aider(extra_roots: tuple[Path, ...], workers: int) -> list[Session]:
 def _droid_session(path: Path) -> Session:
     sid = path.stem
     cwd = model = first_user = last_user = None
+    user_messages: list[str] = []
     created = updated = None
     settings = as_map(read_json(path.with_suffix(".settings.json"))) or {}
     for data in iter_jsonl(path):
@@ -94,7 +95,8 @@ def _droid_session(path: Path) -> Session:
             if prompt:
                 first_user = first_user or prompt
                 last_user = prompt
-    return Session("droid", sid, str(path), cwd, created or file_time(path), updated or created or file_time(path), None, text(settings.get("model")) or model, first_user or "", _usage(settings), last_user_message=last_user or "")
+                user_messages.append(prompt)
+    return Session("droid", sid, str(path), cwd, created or file_time(path), updated or created or file_time(path), None, text(settings.get("model")) or model, first_user or "", _usage(settings), last_user_message=last_user or "", user_messages=tuple(user_messages))
 
 
 def _amp_sessions(path: Path) -> list[Session]:
@@ -102,7 +104,7 @@ def _amp_sessions(path: Path) -> list[Session]:
     if data is None:
         return []
     messages = _json_maps(data.get("messages"))
-    first_user, last_user = _message_edges(messages)
+    first_user, last_user, user_messages = _message_edges(messages)
     env = as_map(data.get("env")) or {}
     initial = as_map(env.get("initial")) or {}
     trees = initial.get("trees")
@@ -121,6 +123,7 @@ def _amp_sessions(path: Path) -> list[Session]:
             first_user,
             {"message_count": len(messages)},
             last_user_message=last_user,
+            user_messages=user_messages,
         )
     ]
 
@@ -130,12 +133,13 @@ def _gemini_sessions(path: Path) -> list[Session]:
     if data is None:
         return []
     messages = _json_maps(data.get("messages"))
-    first_user, last_user = _message_edges(messages, role_keys=("user",))
-    return [Session("gemini", text(data.get("sessionId")) or path.stem, str(path), text(data.get("projectHash")), text(data.get("startTime")) or file_time(path), text(data.get("lastUpdated")) or file_time(path), "google", None, first_user, {"message_count": len(messages)}, last_user_message=last_user)]
+    first_user, last_user, user_messages = _message_edges(messages, role_keys=("user",))
+    return [Session("gemini", text(data.get("sessionId")) or path.stem, str(path), text(data.get("projectHash")), text(data.get("startTime")) or file_time(path), text(data.get("lastUpdated")) or file_time(path), "google", None, first_user, {"message_count": len(messages)}, last_user_message=last_user, user_messages=user_messages)]
 
 
 def _kimi_session(path: Path) -> Session:
     first_user = last_user = ""
+    user_messages: list[str] = []
     created = updated = None
     for data in iter_jsonl(path):
         stamp = data.get("timestamp")
@@ -146,14 +150,15 @@ def _kimi_session(path: Path) -> Session:
         if prompt:
             first_user = first_user or prompt
             last_user = prompt
-    return Session("kimi", path.parent.name, str(path), None, created or file_time(path), updated or file_time(path), "moonshot", None, first_user, {}, last_user_message=last_user)
+            user_messages.append(prompt)
+    return Session("kimi", path.parent.name, str(path), None, created or file_time(path), updated or file_time(path), "moonshot", None, first_user, {}, last_user_message=last_user, user_messages=tuple(user_messages))
 
 
 def _codebuff_sessions(path: Path) -> list[Session]:
     data = read_json(path)
     rows = _json_maps(data)
-    first_user, last_user = _message_edges(rows, role_keys=("user", "human"))
-    return [Session("codebuff", path.parent.name, str(path), None, file_time(path), file_time(path), None, None, first_user, {"message_count": len(rows)}, last_user_message=last_user)] if rows else []
+    first_user, last_user, user_messages = _message_edges(rows, role_keys=("user", "human"))
+    return [Session("codebuff", path.parent.name, str(path), None, file_time(path), file_time(path), None, None, first_user, {"message_count": len(rows)}, last_user_message=last_user, user_messages=user_messages)] if rows else []
 
 
 def _scan_task_dirs(platform: str, extension: str, extra_roots: tuple[Path, ...], workers: int) -> list[Session]:
@@ -171,8 +176,8 @@ def _scan_task_dirs(platform: str, extension: str, extra_roots: tuple[Path, ...]
 def _task_sessions(platform: str, path: Path) -> list[Session]:
     data = read_json(path)
     rows = _json_maps(data)
-    first_user, last_user = _message_edges(rows, role_keys=("user",))
-    return [Session(platform, path.parent.name, str(path), None, file_time(path), file_time(path), None, None, first_user, {"message_count": len(rows)}, last_user_message=last_user)] if rows else []
+    first_user, last_user, user_messages = _message_edges(rows, role_keys=("user",))
+    return [Session(platform, path.parent.name, str(path), None, file_time(path), file_time(path), None, None, first_user, {"message_count": len(rows)}, last_user_message=last_user, user_messages=user_messages)] if rows else []
 
 
 def _aider_sessions(path: Path) -> list[Session]:
@@ -182,16 +187,19 @@ def _aider_sessions(path: Path) -> list[Session]:
         if not block.strip():
             continue
         first_line, _, body = block.partition("\n")
-        prompt = _first_aider_prompt(body)
+        prompts = _aider_prompts(body)
+        first_prompt = prompts[0] if prompts else ""
+        last_prompt = prompts[-1] if prompts else ""
         stamp = first_line.strip()
         sid = f"{path.parent.name}-{stamp.replace(':', '-').replace(' ', '-')}"
-        sessions.append(Session("aider", sid, str(path), str(path.parent), stamp, file_time(path), None, None, prompt, {}, last_user_message=prompt))
+        sessions.append(Session("aider", sid, str(path), str(path.parent), stamp, file_time(path), None, None, first_prompt, {}, last_user_message=last_prompt, user_messages=prompts))
     return sessions
 
 
-def _message_edges(messages: list[JsonMap], role_keys: tuple[str, ...] = ("user",)) -> tuple[str, str]:
+def _message_edges(messages: list[JsonMap], role_keys: tuple[str, ...] = ("user",)) -> tuple[str, str, tuple[str, ...]]:
     first_user = ""
     last_user = ""
+    prompts: list[str] = []
     for message in messages:
         if text(message.get("role")) not in role_keys and text(message.get("type")) not in role_keys:
             continue
@@ -199,7 +207,8 @@ def _message_edges(messages: list[JsonMap], role_keys: tuple[str, ...] = ("user"
         if prompt:
             first_user = first_user or prompt
             last_user = prompt
-    return first_user, last_user
+            prompts.append(prompt)
+    return first_user, last_user, tuple(prompts)
 
 
 def _json_maps(value: Json | None) -> list[JsonMap]:
@@ -268,8 +277,6 @@ def _tag_model(value: Json | None) -> str | None:
     return None
 
 
-def _first_aider_prompt(body: str) -> str:
-    for line in body.splitlines():
-        if line.startswith("#### "):
-            return line.removeprefix("#### ").strip()
-    return ""
+def _aider_prompts(body: str) -> tuple[str, ...]:
+    prompts = [line.removeprefix("#### ").strip() for line in body.splitlines() if line.startswith("#### ")]
+    return tuple(prompt for prompt in prompts if prompt)

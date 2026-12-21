@@ -23,7 +23,7 @@ def _kiro_sessions(path: Path) -> list[Session]:
     model_info = as_map(rts_state.get("model_info")) or {}
     metadata = as_map(state.get("conversation_metadata")) or {}
     turns = metadata.get("user_turn_metadatas")
-    first_user, last_user, created = _kiro_prompt_edges(path.with_suffix(".jsonl"))
+    first_user, last_user, user_messages, created = _kiro_prompt_edges(path.with_suffix(".jsonl"))
     if not first_user:
         return []
     usage: JsonMap = {"turn_count": len(turns)} if isinstance(turns, list) else {}
@@ -40,12 +40,14 @@ def _kiro_sessions(path: Path) -> list[Session]:
             first_user,
             usage,
             last_user_message=last_user,
+            user_messages=user_messages,
         )
     ]
 
 
-def _kiro_prompt_edges(path: Path) -> tuple[str, str, str | None]:
+def _kiro_prompt_edges(path: Path) -> tuple[str, str, tuple[str, ...], str | None]:
     first_user = last_user = ""
+    prompts: list[str] = []
     created = None
     for row in iter_jsonl(path):
         if row.get("kind") != "Prompt":
@@ -55,11 +57,12 @@ def _kiro_prompt_edges(path: Path) -> tuple[str, str, str | None]:
         if prompt:
             first_user = first_user or prompt
             last_user = prompt
+            prompts.append(prompt)
         meta = as_map(data.get("meta")) or {}
         stamp = meta.get("timestamp")
         if created is None and isinstance(stamp, int | float):
             created = unix_seconds(stamp)
-    return first_user, last_user, created
+    return first_user, last_user, tuple(prompts), created
 
 
 def _kiro_content(value: Json | None) -> str:

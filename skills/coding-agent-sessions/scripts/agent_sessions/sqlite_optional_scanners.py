@@ -72,11 +72,11 @@ def _zed_sessions(path: Path) -> list[Session]:
             continue
         data = _json_blob(_row_bytes(row, 2))
         messages = _json_messages(data)
-        first_user, last_user = _message_edges(messages)
+        first_user, last_user, user_messages = _message_edges(messages)
         if not first_user:
             continue
         sid = _row_text(row, 0) or path.stem
-        sessions.append(Session("zed", sid, str(path), None, _row_text(row, 3) or file_time(path), _row_text(row, 3) or file_time(path), "zed.dev", _zed_model(data), first_user, {"message_count": len(messages)}, last_user_message=last_user))
+        sessions.append(Session("zed", sid, str(path), None, _row_text(row, 3) or file_time(path), _row_text(row, 3) or file_time(path), "zed.dev", _zed_model(data), first_user, {"message_count": len(messages)}, last_user_message=last_user, user_messages=user_messages))
     return sessions
 
 
@@ -97,10 +97,10 @@ def _group_message_rows(platform: str, path: Path, rows: Iterable[SqlRow]) -> li
             stamps[sid] = _stamp(row, 3) or file_time(path) or ""
     sessions: list[Session] = []
     for sid, messages in grouped.items():
-        first_user, last_user = _message_edges(messages)
+        first_user, last_user, user_messages = _message_edges(messages)
         if not first_user:
             continue
-        sessions.append(Session(platform, sid, str(path), None, stamps.get(sid) or file_time(path), file_time(path), _provider(messages), _model(messages), first_user, {"message_count": len(messages)}, last_user_message=last_user))
+        sessions.append(Session(platform, sid, str(path), None, stamps.get(sid) or file_time(path), file_time(path), _provider(messages), _model(messages), first_user, {"message_count": len(messages)}, last_user_message=last_user, user_messages=user_messages))
     return sessions
 
 
@@ -114,8 +114,9 @@ def _message_json(row: SqlRow) -> JsonMap | None:
     return raw
 
 
-def _message_edges(messages: list[JsonMap]) -> tuple[str, str]:
+def _message_edges(messages: list[JsonMap]) -> tuple[str, str, tuple[str, ...]]:
     first_user = last_user = ""
+    prompts: list[str] = []
     for message in messages:
         if text(message.get("role")) != "user":
             continue
@@ -123,7 +124,8 @@ def _message_edges(messages: list[JsonMap]) -> tuple[str, str]:
         if prompt:
             first_user = first_user or prompt
             last_user = prompt
-    return first_user, last_user
+            prompts.append(prompt)
+    return first_user, last_user, tuple(prompts)
 
 
 def _content(message: JsonMap) -> str:

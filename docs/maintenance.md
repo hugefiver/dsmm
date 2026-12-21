@@ -110,16 +110,23 @@ Frontend work follows brief → build → subtract → verify. Small edits prese
 existing styles and required content. The state-and-flow route writes a state table for
 unknown, failed, empty, loaded, saving and save-failed states, plus request-target binding,
 stale responses, cancellation, re-entry and keep/clear behavior. Visual QA uses comparable
-real before/after states, separates defects from taste and discloses missing evidence.
+real before/after states, separates defects from taste and discloses missing evidence,
+including widescreen `1920px`/`2560px` desktop checks, declarative CSS/dynamic stress-test
+verification rather than single-viewport-only sampling, real `wheel`/pointer/keyboard
+inputs, and hover/focus layout stability (no border-width, padding, or font-weight shifts).
 Held, failed, switch, twice and re-entry checks follow real user paths and record confirmed
 interception, request counts and targets, persisted results, and keep/clear observations.
 Source-only findings are TRACED; unobserved conditions are UNVERIFIED. Cleanup covers only
-run-owned resources. Research reporting loads the native `report-fidelity` skill on demand
-for source support, units, derived calculations, quotations and translation meaning, without
-mandatory ledgers or large-workflow requirements for simple questions. These local adaptations
-preserve DSH ownership of tasks, lifecycle, permissions and persistence.
+run-owned resources, and shell safety requires moving or writing requested deliverables to
+their durable target path before removing temporary directories or disposable worktrees.
+Research reporting loads the native `report-fidelity` skill on demand for source support,
+units, derived calculations, quotations and translation meaning, without mandatory ledgers
+or large-workflow requirements for simple questions; research and code/doc-search guidance
+leads with conclusions and cites local file/line locations or authoritative/commit-pinned
+external sources. These local adaptations preserve DSH ownership of tasks, lifecycle,
+permissions and persistence.
 
-Planner, plan-critic and reviewer guidance treats a confirmed state as usable until there is evidence of a change. The design and review skills keep database transactions short: no locks across long-running application work, precautionary rereads before writeback or broad integrity scans. GPT-family guidance protects the normal path from speculative defenses in both ordinary Deepwork and admitted role prompts.
+Planner, plan-critic and reviewer guidance treats a confirmed state as usable until there is evidence of a change. The design and review skills keep database transactions short: no locks across long-running application work, precautionary rereads before writeback or broad integrity scans. Reviewers treat removing or weakening an existing concurrency or ordering guard without concrete evidence that the ordering invariant still holds as a blocking defect; debugging guidance requires deterministic interleaving regression tests for ordering/concurrency fixes without introducing tool-specific formal verifiers. GPT-family guidance protects the normal path from speculative defenses in both ordinary Deepwork and admitted role prompts.
 
 Test guidance chooses checks by observable requirements, credible regressions,
 and existing owner coverage, without test-only production interfaces. Report
@@ -151,17 +158,18 @@ explicit booleans remain captured without a protocol version or authority change
 The maintained [brainstorming](../skills/brainstorming/SKILL.md),
 [writing-plans](../skills/writing-plans/SKILL.md),
 [subagent-driven-development](../skills/subagent-driven-development/SKILL.md),
-and [requesting-code-review](../skills/requesting-code-review/SKILL.md) resources
-selectively adapt their corresponding `obra/superpowers` v7.0.1 skills, while
+[requesting-code-review](../skills/requesting-code-review/SKILL.md), and
+[using-git-worktrees](../skills/using-git-worktrees/SKILL.md) resources
+selectively adapt their corresponding `obra/superpowers` v7.1.0 skills, while
 [dispatching-parallel-agents](../skills/dispatching-parallel-agents/SKILL.md) and
 [receiving-code-review](../skills/receiving-code-review/SKILL.md) adapt v6.2.0. The
-planning decision/signature/assertion guidance comes from the v7.0.1
-[writing-plans skill](https://github.com/obra/superpowers/blob/v7.0.1/skills/writing-plans/SKILL.md);
-look-before-asking guidance comes from the v7.0.1
-[brainstorming skill](https://github.com/obra/superpowers/blob/v7.0.1/skills/brainstorming/SKILL.md);
-and implied-input plus unjudged-evidence guidance comes from the v7.0.1
-[reviewer template](https://github.com/obra/superpowers/blob/v7.0.1/skills/requesting-code-review/code-reviewer.md)
-and related skill references. Upstream copyright and MIT notices for the six adapted skills are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) without scattered per-skill `LICENSE` files or HTML attribution comments in `SKILL.md` bodies.
+planning decision/signature/assertion and path+symbol guidance comes from the v7.1.0
+[writing-plans skill](https://github.com/obra/superpowers/blob/v7.1.0/skills/writing-plans/SKILL.md);
+small-change fast-path and look-before-asking guidance comes from the v7.1.0
+[brainstorming skill](https://github.com/obra/superpowers/blob/v7.1.0/skills/brainstorming/SKILL.md);
+and implied-input, cadence-respecting review, and unjudged-evidence guidance comes from the v7.1.0
+[reviewer template](https://github.com/obra/superpowers/blob/v7.1.0/skills/requesting-code-review/code-reviewer.md)
+and related skill references. Upstream copyright and MIT notices for the adapted skills are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) without scattered per-skill `LICENSE` files or HTML attribution comments in `SKILL.md` bodies.
 
 Local entry skills retain the native DSH resourceBase, permission, tool, depth,
 stopping, escalation, Git and workflow-ownership contracts. Conditional detail
@@ -179,9 +187,12 @@ The full `skills/frontend/` runtime tree is maintained in this repository and sh
 the npm package without upstream metadata or license files inside `skills/`.
 `scripts/frontend-recipe.mjs`, fixed upstream commits,
 `scripts/frontend-materialized.json`, and root `THIRD_PARTY_NOTICES.md` define its
-provenance and license boundary. The local
-`references/perfection/state-and-flow.md` and state/flow additions to `references/visual-qa.md`
-reference OMO `59b4ac1f67` in `THIRD_PARTY_NOTICES.md`; they are not fixed-pin materialization
+provenance and license boundary, retaining the verified offline catalog (70 brand
+`DESIGN.md` references, 12 taste skills, and `ui-ux-db`). The local
+`references/perfection/state-and-flow.md` and behavioral/QA adaptations in
+`skills/frontend/SKILL.md`, `references/design/{clone-from-url,interaction-skill}.md`, and
+`references/visual-qa.md` reference OMO `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and
+`573e7885f6` in `THIRD_PARTY_NOTICES.md`; they are not fixed-pin materialization
 inputs and require no new inventory entries.
 
 Ordinary build and `check:frontend` are offline. They require the complete local
@@ -191,6 +202,17 @@ fetches missing files from the fixed commits, verifies Git blob identities, and
 refuses unsafe destinations. Review and commit the resulting resource and inventory
 changes together.
 
+## Utility skill boundaries (`ast-grep` and `coding-agent-sessions`)
+
+- `skills/ast-grep/` installs the fallback binary into a per-user cache directory
+  (`%LOCALAPPDATA%\dsmm-ast-grep\bin` on Windows; `${XDG_CACHE_HOME:-$HOME/.cache}/dsmm-ast-grep/bin`
+  on Unix) while preserving `DSMM_AST_GREP_BIN_DIR`, `DSMM_AST_GREP_SG_PATH`,
+  `~/.dsmm/runtime/ast-grep`, and legacy `<skill_root>/bin` fallbacks; its Python helper sets
+  `sys.dont_write_bytecode = True` and examples use `python3 -B`.
+- `skills/coding-agent-sessions/` retains its zero-dependency Python 3.11+ standard-library
+  implementation (rather than adopting an external TypeScript SDK) with DSH boundaries,
+  `~/.omo` discovery for `senpi`, intermediate `user_message` search matching,
+  `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral subagent examples.
 ## LSP dependency boundary
 
 DSMM retains only configuration and smoke-test integration for `ocmm-lsp mcp`.

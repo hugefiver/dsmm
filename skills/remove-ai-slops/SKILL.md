@@ -36,7 +36,7 @@ The safety invariant: **relevant functional and external-interface requirements 
 ### Stylistic
 
 1. **Obvious comments**: Comments that restate what the code does, useless TODOs, commented-out code. KEEP: current design reasons and meaningful BDD markers, not development or decision history.
-2. **Over-defensive code** — Null checks on guaranteed values, try/catch around code that cannot throw, instanceof/type guards on statically-typed params, multi-layer redundant validation, broad catch-all (catch Exception / empty catch). REFACTOR: narrow exceptions, add type narrowing.
+2. **Over-defensive code** — Null checks on guaranteed values, try/catch around code that cannot throw, instanceof/type guards on statically-typed params, multi-layer redundant validation, broad catch-all (catch Exception / empty catch). REFACTOR: narrow exceptions, add type narrowing. KEEP: ORDER GUARDS — never remove or weaken an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) without concrete evidence that the ordering invariant still holds.
 3. **Excessive complexity** — Deep nesting (>3 levels), nested ternaries, complex boolean (4+ predicates), long parameter lists (>5), god functions (>50 lines), if/elif variant chains (should be exhaustive pattern matching), `any`/`object` type annotations (should be interfaces/generics/unions).
 
 ### Structural
@@ -52,7 +52,7 @@ The safety invariant: **relevant functional and external-interface requirements 
 
 ### Behavior coverage
 
-9. **Missing tests**: Valid functional or external-interface requirements lack regression coverage. Add the narrowest meaningful test, not a lock for every changed file or intermediate behavior.
+9. **Missing or junk tests**: Valid functional or external-interface requirements lack regression coverage, OR the diff adds low-signal tests that fail the retention bar (duplicate assertions of existing coverage, mock-only self-proving checks, descriptive-text locks, tests for removed components) or production-only test seams (exports, flags, getters, reset hooks, wrappers, or injection points with no production caller). Add the narrowest meaningful test at an existing production boundary, remove junk tests that protect no plausible regression, and remove test-only production seams.
 
 ### Structural
 

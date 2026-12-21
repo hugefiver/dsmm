@@ -3,7 +3,8 @@
 # install.sh - install the ast-grep binary on POSIX systems (macOS, Linux, WSL, Git Bash).
 #
 # Tries package managers in priority order, then falls back to downloading a
-# pinned release binary from GitHub into <skill_root>/bin/sg.
+# pinned release binary from GitHub into the user cache directory
+# (${XDG_CACHE_HOME:-$HOME/.cache}/dsmm-ast-grep/bin/sg, overridable via DSMM_AST_GREP_BIN_DIR).
 #
 # Order:
 #   1. Already installed?  -> nothing to do
@@ -13,7 +14,7 @@
 #   5. pip (ast-grep-cli)
 #   6. nix-env (NixOS / Nix users)
 #   7. mise (asdf successor)
-#   8. GitHub release tarball -> <skill_root>/bin/sg
+#   8. GitHub release tarball -> ${XDG_CACHE_HOME:-$HOME/.cache}/dsmm-ast-grep/bin/sg
 #
 # Flags:
 #   --method=<m>     Force one method: brew | npm | cargo | pip | nix | mise | github
@@ -31,7 +32,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_ROOT="$SCRIPT_DIR"
-CACHE_BIN_DIR="${DSMM_AST_GREP_BIN_DIR:-$SKILL_ROOT/bin}"
+DEFAULT_CACHE_BIN_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dsmm-ast-grep/bin"
+CACHE_BIN_DIR="${DSMM_AST_GREP_BIN_DIR:-$DEFAULT_CACHE_BIN_DIR}"
 
 PINNED_VERSION="0.45.0"
 FORCED_METHOD=""
@@ -109,7 +111,7 @@ ast_grep_present() {
 }
 
 if [ -z "$FORCED_METHOD" ] && ast_grep_present; then
-  log "ast-grep already installed: $(command -v ast-grep 2>/dev/null || command -v sg)"
+  log "ast-grep already installed: $(command -v ast-grep 2>/dev/null || command -v sg 2>/dev/null || echo "$CACHE_BIN_DIR/sg")"
   exit 0
 fi
 

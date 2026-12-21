@@ -5,7 +5,8 @@
 
 .DESCRIPTION
   Tries package managers in priority order, then falls back to downloading a
-  pinned release zip from GitHub into <skill_root>/bin/sg.exe.
+  pinned release zip from GitHub into the user cache directory
+  (%LOCALAPPDATA%\dsmm-ast-grep\bin\sg.exe, overridable via DSMM_AST_GREP_BIN_DIR).
 
   Order:
     1. Already installed?  -> nothing to do
@@ -15,7 +16,7 @@
     5. npm (@ast-grep/cli)
     6. cargo binstall / cargo install
     7. pip (ast-grep-cli)
-    8. GitHub release zip -> <skill_root>/bin/sg.exe
+    8. GitHub release zip -> %LOCALAPPDATA%\dsmm-ast-grep\bin\sg.exe
 
 .PARAMETER Method
   Force one method: scoop | winget | choco | npm | cargo | pip | github
@@ -44,7 +45,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$CacheBinDir = if ($env:DSMM_AST_GREP_BIN_DIR) { $env:DSMM_AST_GREP_BIN_DIR } else { Join-Path $ScriptDir "bin" }
+$DefaultCacheRoot = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE ".cache" }
+$DefaultCacheBinDir = Join-Path (Join-Path $DefaultCacheRoot "dsmm-ast-grep") "bin"
+$CacheBinDir = if ($env:DSMM_AST_GREP_BIN_DIR) { $env:DSMM_AST_GREP_BIN_DIR } else { $DefaultCacheBinDir }
 
 function Log([string]$msg) {
     if (-not $Quiet) {

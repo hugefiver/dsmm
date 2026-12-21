@@ -1,3 +1,3 @@
 id: dsmm-code-search
 name: 'DW Code Search'
-description: 'Internal contextual grep. Finds files, patterns, references inside the codebase.'
+description: 'Internal contextual grep. Finds files, patterns, and references inside the codebase with exact file paths and line locations.'

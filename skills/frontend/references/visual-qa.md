@@ -19,6 +19,7 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
    - **Mobile**: `375px` width (e.g. 375×667 or 375×812)
    - **Tablet**: `768px` width (e.g. 768×1024)
    - **Desktop**: `1280px` width (e.g. 1280×800)
+   - **Wide desktop (when layout can stretch or center-band)**: `1920px` and `2560px` widths to verify max-width containers, column line lengths, and background framing.
 4. **Theme**: Explicit light or dark theme setting.
 5. **Test Data / Fixtures**: Stable, deterministic mock data. Avoid changing timestamps, random IDs, or volatile external network responses that create false diffs.
 6. **Scroll Position**: Top of page (`scrollTop = 0`), or precisely scrolled to the component under inspection.
@@ -28,6 +29,14 @@ Before modifying existing UI, establish a verifiable before/after comparison by 
 Test the affected component at the narrowest width it actually reaches in a supported layout. Measure the rendered component in context: a sidebar, dialog, or grid column can be narrower than the mobile viewport. Use realistic long labels, values, or messages in the target language in that same narrow layout. Check for clipping, unintended overflow or wrapping, and actions or content that become inaccessible. For before/after captures, keep the layout settings, locale, and test copy fixed. Record both measured widths if the change affects them.
 
 For Korean Hangul copy, body text line height must be at least 1.35 times the font size. Headings and labels use `word-break: keep-all`, and the page or passage declares Korean with `lang="ko"` or an equivalent scoped language attribute. Verify computed `line-height` / `font-size` on body copy, computed `word-break` on headings and labels, and `:lang(ko)` on each sample.
+
+### Single-viewport samples, declarative rules, and dynamic stress
+
+Treat any single viewport screenshot as one sample of the underlying layout rules, not proof that the rules generalize:
+
+- Inspect the declarative CSS rules (container constraints, flex/grid tracks, media/container queries, sticky/overflow rules) alongside computed styles so hidden breakage at intermediate sizes is caught.
+- Vary viewport height (short and tall windows), content length (empty, short, and long labels/lists), and live input states (typed text, validation errors, open menus/drawers) in addition to width breakpoints.
+- Verify scroll and interactive surfaces with real `wheel`, pointer, and keyboard events rather than relying solely on programmatic `scrollTo` or synthetic class toggles.
 
 ### Baseline Discipline
 
@@ -54,6 +63,7 @@ A defect is a verifiable departure from requirements, accessibility standards, o
 - **Clipping & overflow**: Cut-off typography, truncated data labels without tooltips, unintended horizontal scroll on mobile viewports.
 - **Contrast & accessibility failures**: Contrast ratios falling below WCAG AA minimums (4.5:1 for body copy, 3:1 for large text).
 - **Broken interaction states**: Missing or unstyled focus rings, unresponsive hover states, disabled states that appear clickable, or broken transitions.
+- **Hover/focus layout shift**: Controls or neighbors jumping on hover or focus because `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` changed instead of reserving resting `border-color: transparent` and varying only color, shadow, outline, or composited `transform`/`opacity`.
 - **Missing required content**: Omitted form inputs, deleted table columns, lost action buttons, or abridged copy.
 - **Design token violations**: Arbitrary undeclared hex codes or rogue spacing when design tokens exist.
 

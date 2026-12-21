@@ -57,16 +57,23 @@ If `git-dir` and `git-common-dir` differ, you are already in a linked worktree �
 Use `git worktree add` only after explicit worktree authorization, through an actually permitted native shell. No DSH worktree service is assumed.
 
 ```powershell
-# From the repository root:
+# From the repository root — capture the current HEAD so you can verify local commits:
+$startHead = git rev-parse HEAD
 $branch = "feature/<short-descriptive-name>"
-$worktreePath = "<repo-parent-dir>/<repo-name>-wt-<short-name>"
+$worktreePath = "<repo-parent-dir>/<repo-name>-wt-<short-name>"   # In Zsh/POSIX, use worktree_path (never overwrite $path)
 
 git worktree add -b $branch $worktreePath
 ```
 
+**Verify starting commit:** Confirm the new worktree includes the intended local commits (`$startHead`). If the requested base ref diverges from `HEAD` or has unpushed local commits that would be excluded, stop and ask the user which base commit to branch from.
+
 **Naming convention:** Place the worktree as a sibling of the main repo (`../<repo>-wt-<branch>`), not inside it. This avoids the worktree appearing in the main checkout's file listing.
 
+**Ignore check for custom locations:** If the user explicitly asks to place a worktree inside a repository directory, verify the actual chosen directory is ignored with `git check-ignore -q $worktreePath` before creating it so worktree files are never tracked.
+
 **Branch vs detached:** Prefer `-b <new-branch>` so the worktree is on a named branch. Use `--detach` only if the user explicitly wants a detached HEAD.
+
+**Multi-repository plans:** When a plan spans multiple repositories, create a worktree on the same branch name in each affected repository rather than mixing one worktree with direct edits in another repo.
 
 ### Step 2: Project Setup
 
@@ -82,7 +89,8 @@ pnpm install
 # cargo build
 
 # Python (if applicable)
-# python -m venv .venv; .\.venv\Scripts\Activate.ps1; pip install -e .
+# Run `poetry install` ONLY when `poetry.lock` exists or `pyproject.toml` contains `[tool.poetry]`.
+# Otherwise use the project's actual installer (for example `uv sync` or `pip install -e .`).
 
 # Go (if applicable)
 # go build ./...
@@ -134,6 +142,8 @@ If any check fails, stop and report to the user. Do not begin feature work on a 
 - Never leave a worktree unremoved after the work is merged — clean up.
 
 ## When Done
+
+Before removing a worktree, move any requested deliverable out of the worktree to its durable target path and report that final path in your response.
 
 When the feature is merged or abandoned:
 

@@ -210,9 +210,8 @@ sg completions powershell >> $PROFILE
 sg run -p 'console.log($_)' --lang ts --json=compact . \
   | jq -r '.[].file' | sort | uniq -c | sort -rn
 
-# Find all unique kinds in a file (great for figuring out kind names)
-sg run -p '$_' --lang ts --debug-query=cst src/foo.ts \
-  | grep -oE 'kind: [a-z_]+' | sort -u
+# Inspect the CST kinds of a code snippet (`--debug-query=cst` prints the -p pattern tree to stderr)
+sg run -p 'function greet(x: number) { return x + 1 }' --lang ts --debug-query=cst --stdin <<< '' 2>&1 >/dev/null
 
 # Rewrite only in a subset of files
 sg run -p 'foo()' -r 'bar()' --update-all --globs 'src/**/*.ts' --globs '!src/legacy/**' .

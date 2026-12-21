@@ -45,9 +45,9 @@ foo === foo.bar
 
 Useful for finding redundant comparisons, double assignments, etc.
 
-### `$$$` is greedy
+### `$$$` is lazy (non-greedy) and does not backtrack
 
-When you write `foo($$$A, b, $$$C)`, the matcher does **not** backtrack or try every possible split. It greedily fills `$$$A` until the pattern can match `b`, then everything left goes into `$$$C`.
+When you write `foo($$$A, b, $$$C)`, `$$$A` matches **lazily** (non-greedily) and does **not** backtrack to try other splits: it stops at the first `b`, then everything remaining goes into `$$$C`.
 
 ```ts
 // Pattern
@@ -115,14 +115,14 @@ When CST nodes don't match exactly (extra whitespace, different unnamed punctuat
 Two tools help you confirm a pattern parses the way you expect:
 
 ```bash
-# Print the AST of the pattern itself
-sg run -p 'console.log($MSG)' --lang ts --debug-query=ast
+# Print the AST of the pattern itself (written to stderr)
+sg run -p 'console.log($MSG)' --lang ts --debug-query=ast --stdin <<< '' 2>&1 >/dev/null
 
-# Print the parsed CST of a file (great for figuring out kind names)
-sg run -p '$_' --lang ts --debug-query=cst src/example.ts | head -40
+# Print the parsed CST of a code snippet passed as -p (great for figuring out kind names)
+sg run -p 'function greet(name: string) { return name }' --lang ts --debug-query=cst --stdin <<< '' 2>&1 >/dev/null | head -40
 ```
 
-`--debug-query=ast` shows the named AST nodes only (cleaner). `--debug-query=cst` shows everything including punctuation. Both go to stderr, so they don't interfere with stdout JSON.
+`--debug-query=ast` shows the named AST nodes of the **pattern** only (cleaner). `--debug-query=cst` shows the pattern's full CST including punctuation. Both print the `-p` pattern (not the target file) to stderr, so redirect `2>&1 >/dev/null` when piping.
 
 The web playground is also fast: <https://ast-grep.github.io/playground.html>.
 

@@ -27,6 +27,9 @@ For complex research, state the specific branch question before exploring it and
 - Treat an archive or snapshot as timestamped historical evidence, not live evidence.
 - Treat a proxy, mirror, cache, or explicitly untrusted source as indirect evidence. Corroborate every material claim through an independent route.
 - When a tool has no provenance, state that limitation. Do not invent provenance, dates, or source status.
+- Lead with the direct conclusion before supporting details. Cite local code with exact file paths and line ranges (for example, `path/to/file:10-20` or `path/to/file#L10-L20`).
+- Cite external claims inline with authoritative URLs, version-matched official documentation, or commit-pinned source permalinks (`blob/<sha>/path#L10-L20`) rather than floating branch URLs or unverified memory.
+- Distinguish directly documented or observed behavior from inference, and explicitly flag missing evidence or version mismatches.
 
 ## COMPLETION AND BLOCKERS
 

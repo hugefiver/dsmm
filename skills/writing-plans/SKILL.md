@@ -60,9 +60,11 @@ Use the structure that best explains the work. A useful plan normally makes thes
 - Waves or tasks with clear outcome boundaries
 - Useful acceptance evidence for each wave and for the integrated result
 
-Describe the concise final requirements, design, and behavior. Update intermediate text directly; don't retain development history, rejected alternatives, or decision counterexamples. Include commands, code sketches, file paths, signatures, fixed values, or test assertions when they prevent ambiguity; omit them when repository patterns and acceptance criteria already make the implementation obvious. The plan records decisions, not a transcript of the implementation: omit function bodies when signatures, required values, and assertions determine the work, and include an algorithm or exact body only when the requirement itself fixes it or ambiguity would remain.
+Describe the concise final requirements, design, and behavior. Update intermediate text directly; don't retain development history, rejected alternatives, or decision counterexamples. A plan records decisions an unfamiliar executor cannot safely infer. When needed to prevent a materially different implementation, pin the exact file path (by path and symbol/signature rather than brittle line numbers that go stale as files change), public or cross-task name and signature, value fixed by the requirements, and test assertion that demonstrates the behavior. Leave ordinary body implementation to the executor when those decisions and local patterns determine it. Include a body or algorithm only when the requirements fix exact copy or the non-obvious algorithm itself; a plan that transcribes otherwise determined implementation obscures the decisions it is meant to preserve.
 
 Review focus is part of planning evidence, not a mandatory document section. Consider valid input classes, environments, and failure conditions implied by the approved behavior and local contracts even when the source requirement does not enumerate them. Attach concrete regression coverage to the task that owns the behavior when a plausible failure warrants it. If an important behavior cannot yet be judged or covered, identify the behavior, why it remains unresolved, and the evidence needed. Do not impose a heading, fixed list or item count, expand product scope, or turn a speculative possibility into a requirement.
+
+When a task writes business state, ground any claimed internal, external, or database state change in evidence. Order slow processing and external waits outside short transactions; never hold database, table, or row locks across that work. Plan write-back from confirmed business state without a second database read or a heavy content-integrity scan. Where an external constraint or concurrent-write contract requires an atomic operation, specify the narrowest one that enforces it.
 
 ## Waves and Tasks
 
@@ -77,7 +79,7 @@ For each wave, state:
 - material risks or decisions;
 - useful acceptance evidence showing the wave achieved its goal.
 
-A task should be cohesive enough to produce meaningful progress and small enough to reason about and verify. Combine setup, types, implementation, docs, and validation when they only have value together. Split tasks when they can be implemented or rejected independently, have different ownership, or unlock parallel work.
+A task should be cohesive enough to produce meaningful progress and small enough to reason about and verify. Combine setup, types, implementation, docs, and validation when they only have value together. Split tasks when they can be implemented or rejected independently, have different ownership, or unlock parallel work. State exact paths, signatures, fixed values, and test assertions only where the task or a dependent task would otherwise have to guess.
 
 Plans need not prescribe one executor action every 2-5 minutes. They also need not mandate a failing-test transcript, scenario count, per-task full review, or commit. Use deterministic tests at real regression-prone seams; use typechecks, builds, focused inspection, runtime probes, or other evidence when those better demonstrate the outcome. Keep real security, data-loss, protocol, compatibility, and irreversible-operation safeguards explicit.
 
@@ -91,7 +93,7 @@ Deep workers and implementers may choose a minimal evidence-based equivalent whe
 
 They escalate instead of choosing when the decision changes scope or acceptance, weakens safety or data guarantees, changes a public API/protocol, expands permissions, introduces an irreversible action, or would otherwise be a pure guess.
 
-Executor recommendations are hints, not dispatch commands. The orchestrator selects a currently callable profile based on actual complexity and policy. Direct execution describes who performs implementation after applicable planning; it is not a way to skip the complex product-implementation planner/critic sequence.
+Do not hard-code a subagent execution recommendation in the plan header; leave execution mode (direct execution vs. subagent delegation) to the execution handoff based on actual complexity and policy. Executor recommendations are hints, not dispatch commands. The orchestrator selects a currently callable profile based on actual complexity and policy. Direct execution describes who performs implementation after applicable planning; it is not a way to skip the complex product-implementation planner/critic sequence.
 
 ## Git Boundaries
 

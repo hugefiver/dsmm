@@ -6,21 +6,21 @@ Use this when the user gives a **live site or a URL** to clone: "clone aside.com
 
 ## Outcome and stop rule
 
-A `DESIGN.md` whose every token, interaction state, and motion value was read from the running page with `getComputedStyle`, plus a component-level clone that an independent reviewer confirms is an extensible design system (live DOM, reused primitives) — not a screenshot-matched or pasted-image fake. Done is defined by `/visual-qa` reference-fidelity mode passing on fresh evidence, not by your own glance.
+A `DESIGN.md` whose every token, interaction state, and motion value was read from the running page with `getComputedStyle`, plus a component-level clone built from extensible, token-driven primitives (live DOM, reused primitives) — not a screenshot-matched or pasted-image fake. Done is defined by passing visual and interaction verification under `../visual-qa.md` against the source captures on fresh browser evidence, not by your own glance.
 
 ## Phase 1 — Extract the runtime truth (never guess a value)
 
 Use a **run-owned temporary empty browser profile or isolated empty context** for source extraction. **Do not sign in to any browser, vendor, site, or account, including disposable or test accounts.** **Do not import, copy, reuse, or sync user browser settings, extensions, cookies, authentication, or storage state.** If the source or a required state is gated, **report authentication as a verification limitation** and omit that unverified surface rather than attaching to a live browser or bypassing access controls.
 
-Drive a real browser: Codex `browser:control-in-app-browser` first, otherwise the project's `agent-browser` / playwright / dev-browser tooling. Do NOT parse CSS files — minification, CORS, CSS-in-JS, and Tailwind utilities make source unreliable. `getComputedStyle` returns what the browser ACTUALLY rendered, so it is the only source of truth.
+Drive a real browser using an actually exposed browser tool, pre-installed Playwright CLI, or existing project Playwright scripts (never install browser binaries autonomously). Treat `getComputedStyle` as the rendered truth, and pair it with declarative stylesheet rules (`document.styleSheets` / DevTools rules where readable) so you capture underlying responsive/state rules rather than overfitting to a single viewport snapshot.
 
 Sweep the page and read, for every meaningful element and every repeated pattern:
 
 - **Tokens** — color, background, border, font family/size/weight, line-height, letter-spacing, radius, shadow, and spacing (padding/margin/gap). Cluster the repeated values into the token scale.
-- **Interaction states** — capture `default/hover/focus/active` (plus disabled/loading/empty/error where they exist) by DRIVING the state, then re-reading the computed style. A system with only the resting state is incomplete.
+- **Interaction states** — capture `default/hover/focus/active` (plus disabled/loading/empty/error where they exist) by DRIVING the state with real pointer, keyboard, and `wheel` input, then re-reading the computed style. A system with only the resting state is incomplete.
 - **Motion** — `transition` (property, duration, timing function, delay), `@keyframes` (walk `document.styleSheets` for `CSSKeyframesRule`), and `transform`. Motion is part of the contract, not decoration.
 - **Assets** — `<img>` and background-image URLs, inline SVG, `@font-face` files, video sources. Download the REAL assets; never substitute stock or placeholders.
-- **Responsive** — re-run the sweep at 375 / 768 / 1280 and record what actually changes per breakpoint.
+- **Responsive** — re-run the sweep at 375 / 768 / 1280 (and wide desktop 1920 / 2560 where container max-width or fluid scaling applies) and record what actually changes per breakpoint.
 
 A compact sweep payload to inject through the browser's evaluate action (extend the recorded fields as needed):
 
@@ -53,7 +53,7 @@ Build primitives against the contract, not the screenshot. One component per cyc
 
 ## Phase 4 — Reference-fidelity QA (mandatory, motion included)
 
-Verify through `/visual-qa` in reference-fidelity mode against the source captures, for every page and every breakpoint. Interaction states and animations are IN SCOPE: drive hover/focus/click/scroll, then compare the settled states AND the motion itself against the source. You are not done until the dual-oracle gate passes on fresh evidence.
+Verify through `../visual-qa.md` against the source captures for every page and every breakpoint (375 / 768 / 1280, plus wide desktop 1920 / 2560 where applicable). Interaction states, scroll behavior, and animations are IN SCOPE: drive real hover/focus/click/`wheel` interactions, then compare the settled states and motion against the source on fresh browser evidence.
 
 ## Anti-patterns
 

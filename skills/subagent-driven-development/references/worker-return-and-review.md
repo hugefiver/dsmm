@@ -49,7 +49,7 @@ For each worker result or direct-execution wave:
 - check shared interfaces and assumptions against other work;
 - report current constraints, unresolved risks, and intentionally unverified items.
 
-This is outcome verification, not a mandatory full reviewer pass after each task or wave.
+This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
 
 ## Constructing Review Requests
 
@@ -61,9 +61,11 @@ Treat findings according to technical merit. Re-request only the affected review
 
 ## When Review Is Useful
 
-Consider focused review for a high-risk implementation concern, uncertain complex fix, meaningful cross-module integration, security/data/protocol/compatibility/release risk, or explicit user request. Consider a whole-change review before merge or delivery when the size or risk benefits from independent scrutiny.
+Consider focused review for a high-risk implementation concern, uncertain complex fix, meaningful cross-module integration, security/data/protocol/compatibility/release risk, or explicit user request. When executing an approved plan, follow the plan's verification steps rather than repeating per-task reviews, and consider a whole-branch or whole-change review before merge or delivery when the size or risk benefits from independent scrutiny.
 
 Review is not unconditional. A proven low-risk result need not wait for an optional or redundant reviewer, and reviewer approval is not a substitute for evidence. When review is required by the user or a governing release/safety process, satisfy that requirement and resolve substantive blockers before completion.
+
+Treat removing or weakening an existing concurrency or ordering guard (lock, in-flight flag, epoch/generation check, retry deduplication, or serialization boundary) without concrete evidence that the ordering invariant still holds as a blocking defect.
 
 ## Handling Findings
 

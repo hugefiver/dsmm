@@ -12,7 +12,7 @@ Assignment content (not a tool-call schema; send through a permitted callable na
 
     Provide only the context needed for safe execution; these are prompts, not
     required fields or an exhaustive resource list:
-    - goal and acceptance criteria;
+    - overall plan goal, task/wave goal, and acceptance criteria;
     - relevant current state and context;
     - dependencies and interfaces;
     - material scope and ownership boundaries;
@@ -64,6 +64,13 @@ Assignment content (not a tool-call schema; send through a permitted callable na
     a full suite per small task. Reuse still-applicable evidence under brainstorming's
     material-relevance rule and rerun only affected or missing checks. Required safety,
     release, pre-commit, and explicit user checks remain binding.
+
+    Don't assume internal, external, or database state changed without evidence.
+    Keep transactions short and never hold database, table, or row locks during
+    slow processing or external waits. Write back confirmed business state without
+    another database read or a heavy content-integrity scan. Meet real external
+    constraints and concurrent-write contracts with the narrowest atomic operation
+    that satisfies them.
 
     There is no universal RED gate, transcript, scenario count, per-task reviewer,
     or commit requirement. Verification must demonstrate the relevant behavior or

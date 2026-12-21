@@ -27,13 +27,13 @@ USAGE
 
 EXAMPLES
     # Find all console.log calls in TypeScript
-    ast_grep_helper.py search 'console.log($MSG)' --lang ts src/
+    ast_grep_helper.py search 'console.log($MSG)' src/ --lang ts
 
     # Migrate console.log -> logger.info (dry-run preview)
-    ast_grep_helper.py replace 'console.log($MSG)' 'logger.info($MSG)' --lang ts src/
+    ast_grep_helper.py replace 'console.log($MSG)' 'logger.info($MSG)' src/ --lang ts
 
     # Apply the same replacement
-    ast_grep_helper.py replace 'console.log($MSG)' 'logger.info($MSG)' --lang ts src/ --apply
+    ast_grep_helper.py replace 'console.log($MSG)' 'logger.info($MSG)' src/ --lang ts --apply
 
     # Validate a pattern offline (no sg call, no filesystem access)
     ast_grep_helper.py validate '\\w+' --lang ts
@@ -60,6 +60,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import Optional
+
+sys.dont_write_bytecode = True
 
 VERSION = "0.1.0"
 
@@ -140,6 +142,20 @@ def skill_root() -> Path:
     return script_dir().parent
 
 
+def default_cache_bin_dir() -> Path:
+    """Return the per-user cache bin directory (overridable via DSMM_AST_GREP_BIN_DIR)."""
+    override = os.environ.get("DSMM_AST_GREP_BIN_DIR")
+    if override:
+        return Path(override).expanduser()
+    if os.name == "nt":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app_data) if local_app_data else Path.home() / ".cache"
+        return base / "dsmm-ast-grep" / "bin"
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    base = Path(xdg_cache).expanduser() if xdg_cache else Path.home() / ".cache"
+    return base / "dsmm-ast-grep" / "bin"
+
+
 def probe_ast_grep_candidate(
     candidate: str | Path, timeout_seconds: float = 5.0
 ) -> Optional[Path]:
@@ -185,12 +201,15 @@ def _first_valid_candidate(candidates: list[str | Path] | tuple[str | Path, ...]
 
 
 def cached_binary() -> Optional[Path]:
-    """Look in <skill_root>/bin/ for a previously downloaded binary."""
+    """Look in the user cache bin dir (and legacy <skill_root>/bin/) for a downloaded binary."""
     binname = "sg.exe" if os.name == "nt" else "sg"
     altname = "ast-grep.exe" if os.name == "nt" else "ast-grep"
-    return _first_valid_candidate(
-        (skill_root() / "bin" / binname, skill_root() / "bin" / altname)
-    )
+    cache_dir = default_cache_bin_dir()
+    legacy_dir = skill_root() / "bin"
+    candidates: list[Path] = [cache_dir / binname, cache_dir / altname]
+    if legacy_dir != cache_dir:
+        candidates.extend((legacy_dir / binname, legacy_dir / altname))
+    return _first_valid_candidate(tuple(candidates))
 
 
 def npm_binary() -> Optional[Path]:
@@ -256,7 +275,7 @@ def resolve_binary() -> Optional[Path]:
 
     1. DSMM_AST_GREP_SG_PATH override
     2. DSMM runtime dirs
-    3. Cached binary in <skill>/bin/
+    3. Cached binary in user cache dir (or legacy <skill>/bin/)
     4. PATH (via shutil.which)
     5. Homebrew default paths
 

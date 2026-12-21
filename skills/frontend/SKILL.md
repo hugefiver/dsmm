@@ -129,7 +129,7 @@ For non-writing lookup, use the same resolved script and confirmed project conte
 | "Build a landing page" (no direction given) | `design/README.md` + `design/taste-skill.md` + `perfection/README.md` |
 | "Linear-style landing page" | `design/README.md` + `design/linear.app.md` + `design/taste-skill.md` + `perfection/README.md` |
 | "Premium SaaS hero like Stripe" | `design/README.md` + `design/stripe.md` + `design/soft-skill.md` + `perfection/README.md` |
-| "Aside-style agent-browser landing" | `design/README.md` + `design/aside.md` + `design/taste-skill.md` + `perfection/README.md` |
+| "Aside-style product-app landing" | `design/README.md` + `design/aside.md` + `design/taste-skill.md` + `perfection/README.md` |
 | "Clone this site" / "rebuild `<url>`" | `design/README.md` + `design/clone-from-url.md` + `perfection/README.md` |
 | "Improve this existing dashboard" | `design/README.md` + `design/redesign-skill.md` + `references/visual-qa.md` + `perfection/README.md` |
 | "Internal tool" / "dashboard" / "report layout" | `design/README.md` (brief + restrained default) + `design/minimalist-skill.md` + `references/visual-qa.md` |
@@ -149,7 +149,8 @@ For non-writing lookup, use the same resolved script and confirmed project conte
   - For small adjustments, inspect touched tokens or adjacent styled components directly without forcing `DESIGN.md` or full-page redesigns.
   - Subtraction removes decorative excess; NEVER delete, omit, or merge required content (fields, inputs, columns, copy) to fit a layout or buy points.
 - **Visual QA uses fixed-state before/after**:
-  - Lock route, view state, viewport (375 / 768 / 1280px), theme, test data, and scroll position before editing.
+  - Lock route, view state, viewport (375 / 768 / 1280px, plus wide desktop 1920 / 2560px where layout can stretch), theme, test data, and scroll position before editing.
+  - Treat a single viewport capture as one sample of the underlying rules: inspect declarative CSS rules, test varying heights, content lengths, and input states, and exercise real `wheel`, pointer, and keyboard interactions.
   - Never fake or back-date a baseline if pre-change capture was missed; disclose baseline absence honestly.
   - Distinguish objective defects from subjective taste; prioritize defect resolution over aesthetic churning.
   - Distinguish test harness failures from product defects; disclose limitations honestly.
@@ -162,6 +163,7 @@ For non-writing lookup, use the same resolved script and confirmed project conte
 - **Never weaken UX to buy points.** No dropping animations, hiding content, or simplifying interactions for a score or a deadline.
 - **No emojis as icons.** SVG icon sets only (Lucide, Heroicons, Radix, Phosphor).
 - **GPU-composited animation only** — `transform`, `opacity`, `filter`; never animate layout properties.
+- **Hover/focus layout stability** — Never change `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` on hover or focus; reserve resting border width with `border-color: transparent` and vary only color, shadow, outline, or composited `transform`/`opacity`.
 
 ## When to load something else instead
 

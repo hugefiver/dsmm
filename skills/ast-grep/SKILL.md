@@ -215,11 +215,11 @@ The words "find all" or "every" do not by themselves trigger ast-grep. Use it on
 
 A bad pattern silently rewrites the wrong thing. The helper's `replace` defaults to dry-run for this reason. The flow is:
 
-1. Search to confirm matches: `helper search '<pattern>' --lang X .`
-2. Dry-run rewrite: `helper replace '<pattern>' '<rewrite>' --lang X .` (no `--apply`)
+1. Search to confirm matches: `helper search '<pattern>' . --lang X`
+2. Dry-run rewrite: `helper replace '<pattern>' '<rewrite>' . --lang X` (no `--apply`)
 3. Inspect the dry-run summary: number of matches, files affected, the per-location preview.
 4. If wrong: refine pattern, go back to step 1.
-5. If right: `helper replace '<pattern>' '<rewrite>' --lang X . --apply`.
+5. If right: `helper replace '<pattern>' '<rewrite>' . --lang X --apply`.
 
 Never apply a rewrite that you have not first dry-run.
 
@@ -231,8 +231,8 @@ In priority order:
 
 1. **Run `helper validate '<pattern>' --lang <lang>`** — catches regex misuse, missing function bodies, Python trailing colons.
 2. **Check `--lang`** — `sg` infers from extension; if you pass a `.tsx` file with `--lang ts` (not `tsx`), JSX won't parse.
-3. **Inspect the parsed pattern**: `sg run -p '<pattern>' --lang <lang> --debug-query=ast --stdin <<< '<sample>'`. If it shows `ERROR` nodes, the pattern is malformed.
-4. **Check the AST of the target file**: `sg run -p '$_' --lang <lang> --debug-query=cst path/to/file | head -40` — find the `kind` you're trying to match.
+3. **Inspect the parsed pattern**: `sg run -p '<pattern>' --lang <lang> --debug-query=ast --stdin <<< '' 2>&1 >/dev/null`. `--debug-query` prints the **pattern's** AST/CST to stderr; if it shows `ERROR` nodes, the pattern is malformed.
+4. **Inspect the CST of a code snippet**: pass the snippet itself as `-p` to discover node `kind` names: `sg run -p '<code snippet>' --lang <lang> --debug-query=cst --stdin <<< '' 2>&1 >/dev/null | head -40`.
 5. **Try the playground**: <https://ast-grep.github.io/playground.html> — paste code + pattern, see what's happening.
 
 Do not blindly retry with variations. Each failure has a reason; surface it.

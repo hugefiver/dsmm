@@ -44,13 +44,13 @@ SOFTWARE.
 ## 2. obra/superpowers Skills (MIT)
 
 Applies to local adaptations under:
-- `skills/brainstorming/` (v7.0.1 baseline)
-- `skills/writing-plans/` (v7.0.1 baseline)
-- `skills/subagent-driven-development/` (v7.0.1 baseline)
-- `skills/requesting-code-review/` (v7.0.1 baseline)
+- `skills/brainstorming/` (v7.1.0 baseline)
+- `skills/writing-plans/` (v7.1.0 baseline)
+- `skills/subagent-driven-development/` (v7.1.0 baseline)
+- `skills/requesting-code-review/` (v7.1.0 baseline)
 - `skills/receiving-code-review/` (v6.2.0 baseline)
 - `skills/dispatching-parallel-agents/` (v6.2.0 baseline)
-- `skills/using-git-worktrees/` (v6.1.1+ baseline)
+- `skills/using-git-worktrees/` (v7.1.0 baseline)
 
 Source: https://github.com/obra/superpowers
 
@@ -84,7 +84,7 @@ SOFTWARE.
 
 Applies to `skills/ast-grep/`.
 
-- Source: https://github.com/code-yeongyu/ast-grep-skill @ `3148c69` (fallback binary pin synced to `ast-grep` `0.45.0`)
+- Source: https://github.com/code-yeongyu/ast-grep-skill @ `3148c69`, synced with OMO `573e7885f6` (per-user cache bin dir, `sys.dont_write_bytecode = True`, and CLI/pattern doc fixes; fallback binary pin retained at `ast-grep` `0.45.0`)
 
 ```text
 MIT License
@@ -146,11 +146,11 @@ SOFTWARE.
 
 Applies to `skills/coding-agent-sessions/`.
 
-- Source: `code-yeongyu/oh-my-openagent`, `packages/shared-skills/skills/coding-agent-sessions/`, at revision `f2872273d6866026a2262315e54dbf21760154d3`
+- Source: `code-yeongyu/oh-my-openagent`, `packages/shared-skills/skills/coding-agent-sessions/`, at revision `f2872273d6866026a2262315e54dbf21760154d3`, with selective backports through `573e7885f6`
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
-- Local modifications: development-only upstream files (`pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) are omitted; runtime skill files are preserved verbatim.
-- `skills/frontend/references/perfection/state-and-flow.md` and state/flow visual-QA additions in `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, and `317fd11bb2` rather than verbatim upstream copies.
+- Local modifications: retains the Python 3.11+ standard-library implementation (omitting upstream development-only files `pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) and adapts it with DSH resource/authority boundaries, `~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples.
+- `skills/frontend/references/perfection/state-and-flow.md`, state/flow and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{clone-from-url,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and `573e7885f6` rather than verbatim upstream copies.
 
 ```text
 # License

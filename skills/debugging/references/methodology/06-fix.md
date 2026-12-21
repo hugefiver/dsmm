@@ -32,6 +32,7 @@ Examples of a valid toggle proof:
 | Async task is not awaited | Add `await` → bug goes away. Remove `await` → bug comes back. |
 | Third-party SDK uses hardcoded URL | Monkey-patch SDK to use env URL → bug goes away. Unpatch → bug comes back. |
 | Race condition on shared state | Add a mutex → bug goes away under load. Remove mutex → bug comes back under load. |
+| Concurrency or ordering race | Force the colliding interleaving (barrier, held response, or explicit gate) → bug reproduces deterministically; apply the guard → same interleaving passes; revert the guard → fails again. |
 
 If you can't construct a toggle proof, you haven't confirmed the cause. Run one more round.
 
@@ -60,6 +61,7 @@ Capture a case that fails *specifically because of this bug*. Where the reposito
 - **For a test, its name reads like a bug report.** `test_refinement_turn_returns_empty_content_when_anthropic_returns_401` is good. `test_bug_fix` is not.
 - **Failure output clearly shows what the bug looks like.** If someone reads only the failure output, they understand what's broken.
 - **Minimum infrastructure.** Don't spin up the whole server if a smaller reproducible run captures the mechanism.
+- **Deterministic interleaving for concurrency/async bugs.** When the bug depends on ordering or concurrent execution, write a failing-first test that forces the colliding interleaving explicitly (for example via a barrier, deferred promise, or held response) rather than relying on `sleep` timing or a sequential happy path.
 
 Run the test or scenario. Confirm it fails before the fix. Capture the failure output in conversation or task-owned temporary evidence:
 

@@ -51,6 +51,7 @@ Choose and revise the path based on actual uncertainty, coordination, and risk. 
 - **Direct/bounded:** The goal, affected flow, constraints, and acceptance are materially clear. Read enough local context to match patterns, state any consequential assumption, and proceed without a separate design approval.
 - **Spike:** Feasibility or missing facts determine the path. Use the cheapest valid investigation and return a recommendation; exploratory code is throwaway unless the user authorizes implementation.
 - **Architectural:** Boundaries, interfaces, dependencies, or consequential trade-offs remain unresolved. Explore enough to make those decisions explicit, then present the useful design or choices before implementation when user input is materially required.
+- **Small change / single-file utility fast path:** When a small, low-risk change can be shown in full inside one message without a design document or implementation plan, present the concrete change directly for confirmation. For a clear standalone single-file script or utility with obvious defaults, implement using those defaults and state the default choices rather than running multi-turn Q&A.
 
 Do not default upward merely because work is multi-file, creative, or unfamiliar. Do not default downward when concrete security, data-loss, compatibility, protocol/API, migration, release, or irreversible-operation risks require additional care.
 
@@ -68,7 +69,7 @@ Inspect only enough project context to resolve material questions:
 - plausible failure, rollback, compatibility, security, data, and operational risks;
 - independent work that can form separate waves.
 
-Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Ask the smallest useful question in the clearest form; state what its answer would change or why the unresolved point matters. There is no required question count, option count, or multiple-choice format. If the supplied and inspected context resolves every material question, proceed without manufacturing one.
+Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Skip obvious questions whose answers are implied by context: state your current understanding so the user can correct it if needed. When material questions remain during an autonomously triggered design pass, present those questions alongside a proposed design rather than holding the proposal for another round. Ask the smallest useful question in the clearest form; state what its answer would change or why the unresolved point matters. There is no required question count, option count, or multiple-choice format. If the supplied and inspected context resolves every material question, proceed without manufacturing one.
 
 ## Explore Approaches When They Matter
 
@@ -76,7 +77,7 @@ Present alternatives only when there is a real decision with meaningful trade-of
 
 Start with what the user needs to accomplish in normal use. Choose a familiar design that delivers that outcome. Where the business contract tolerates temporary inconsistency, allow independent operations to proceed and reconcile their results instead of serializing the whole workflow. Match safeguards to the system's actual exposure and the consequences of failure; reserve high-assurance designs for an explicit requirement or a credible risk that ordinary controls do not cover.
 
-Do not assume an internal, external, or database state change without evidence of what can change it. Design database work as short transactions, with slow computation and external waits outside locks. Carry a confirmed business decision through to writeback without a precautionary reread or database-wide integrity check.
+Base the design on established facts about internal, external, and database state. Don't design around an unsupported state change. For write-back, reuse confirmed business state instead of re-reading the database or running a heavy content-integrity scan. Design short transactions that never hold database, table, or row locks during slow processing or external waits. Use the narrowest atomic operation that satisfies a real external constraint or concurrent-write contract.
 
 ## Outcome-Oriented Design
 

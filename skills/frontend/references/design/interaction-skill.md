@@ -36,6 +36,7 @@ Before implementation, write the relevant rows for each affected component. Omit
 - Prefer compositor-friendly `transform` and `opacity`; do not animate layout properties when an equivalent composited transition exists.
 - Spatial interactions may use interruptible spring motion only when the existing stack supports it. Reversal or repeated input must retarget from the current visual state rather than queue stale animations.
 - Reserve persistent slots for labels, icons, and loading indicators. Size the control for its longest supported label, and swap or overlay content within those slots so loading, success, or icon changes don't alter width, height, or padding or move a neighbouring target. Keep the accessible name and status meaningful when visual text is hidden.
+- **Hover/focus layout stability:** Never change `padding`, `margin`, `border-width`, `font-weight`, `font-size`, or `letter-spacing` on `:hover` or `:focus`. When hover or focus introduces a visible border, reserve the resting border width with `border-color: transparent` and vary only color, `box-shadow`, `outline`, or composited `transform`/`opacity`.
 - Preserve layout stability, readable focus indicators, semantic state, and input modality parity.
 - `prefers-reduced-motion` removes non-essential motion and shortens essential continuity while preserving every state and outcome.
 
@@ -60,7 +61,7 @@ Drive the actual browser surface rather than inferring behavior from code.
 2. Repeat activation, open/close, and focus flow using only the keyboard; verify visible focus and focus return.
 3. Repeat under reduced motion and verify information/state parity.
 4. Interrupt and reverse spatial transitions to prove they do not queue, jump, trap focus, or ignore input.
-5. Check representative mobile, tablet, and desktop breakpoints required by the parent frontend rules.
+5. Exercise scroll, sticky, and nested-scroll surfaces with real `wheel` and pointer input (not only `window.scrollTo`), and check representative breakpoints (375 / 768 / 1280px, plus wide desktop 1920 / 2560px where layout can stretch) alongside varying viewport heights, content lengths, and input states.
 6. Capture the available trace and screenshots for normal and reduced-motion states. If the harness cannot capture one evidence type, report exactly which evidence is absent rather than claiming it exists.
 
 Completion requires the relevant matrix rows, package/stack evidence, real-browser normal and reduced-motion results, keyboard and pointer coverage, and captured trace/screenshot paths. No network catalog, vendor package, or unavailable command is required.
