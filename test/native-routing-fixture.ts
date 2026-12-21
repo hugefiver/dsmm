@@ -164,6 +164,7 @@ async function copyCompiledCore(dir: string): Promise<typeof import("../lib/inde
 
 export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, options: { headless?: boolean; spawn?: boolean; profileDir?: string; home?: string; nativePresets?: boolean; isolatedPrompt?: boolean; persistence?: boolean | "sqlite";
   withoutSubagents?: boolean;
+  withoutUserQuestions?: boolean;
   withoutSkills?: boolean;
   harnessIdentity?: string;
   persistenceRoot?: string;
@@ -413,6 +414,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
         ["tokenMeter", "dsh-token-meter", "dsh-compaction-tool-result-pruner"],
         ["userQuestions", "dsh-user-questions", "dsh-tool-ask-user"]
       ]) {
+        if (service === "userQuestions" && options.withoutUserQuestions) continue;
         if (ctx.get(service) !== undefined) continue;
         const module = await nativeFixturePlugin(`@deepseek-ai/${plugin}`, `@deepseek-ai/${peer}`);
         await ctx.plugin(module.default, {}).await();

@@ -98,9 +98,7 @@ export function registerRolePresets(ctx: DshContext, getSettings: () => DsmmSett
       ?? (readyCtx as DshContext & { agentPresets?: NativePresetRegistry }).agentPresets;
     if (registry === undefined) throw new Error("dsmm requires the native DSH agentPresets registry");
     const settings = getSettings();
-    // Only the dispatcher is a user-selectable composition. Delegation targets
-    // share their parent's standing composition and carry their role entirely
-    // through the admitted invocation and per-Agent registrations.
+    const hasUserQuestions = readyCtx.get?.("userQuestions") !== undefined;
     // Only the dispatcher is a user-selectable composition. Delegation targets
     // share their parent's standing composition and carry their role entirely
     // through the admitted invocation and per-Agent registrations.
@@ -116,6 +114,7 @@ export function registerRolePresets(ctx: DshContext, getSettings: () => DsmmSett
           // Profiles do not replace standing native compositions. Child routes
           // are admitted by the role provider from the parent's fixed snapshot.
           plugins: rolePluginRows(role, enabledSkillNames(settings), DSMM_ROLE_IDS.filter((id) => settings.modules.deepwork.enabled && settings.roles[id]), settings.roleRouting, [])
+            .filter(row => hasUserQuestions || row.name !== "@deepseek-ai/dsh-tool-ask-user")
         }));
       }
 

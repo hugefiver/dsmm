@@ -67,6 +67,24 @@ test("native DSH registration exposes only selectable compositions while delegat
   } finally { await f.dispose(); }
 });
 
+test("dispatcher roots retain all other tools when the Host omits userQuestions", async () => {
+  const inventories: string[][] = [];
+  for (const withoutUserQuestions of [false, true]) {
+    const f = await nativeRoutingFixture({}, { withoutUserQuestions });
+    try {
+      assert.equal(f.ctx.get("userQuestions") === undefined, withoutUserQuestions);
+      const preset = await f.ctx.agentPresets.resolve("dsmm-orchestrator");
+      assert.equal(preset.broken, undefined);
+      const root = await f.create({ agentPreset: preset.id });
+      assert.equal(f.ctx.agentPresets.composedPreset(root.ctx), preset.id);
+      const names = root.ctx.tools.getAll(root).map(tool => tool.name);
+      assert.equal(names.includes("ask_user_question"), !withoutUserQuestions);
+      inventories.push(names.filter(name => name !== "ask_user_question").sort());
+    } finally { await f.dispose(); }
+  }
+  assert.deepEqual(inventories[1], inventories[0]);
+});
+
 test("read-only restriction follows native blank preset switches without sticking to a write role", async () => {
   const events = new Map<string, (...args: any[]) => unknown>();
   let installer: ((ctx: DshContext) => unknown) | undefined;
