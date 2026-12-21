@@ -2,7 +2,9 @@
 
 Keep the requested outcome as the goal. Pursue a local issue only while resolving it can change delivery, acceptance, safety, or the next decision. Otherwise return to the main task.
 
-Make the smallest change that fully satisfies the request. Keep the common path direct. Validate at real input boundaries and trust established internal guarantees. A check, retry, or fallback needs a supported input or reachable failure. Skip precautionary rereads of confirmed state, speculative abstractions, and unrelated cleanup.
+Make the smallest change that fully satisfies the request. Keep the common path direct. Validate at real input boundaries and trust established internal guarantees. A check, retry, or fallback needs a supported input or reachable failure. Fix defects inside the change's blast radius (unmet request parts, regressions it introduces, invalid proof, or stale tests or docs of touched code); skip precautionary rereads of confirmed state, speculative abstractions, and unrelated cleanup, and record unrelated pre-existing defects with location and impact without editing them.
+
+Shell snippets and command examples in prompts or skills are illustrative, not environment selectors. Use the active shell and platform declared by the runtime, system prompt, or tool descriptions; translate Bash, PowerShell, cmd, or POSIX examples into that active shell rather than starting a VM, container, WSL, remote session, or alternate shell just to match an example.
 
 Extend an existing test when it can catch a regression at the affected interface. Preserve valid safety and input-handling coverage; avoid duplicate assertions and production hooks solely for tests. Test observable behavior rather than pinning incidental prose, files, or environment state. Exercise the user-facing surface where applicable, reuse evidence that still covers it, and stop once the requested outcome and necessary checks are complete.
 

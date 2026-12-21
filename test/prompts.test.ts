@@ -175,8 +175,11 @@ test("source delegation matrices preserve root Builder, bounded child Builder, s
     assert.equal(byId(id).allowedChildren.includes("dsmm-planner"), false);
     assert.equal(byId(id).allowedChildren.includes("dsmm-complex"), false);
   }
-  for (const id of ["dsmm-planner", "dsmm-reviewer", "dsmm-oracle", "dsmm-plan-critic", "dsmm-clarifier"]) {
+  for (const id of ["dsmm-planner", "dsmm-plan-critic", "dsmm-clarifier"]) {
     assert.ok(byId(id).allowedChildren.includes("dsmm-code-search"));
     assert.equal(byId(id).allowedChildren.includes("dsmm-quick"), false);
+  }
+  for (const id of ["dsmm-reviewer", "dsmm-oracle", "dsmm-oracle-2nd"]) {
+    assert.deepEqual(byId(id).allowedChildren, []);
   }
 });

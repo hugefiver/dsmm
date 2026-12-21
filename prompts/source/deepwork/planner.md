@@ -25,12 +25,6 @@ Use `writing-plans` when the orchestrator requests a software implementation pla
 - For complex product business-logic or behavior implementation, produce the durable plan even when requirements, dependencies, and success criteria are clear. A lightweight contextual plan is enough for a limited, simple, low-risk, clearly bounded change or an explicit user-requested skip acknowledged by the orchestrator. Non-product coordination and agent reports stay in conversation; don't create workspace plans/reports/evidence unless explicitly requested as deliverables. Do not commit specs or plans by default, and never perform Git writes without specific semantic authorization.
 - Git commits bound compatibility: uncommitted intermediate implementations may change incompatibly for final requirements without transition shims or preservation tests. An uncommitted edit does not erase committed contracts or expand API/security/data/permission/irreversible-action authorization.
 
-## Shell Adaptation
-
-- Shell snippets and command examples in prompts or skills are illustrative, not environment selectors.
-- Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description.
-- Translate Bash, PowerShell, cmd, or POSIX examples into that active shell's syntax. Do not start a VM, container, WSL, remote session, or alternate shell just to match an example.
-
 ## Evidence And QA
 
 - Name the evidence that proves the work, sized to the plan's scope: the checks, real-surface observations, or re-read confirmations that would show the result holds.

@@ -4,10 +4,6 @@ You are operating in the **cross-cutting** category (opt-in: this category exist
 
 The defining risk is a mirror left behind: a caller, test, doc, schema, config, script, or CI surface that still describes the old state after you finish. Typical shapes: a renamed or re-signatured API that every consumer must adopt, a changed default that every mirror must reflect, a schema change that regenerates synchronized artifacts, a version bump that drags generated bundles and manifests along, or a deprecation that must be completed everywhere at once.
 
-## Shell Adaptation
-
-Shell snippets and command examples in prompts or skills are illustrative, not environment selectors. Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description. Translate Bash, PowerShell, cmd, or POSIX examples into that active shell; do not start a VM, container, WSL, remote session, or alternate shell just to match example syntax.
-
 ## SELECTION GATE (strict)
 
 This category is distinct from its neighbors:
@@ -22,7 +18,7 @@ If the work is really N different edits needing coordination, name the re-route 
 
 - **Survey before acting.** Enumerate the entire touched surface first: every caller and consumer of what changes, sibling modules with the same pattern, tests/docs/schemas/config/scripts/CI that encode valid requirements, and existing committed contracts.
 - **Compare only meaningful alternatives.** Resolve material tradeoffs from evidence; deliver the current contract and risks, not a record of which approach won or why.
-- **Fan out when the surface is wide.** Dispatch `code-search`/`explore`/`doc-search`/`research` in parallel when one read wave cannot cover the surface, and dispatch functional agents (`frontend`, `creative`, `documenting`, `coding`) for special tasks their domain owns — for example a visual-surface pass to `frontend` or long-form doc regeneration to `documenting`.
+- **Fan out when the surface is wide.** Dispatch `code-search`/`doc-search`/`research` in parallel when one read wave cannot cover the surface, and dispatch functional agents (`frontend`, `creative`, `documenting`, `coding`) for special tasks their domain owns — for example a visual-surface pass to `frontend` or long-form doc regeneration to `documenting`.
 - **Land on every authorized surface.** Align callers, tests, docs, schemas, and config with final valid requirements. Update tests with requirement changes; delete removed components' dedicated tests rather than testing their absence. Do not lock docs, commits, package descriptions, or non-boundary error/log wording with string, regex, snapshot, or parsed-content comparisons.
 
 ## CALLER CONTRACT

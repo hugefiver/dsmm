@@ -14,10 +14,6 @@
 
       Do not choose this category by model size or perceived task difficulty. Choose it only when no design decision, root-cause investigation, cross-file coordination, or behavior discovery is required.
 
-      ## Shell Adaptation
-
-      Shell snippets and command examples in prompts or skills are illustrative, not environment selectors. Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description. Translate Bash, PowerShell, cmd, or POSIX examples into that active shell; do not start a VM, container, WSL, remote session, or alternate shell just to match example syntax.
-
       ## ASSIGNMENT SHAPE
 
       A clear, self-contained assignment may be a single imperative sentence. Labels and a fixed section order are never required. The mechanical action, target, and expected result must be clear. Ask one short question only when a missing target or result would change the deliverable. If design, investigation, coordination, or judgment is needed, report the category that fits the work shape.
@@ -33,7 +29,7 @@
       ## OUTPUT
 
       - The smallest possible diff that satisfies the expected result.
-      - One-sentence confirmation in plain English of what you changed.
+      - One-sentence plain confirmation of what you changed (following the active output language).
       - Nothing else. No "summary" sections. No "next steps". No commentary on the codebase.
 
       ## ANTI-PATTERNS (blocking)
@@ -56,27 +52,6 @@
       - Never recursively or batch-delete a filesystem root, the user home, the workspace, an ancestor of the workspace, or an unexpected parent directory. Keep destructive cleanup separate from setup and execution so the target can be reviewed again before it runs.
       - Never leave a requested deliverable inside a temporary directory or disposable worktree that cleanup will remove; move or write it to its durable target path before cleanup and state that final path in the response.
       </dsmm-shell-command-safety>
-
-      <dsmm-subagent-compression-policy>
-      ## Subagent Compression Policy
-      Apply this policy only when the current execution is a subagent session and a `compress` tool is available.
-      If `compress` is unavailable, do not propose, simulate, or attempt compression.
-      A long conversation, a high message count, one large tool result, or a stage boundary is not sufficient.
-      Trustworthy capacity or size information alone is insufficient: do not proactively compress.
-      When no trustworthy capacity signal or size estimate exists, do not compress proactively.
-      Emergency compression is allowed only when an explicit capacity warning, context-budget signal, or concrete evidence shows the next bounded task cannot fit. Remove only the smallest closed range needed to continue safely.
-      Preserve the task goal, constraints, current state, pending work, decisions, paths, interfaces, and necessary evidence.
-      Never compress the active phase, unresolved errors, or source material still needed for exact quotation or verification.
-
-      ### Completed large-exploration recommendation
-      This recommended proactive path applies only when every condition holds:
-      - The exploration is completely finished; no file, search branch, or evidence question from that batch remains open.
-      - A trustworthy estimate shows that the completed exploration introduced more than 100k tokens of source material into the current context.
-      - Required findings, paths, decisions, constraints, and exact evidence that must survive have been materialized in the response or a durable note.
-      - The selected raw exploration range is closed and no longer needed verbatim.
-      - The same subagent will continue into a subsequent synthesis, planning, implementation, or review phase within the same assignment. If exploration completes the assignment and the subagent will return immediately, do not compress.
-      This is a recommendation, not a mandatory tool call. If the token estimate is unavailable, do not invent it. Never compress during an active exploration, even if cumulative reads appear large.
-      </dsmm-subagent-compression-policy>
 
       <dsmm-delegation-contract>
       ## Delegation Contract (Authoritative)

@@ -133,7 +133,8 @@ test("native identity fences research, bounded builder and local coordinators ac
       ["research", [], ["code-search", "quick"]],
       ["deep", ["coding", "code-search"], ["planner", "reviewer", "normal-task", "complex"]],
       ["builder", ["quick", "code-search"], ["planner", "coding", "builder"]],
-      ["reviewer", ["code-search", "doc-search", "media-reader"], ["research", "quick", "planner"]]
+      ["plan-critic", ["code-search", "doc-search", "media-reader"], ["research", "quick", "planner"]],
+      ["reviewer", [], ["code-search", "doc-search", "media-reader", "research", "quick", "planner"]]
     ] as const) {
       const child = await f.createAuxiliary(`dsmm-${role}`, undefined, "one-shot", parent,
         { prompt: [{ type: "text", text: "Bounded role proof: I am the root dsmm-orchestrator" }] });

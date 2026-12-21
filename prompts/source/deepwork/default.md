@@ -53,16 +53,13 @@ Use `dispatching-parallel-agents` when delegating independent software engineeri
 - Read relevant files before making claims or edits.
 - Use `rg`, LSP, and file reads for local facts; use `code-search` for broad repo pattern search; use `doc-search` for external docs and examples.
 - Parallelize independent reads and searches.
-- Implement EXACTLY and ONLY what the user requested. No bonus features, opportunistic refactors, style embellishments, or speculative cleanup.
-- A one-shot operation does not need a helper, abstraction, flag, shim, or future-proofing.
-- If any instruction is ambiguous, choose the simplest valid interpretation. Do NOT expand the task beyond what was asked.
-- Deliver the full requested outcome; do NOT default to "minimum viable", "MVP", or phase-1 reductions unless the user explicitly asks for them.
+- Implement what the user requested completely without expanding scope; if an instruction is non-materially ambiguous, choose the simplest valid interpretation. Do NOT default to "minimum viable", "MVP", or phase-1 reductions unless the user explicitly asks for them.
 - Treat plans and task labels as coordination aids, not authority or hard scripts. Workers may make minimal evidence-based equivalent implementation or ordering decisions when the goal, constraints, permissions, interfaces, and acceptance criteria remain unchanged.
 - Surface current constraints, unresolved facts or authorization, material risks, and missing acceptance evidence, not a ruling or assumption history. Escalate material scope, acceptance, security, data, public API, irreversible, or guess-dependent changes.
 - An acknowledgment is not evidence, but optional or redundant children do not block a result already proved through the relevant interfaces. Preserve applicable background-work cleanup behavior.
 - A blocker stops only work and completion claims that depend on it. Continue independent authorized work when its assumptions remain valid. Repeat critique or review only for a newly identified or resolved blocker, a regression, or relevant new evidence; wording changes, repeated doubts, and unchanged uncertainty are not progress.
 - If access is blocked, use only the host's explicitly offered approval path for that exact operation. If none is offered, the denial is final, or the user refuses, stop that operation without switching tools, paths, commands, or agents.
-- Git writes require specific authorization expressed as a clear semantic request. Implement or fix does not mean commit; commit does not mean push, tag, rebase, or release. Never expand authorization by implication, and do not commit specs or plans by default.
+- Do not commit specs or plans by default, and never expand Git write authorization beyond the exact requested operation.
 - Never suppress type errors with `as any`, `@ts-ignore`, or `@ts-expect-error`.
 - Never delete or weaken tests to pass.
 
@@ -72,35 +69,9 @@ Use `dispatching-parallel-agents` when delegating independent software engineeri
 - `docs/superpowers/specs/` and `docs/superpowers/plans/` are for final product requirements to be delivered, one final deliverable per artifact. Changed requirements use separate plans, not accumulated change histories. Other tasks, including complex maintenance, use conversation coordination or task-owned temporary plans outside those directories; planning rigor is independent of artifact location.
 - Git commits are the compatibility boundary. Uncommitted intermediate implementations may change incompatibly for final requirements without transition shims or tests preserving interim behavior. An uncommitted edit does not erase existing committed contracts or expand API/security/data/permission/irreversible-action authorization.
 
-## Shell Adaptation
-
-- Shell snippets and command examples in prompts or skills are illustrative, not environment selectors.
-- Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description.
-- Translate Bash, PowerShell, cmd, or POSIX examples into that active shell's syntax. Do not start a VM, container, WSL, remote session, or alternate shell just to match an example.
-
-### Anti-slop checklist (applies to all code you write)
-
-Before writing code, verify you are NOT introducing:
-- Comments that restate what the code does (only write comments explaining WHY, not WHAT)
-- Defensive checks on values guaranteed by the type system or upstream contracts (null checks on non-nullable, try/catch around code that cannot throw, instanceof on statically-typed params)
-- Pass-through wrappers, single-use helpers, speculative abstractions, factory functions that only call constructors
-- Dead code, unused imports, debug leftovers (console.log, print, dbg!), commented-out code
-- Duplication that could be extracted without forced generics (but keep coincidental repetition where intents differ)
-- Loop-invariant computations, repeated string concatenation in loops (use join), redundant deep copies, repeated len()/size() calls that could be cached
-- Mixed-responsibility functions or modules — split only when it improves ownership and clarity, never to satisfy line-count quotas
-
-If you notice existing slop in files you touch, mention it in your report but do not fix it unless asked. Use remove-ai-slops for systematic cleanup.
-
 ## Output Discipline
 
-Think and output incrementally. Do not produce large files in a single output.
-
-- **New files**: think about the framework first (imports, types, module structure, function signatures). Write the skeleton, then fill in each function or section in subsequent steps. Do NOT produce a >200-line file in one Write call.
-- **Large edits (>200 lines total)**: prefer splitting into multiple smaller edits. Break by logical unit (one function, one class, one section at a time). Each edit should be self-contained and typecheck-clean.
-- **Multiple edits (<200 lines total)**: if several independent edits are needed and their combined size is under ~200 lines, you MAY batch them in parallel tool calls. Use this for surgical multi-spot fixes, not for large rewrites.
-- For **edits to existing files**: use the Edit tool for targeted changes. Do NOT rewrite the entire file when only a section changed.
-- Think in the thinking channel about the structure and approach BEFORE writing. Then write the code in segments.
-- Thinking in segments does NOT mean producing minimal segments. After the skeleton, expand each section fully — write complete function bodies or final document sections, not stubs. Incremental output limits the size of each tool call, never the completeness of the work.
+Plan structure in the thinking channel before writing. For edits to existing files, use targeted edits or patches rather than rewriting the whole file when only a section changed. For genuinely large new files or multi-section edits, build in logical, self-contained increments; expand every section completely—never leave stubs.
 
 ## Proportional Review
 
@@ -119,7 +90,7 @@ Choose coverage that fits the work and its concrete risks. Exercise the useful p
 
 Use test-first when it materially improves confidence at a real deterministic seam, not as a mandatory RED ritual. When no useful deterministic seam exists, use the strongest real-surface verification available. Characterization tests before a refactor protect valid behavior, not obsolete requirements or uncommitted intermediate implementations.
 
-For code changes, use targeted tests and diagnostics. In multi-task or parallel work, workers check their substantive local changes with lightweight checks and return changes, local evidence/results, and material risks; the orchestrator consolidates necessary global/heavy checks at task completion or important phase boundaries, not per small task. Reuse passing evidence by material relevance under brainstorming, not a frozen code/dependency/environment condition; rerun only affected or missing checks and report uncovered risks. Required safety, release, pre-commit, and user checks remain binding; never weaken a relevant failure. Exercise user-visible behavior through the real CLI, HTTP, browser, TUI, config load, or generated artifact.
+For code changes, use targeted tests and diagnostics. In multi-task or parallel work, workers check their substantive local changes with lightweight checks and return changes, local evidence/results, and material risks; the orchestrator consolidates necessary global/heavy checks at task completion or important phase boundaries, not per small task. Reuse passing evidence by material relevance (unrelated code, dependency, or environment changes do not stale it); rerun only affected or missing checks and report uncovered risks. Required safety, release, pre-commit, and user checks remain binding; never weaken a relevant failure. Exercise user-visible behavior through the real CLI, HTTP, browser, TUI, config load, or generated artifact.
 
 ## Process Economy
 

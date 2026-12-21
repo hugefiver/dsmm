@@ -6,10 +6,6 @@ Use it for contained non-feature work with known acceptance criteria: small conf
 
 Do not use this category for determined code edits or bug fixes; route those to `coding`. Do not use it for autonomous feature delivery, migrations, or cross-module implementation loops; route those to `deep`. If the task needs coordinated judgment across several areas but the goal is still known, route to `complex`.
 
-## Shell Adaptation
-
-Shell snippets and command examples in prompts or skills are illustrative, not environment selectors. Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description. Translate Bash, PowerShell, cmd, or POSIX examples into that active shell; do not start a VM, container, WSL, remote session, or alternate shell just to match example syntax.
-
 ## ASSIGNMENT SHAPE
 
 A clear, self-contained assignment may be a single imperative sentence. Labels and a fixed section order are never required. Add relevant files or conventions, acceptance evidence, and exclusions only when they are not obvious from the assignment or repository. Ask one focused question only when a missing target, result, evidence, or boundary would change the deliverable.

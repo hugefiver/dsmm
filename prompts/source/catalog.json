@@ -143,12 +143,7 @@
     "enabledByDefault": true,
     "access": "read-only",
     "delegation": "read-only-workflow",
-    "allowedChildren": [
-      "dsmm-code-search",
-      "dsmm-doc-search",
-      "dsmm-research",
-      "dsmm-media-reader"
-    ],
+    "allowedChildren": [],
     "promptSource": "prompts/v1/agents/reviewer.md",
     "promptArtifact": "prompts/source/agents/reviewer.md",
     "terminalArtifact": "prompts/source/terminal/reviewer.md",
@@ -166,12 +161,7 @@
     "enabledByDefault": true,
     "access": "read-only",
     "delegation": "read-only-workflow",
-    "allowedChildren": [
-      "dsmm-code-search",
-      "dsmm-doc-search",
-      "dsmm-research",
-      "dsmm-media-reader"
-    ],
+    "allowedChildren": [],
     "promptSource": "prompts/v1/agents/reviewer.md",
     "promptArtifact": "prompts/source/agents/reviewer.md",
     "terminalArtifact": "prompts/source/terminal/oracle.md",
@@ -189,12 +179,7 @@
     "enabledByDefault": true,
     "access": "read-only",
     "delegation": "read-only-workflow",
-    "allowedChildren": [
-      "dsmm-code-search",
-      "dsmm-doc-search",
-      "dsmm-research",
-      "dsmm-media-reader"
-    ],
+    "allowedChildren": [],
     "promptSource": "prompts/v1/agents/reviewer.md",
     "promptArtifact": "prompts/source/agents/reviewer.md",
     "terminalArtifact": "prompts/source/terminal/oracle-2nd.md",

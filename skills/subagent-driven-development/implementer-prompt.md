@@ -61,9 +61,11 @@ Assignment content (not a tool-call schema; send through a permitted callable na
     safeguards. Add or run deterministic tests where a plausible regression seam
     warrants them; run lightweight local checks relevant to your substantive changes.
     The controller owns integration and consolidated global/heavy checks; do not run
-    a full suite per small task. Reuse still-applicable evidence under brainstorming's
-    material-relevance rule and rerun only affected or missing checks. Required safety,
+    a full suite per small task. Reuse still-applicable passing evidence by material
+    relevance (unrelated changes do not stale it) and rerun only affected or missing checks. Required safety,
     release, pre-commit, and explicit user checks remain binding.
+    If you uncover a pre-existing or out-of-scope defect outside your assigned files,
+    report it with its file/line location and reproduction or impact instead of fixing it inline.
 
     Don't assume internal, external, or database state changed without evidence.
     Keep transactions short and never hold database, table, or row locks during

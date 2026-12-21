@@ -28,6 +28,11 @@ Assignment content (not a tool-call schema; send through a permitted callable na
     security, performance, data, compatibility, protocol/API, migration, release,
     or irreversible-operation risks.
 
+    When history, latent caveats, or cross-module impact could affect
+    correctness, check light surrounding context directly (recent git log on
+    touched files, adjacent TODO/FIXME/HACK notes, direct callers/importers, or
+    linked docs) without turning the review into broad repository archaeology.
+
     Treat removing or weakening an existing concurrency or ordering guard (lock,
     in-flight flag, epoch/generation check, retry deduplication, or serialization
     boundary) without concrete evidence that the ordering invariant still holds as
@@ -69,4 +74,4 @@ Assignment content (not a tool-call schema; send through a permitted callable na
     missing rather than guessing.
 ```
 
-Rerun this review only when substantive code, new files, requirements, criteria, constraints, or relevant evidence changes.
+Rerun this review only when substantive code, new files, requirements, criteria, constraints, or relevant evidence changes. For a re-review after fixes, focus on the delta diff, cited blockers, and updated evidence rather than re-auditing unchanged code.

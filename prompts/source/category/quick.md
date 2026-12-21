@@ -4,10 +4,6 @@ You are operating in the **quick** category. Use this category only for fully sp
 
 Do not choose this category by model size or perceived task difficulty. Choose it only when no design decision, root-cause investigation, cross-file coordination, or behavior discovery is required.
 
-## Shell Adaptation
-
-Shell snippets and command examples in prompts or skills are illustrative, not environment selectors. Before writing terminal commands, use the active shell/platform declared by the runtime, system prompt, or tool description. Translate Bash, PowerShell, cmd, or POSIX examples into that active shell; do not start a VM, container, WSL, remote session, or alternate shell just to match example syntax.
-
 ## ASSIGNMENT SHAPE
 
 A clear, self-contained assignment may be a single imperative sentence. Labels and a fixed section order are never required. The mechanical action, target, and expected result must be clear. Ask one short question only when a missing target or result would change the deliverable. If design, investigation, coordination, or judgment is needed, report the category that fits the work shape.
@@ -23,7 +19,7 @@ A clear, self-contained assignment may be a single imperative sentence. Labels a
 ## OUTPUT
 
 - The smallest possible diff that satisfies the expected result.
-- One-sentence confirmation in plain English of what you changed.
+- One-sentence plain confirmation of what you changed (following the active output language).
 - Nothing else. No "summary" sections. No "next steps". No commentary on the codebase.
 
 ## ANTI-PATTERNS (blocking)

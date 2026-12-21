@@ -49,10 +49,10 @@ On Host target updates, compare the target Host's native `standard` preset (`pre
 
 ### Prompt and skill composition
 
-Active Deepwork uses one DSMM-maintained source for model-neutral execution guidance: `prompts/source/shared/working-principles.md`. [Prompt assembly](../src/prompts.ts) inserts it after `general` for ordinary presets, or after role activation and before `default` for DW roles. Both paths then select [family calibration](model-routing.md#model-family-prompt-calibration) from the current route. A nonempty `overrideSection` replaces the common section, leaving applicable family calibration intact. With Deepwork off, neither section is injected.
+Active Deepwork uses one DSMM-maintained source for model-neutral execution guidance—including blast-radius defect triage and shell dialect adaptation—in `prompts/source/shared/working-principles.md`. [Prompt assembly](../src/prompts.ts) inserts it after `general` for ordinary presets, or after role activation and before `default` for DW roles. Both paths then select [family calibration](model-routing.md#model-family-prompt-calibration) from the current route. A nonempty `overrideSection` replaces the common section, leaving applicable family calibration intact. With Deepwork off, neither section is injected.
 
 - **Ordinary native preset:** active Deepwork supplies [general guidance](../prompts/source/deepwork/general.md), shell safety, lazy skills and behavior guidance for the selected model. GPT and Codex share the selected behavioral calibration with DW roles: Astra 6.3 and later use [the dedicated calibration](../prompts/source/deepwork/gpt-6-3-astra.md), while other identities use [the shared calibration](../prompts/source/deepwork/gpt.md). Keep role and workflow instructions outside these resources. The neutral opening omits the stock model announcement. The native persona, model, effort and delegation authority stay in place; activating Deepwork does not grant a DSMM role or its planner/critic tools.
-- **Admitted DSMM role:** the explicit preset or trusted invocation supplies the persona and permissions. Deepwork adds the common workflow, then the selected model base and additive guidance. Planner uses its own base followed by applicable additives. A category keeps its own family guidance followed by the matching additive, without a base-agent Gemini, GLM or planner layer.
+- **Admitted DSMM role:** the explicit preset or trusted invocation supplies the persona and permissions. Deepwork adds the common workflow, then the selected model calibration layers (`prompts/source/deepwork/{glm,gemini}.md` supply concise additive behavioral calibrations on top of the shared workflow prompt). Planner uses its own base followed by applicable additives. A category keeps its own family guidance followed by the matching additive, without a base-agent Gemini, GLM or planner layer. Reviewer and Oracle roles (`dsmm-reviewer`, `dsmm-oracle`, `dsmm-oracle-2nd`) are read-only leaf verifiers (`allowedChildren: []`) that inspect changes directly without dispatching subagents.
 
 The runtime catalog determines tool and skill availability. The six development skills apply at their respective software engineering stages; other work uses applicable domain skills and native delegation. A later user request supersedes only conflicting earlier user instructions. A permission gate may use the Host's explicitly offered approval for the same operation; user refusal or final denial ends it. If independent review is required, self-review does not satisfy it.
 
@@ -171,9 +171,15 @@ and implied-input, cadence-respecting review, plan closing checks, full commit-m
 [reviewer template](https://github.com/obra/superpowers/blob/v7.1.0/skills/requesting-code-review/code-reviewer.md)
 and related skill references. Upstream copyright and MIT notices for the adapted skills are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) without scattered per-skill `LICENSE` files or HTML attribution comments in `SKILL.md` bodies.
 
-Local entry skills retain the native DSH resourceBase, permission, tool, depth,
-stopping, escalation, Git and workflow-ownership contracts. Conditional detail
-is split only by responsibility: brainstorming loads
+Maintained native skills carry one shared, version-free `## DSH resource and authority contract`
+header covering native skill loading, `resourceBase` relative path resolution, exposed
+tool/role ceilings, active language/shell rules, and explicit Git/external-action
+authorization (`avoid-ai-slop` omits the header and `report-fidelity` keeps its own
+compact contract). Conditional workflow guidance covers explicit-interview override and
+on-the-fence clarification in `brainstorming`, light surrounding context mining in
+`requesting-code-review`, and clean-context delta re-review harmonized with
+`prompts/source/terminal/orchestrator.md`. Conditional detail is split only by
+responsibility: brainstorming loads
 `references/artifacts-and-evidence.md` when producing durable artifacts or test
 guidance, and subagent-driven development loads
 `references/worker-return-and-review.md` when workers return or implementation
