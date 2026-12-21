@@ -12,9 +12,10 @@ import { en } from "../src/client/locales.ts";
 import { configurationVersionState, writableSelectionVersion } from "../src/client/configuration-display.ts";
 import { createElement, isValidElement } from "react";
 import type { ReactElement } from "react";
-import type { PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
+import type { HostObservable, PropsLocale } from "@deepseek-ai/dsh-client-ui-slots";
 import type { MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ProfilesActions, ProfilesViewSnapshot } from "../src/client/controller.js";
+import type { RoleCallObservationState } from "../src/client/role-call-observations.js";
 import type { SubagentRoutingViewSnapshot } from "../src/client/subagent-routing-controller.js";
 import type { SubagentRoutingSessionProfileScope } from "../src/subagent-routing-types.js";
 import type { DsmmProfilesRemote } from "../src/profile-remote.js";
@@ -125,6 +126,7 @@ async function settle(controller: ProfilesController) {
 
 type HeaderInput = ProfilesActions & {
   sessionId?: string;
+  placement?: "input" | "header";
   readProfileView(): ProfilesViewSnapshot;
   useProfiles(selector: (value: ProfilesViewSnapshot) => ProfilesViewSnapshot): ProfilesViewSnapshot;
   useRouting?(selector: (value: SubagentRoutingViewSnapshot | null) => SubagentRoutingViewSnapshot | null): SubagentRoutingViewSnapshot | null;
@@ -132,13 +134,20 @@ type HeaderInput = ProfilesActions & {
   setRoutingEnabled?(enabled: boolean | null): Promise<void>;
   setRoutingProfile?(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void>;
   refreshRouting?(): Promise<void>;
+  useInputToolbarMounted?(selector: (value: boolean) => boolean): boolean;
+  acquireInputToolbarMount?(): () => void;
+  observeRoleCalls?(sessionId: string): HostObservable<RoleCallObservationState>;
   t: PropsLocale<"settings.dsmm-profiles">["t"];
 };
 type HeaderComponent = (props: HeaderInput) => unknown;
 function NativeProfileMenu() { throw new Error("Tree contract only; native Menu browser behavior is verified separately"); }
 function NativeProfileButton() { throw new Error("Tree contract only; native Button is not rendered in this fixture"); }
 function NativeProfileIcon() { throw new Error("Tree contract only; native SVG is not rendered in this fixture"); }
-async function nativeHeaderComponent(name: "SessionProfiles" | "ProfilesSection" | "SessionScope" = "SessionProfiles"): Promise<HeaderComponent> {
+type HeaderHookRuntime = {
+  useState<T>(initial: T | (() => T)): [T, (next: T | ((prev: T) => T)) => void];
+  useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+};
+async function nativeHeaderComponent(name: "SessionProfiles" | "ProfilesSection" | "SessionScope" = "SessionProfiles", hooks?: HeaderHookRuntime): Promise<HeaderComponent> {
   const require = createRequire(import.meta.url);
   const module = { exports: {} as { SessionProfiles: HeaderComponent; ProfilesSection: HeaderComponent; SessionScope: typeof SessionScope } };
   const sourceRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -146,12 +155,67 @@ async function nativeHeaderComponent(name: "SessionProfiles" | "ProfilesSection"
   const load = (id: string) => {
     // JSX tree contract only, not a renderer/browser substitute. All header
     // behavior runs from the compiled production module and real controller.
-    if (id === "react") return { ...require("react"), useId: () => "header-unit", useRef: () => ({ current: null }), useState: () => [false, () => {}], useEffect: () => {} };
-    if (id === "@deepseek-ai/dsh-client-ui-primitives") return { Button: NativeProfileButton, Menu: NativeProfileMenu, IconBranchOutlineRegular: NativeProfileIcon, Input() { throw new Error("Header tree must not render an editor"); } };
+    if (id === "react") return {
+      ...require("react"),
+      useId: () => "header-unit",
+      useRef: () => ({ current: null }),
+      useState: hooks ? hooks.useState : (initial: unknown) => [typeof initial === "function" ? (initial as () => unknown)() : initial, () => {}],
+      useEffect: hooks ? hooks.useEffect : () => {},
+    };
+    if (id === "@deepseek-ai/dsh-client-ui-primitives") return {
+      Button: NativeProfileButton,
+      Menu: NativeProfileMenu,
+      IconBranchOutlineRegular: NativeProfileIcon,
+      IconCheckOutlineRegular: NativeProfileIcon,
+      IconChevronDownOutlineRegular: NativeProfileIcon,
+      IconRefreshOutlineRegular: NativeProfileIcon,
+      Input() { throw new Error("Header tree must not render an editor"); },
+    };
     return require(id);
   };
   runInContext(compiled.outputFiles[0].text, createContext({ module, exports: module.exports, require: load, TextEncoder, TextDecoder }));
   return name === "SessionScope" ? props => module.exports.SessionScope({ state: props.readProfileView(), actions: props, t: props.t }) : module.exports[name];
+}
+function createStatefulHeaderHooks() {
+  const states: unknown[] = [];
+  const effects: Array<{ deps?: readonly unknown[]; cleanup?: void | (() => void) }> = [];
+  let stateIndex = 0;
+  let effectIndex = 0;
+  const pendingEffects: Array<{ index: number; effect: () => void | (() => void); deps?: readonly unknown[] }> = [];
+  const depsChanged = (prev?: readonly unknown[], next?: readonly unknown[]) =>
+    prev === undefined || next === undefined || prev.length !== next.length || prev.some((v, i) => !Object.is(v, next[i]));
+  const runtime: HeaderHookRuntime = {
+    useState<T>(initial: T | (() => T)) {
+      const slot = stateIndex++;
+      if (!(slot in states)) states[slot] = typeof initial === "function" ? (initial as () => T)() : initial;
+      return [states[slot] as T, (next: T | ((prev: T) => T)) => {
+        states[slot] = typeof next === "function" ? (next as (prev: T) => T)(states[slot] as T) : next;
+      }];
+    },
+    useEffect(effect, deps) {
+      const slot = effectIndex++;
+      const prev = effects[slot];
+      if (prev === undefined || depsChanged(prev.deps, deps)) pendingEffects.push({ index: slot, effect, deps });
+    },
+  };
+  return {
+    runtime,
+    render<T>(fn: () => T): T {
+      stateIndex = 0;
+      effectIndex = 0;
+      pendingEffects.length = 0;
+      const out = fn();
+      for (const item of pendingEffects) {
+        effects[item.index]?.cleanup?.();
+        effects[item.index] = { deps: item.deps, cleanup: item.effect() };
+      }
+      return out;
+    },
+    unmount() {
+      for (const item of effects) item?.cleanup?.();
+      effects.length = 0;
+    },
+  };
 }
 function headerTree(component: HeaderComponent, controller: ProfilesController, id = controller.store.getSnapshot().currentSessionId): unknown {
   return component({ ...controller.actions, readProfileView: controller.store.getSnapshot, sessionId: id ?? undefined, useProfiles: (select) => select(controller.store.getSnapshot()), t: translate });
@@ -395,7 +459,8 @@ test("root menu without native preparation rejects stale welcome actions and app
     const welcome = headerMenu(headerTree(component, f.controller));
     const entries = welcome.props.items;
     assert.ok(entries.some(entry => "type" in entry && entry.type === "label" && entry.id === "@status" && entry.text.length > 0));
-    assert.ok(entries.filter(entry => !("type" in entry)).every(entry => "disabled" in entry && entry.disabled));
+    const leafItems = flattenMenuEntries(entries).filter(entry => !("type" in entry) && !("submenu" in entry && entry.submenu !== undefined) && entry.id !== "@status-refresh");
+    assert.ok(leafItems.length > 0 && leafItems.every(entry => "disabled" in entry && entry.disabled));
     assert.equal(f.controller.store.getSnapshot().currentSessionId, null);
 
     await f.controller.open("p");
@@ -408,7 +473,7 @@ test("root menu without native preparation rejects stale welcome actions and app
     headerMenu(blank).props.onSelect("p"); await settle(f.controller);
     assert.deepEqual(f.selections, [{ sessionId: "header-root", id: "p", expectedRevision: revision, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "epoch-1" }]);
     const applied = headerTree(component, f.controller);
-    assert.equal(headerMenu(applied).props.selectedId, "p");
+    assert.equal(selectedProfileId(applied), "p");
     assert.equal(f.controller.store.getSnapshot().sessionChoice, "p");
     assert.equal(f.controller.store.getSnapshot().session!.admissionEpoch, "epoch-2");
     assert.equal(menuRowDisabled(applied, ""), false);
@@ -416,7 +481,7 @@ test("root menu without native preparation rejects stale welcome actions and app
     headerMenu(applied).props.onSelect(""); await settle(f.controller);
     assert.equal(f.selections.length, 2);
     assert.deepEqual(f.selections[1], { sessionId: "header-root", id: null, expectedSelectionRevision: otherRevision, expectedAdmissionEpoch: "epoch-2" });
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "");
     const state = f.controller.store.getSnapshot();
     assert.equal(state.sessionChoice, null);
     assert.equal(state.snapshot!.selectedId, null);
@@ -452,10 +517,41 @@ test("sessionless header keeps a Profile choice until the user explicitly choose
 
 function headerMenu(tree: unknown) {
   const menu = elements(tree).find((element) => element.type === NativeProfileMenu); assert.ok(menu);
-  return menu as ReactElement<{ selectedId: string; selectedIds?: readonly string[]; items: MenuEntry[]; footer: { id: string; disabled?: boolean }[]; onSelect(id: string): void; onClose(): void }>;
+  return menu as ReactElement<{ side?: string; submenuBackLabel?: string; items: MenuEntry[]; footer: { id: string; disabled?: boolean }[]; onSelect(id: string): void; onClose(): void }>;
+}
+function flattenMenuEntries(entries: readonly MenuEntry[]): MenuEntry[] {
+  const out: MenuEntry[] = [];
+  for (const entry of entries) {
+    out.push(entry);
+    if (!("type" in entry) && entry.submenu !== undefined) out.push(...flattenMenuEntries(entry.submenu));
+  }
+  return out;
+}
+function submenuEntries(tree: unknown, submenuId: string): readonly MenuEntry[] {
+  const entry = headerMenu(tree).props.items.find(row => !("type" in row) && row.id === submenuId);
+  assert.ok(entry && !("type" in entry) && entry.submenu !== undefined, `missing submenu ${submenuId}`);
+  return entry.submenu;
+}
+function findMenuEntry(tree: unknown, id: string): MenuEntry | undefined {
+  return flattenMenuEntries(headerMenu(tree).props.items).find(entry => entry.id === id);
+}
+function selectedSubmenuItemIds(entries: readonly MenuEntry[]): string[] {
+  const ids: string[] = [];
+  for (const entry of entries) {
+    if ("type" in entry || entry.submenu !== undefined) continue;
+    if (elements(entry.label).some(node => node.props["data-dsmm-selected"] === "true")) ids.push(entry.id);
+  }
+  return ids;
+}
+function selectedProfileId(tree: unknown): string | undefined {
+  const ids = selectedSubmenuItemIds(submenuEntries(tree, "@submenu-profiles"));
+  return ids[0];
+}
+function selectedRoutingIds(tree: unknown): string[] {
+  return selectedSubmenuItemIds(submenuEntries(tree, "@submenu-routing"));
 }
 function menuRowDisabled(tree: unknown, id = "p"): boolean {
-  const entry = headerMenu(tree).props.items.find((entry) => entry.id === id && !("type" in entry)); assert.ok(entry);
+  const entry = flattenMenuEntries(headerMenu(tree).props.items).find((entry) => entry.id === id && !("type" in entry) && entry.submenu === undefined); assert.ok(entry);
   return "disabled" in entry && entry.disabled === true;
 }
 function menuFeedback(tree: unknown): string {
@@ -658,15 +754,16 @@ test("the menu identifies a fallback only for an explicit override, and writes a
     const f = fixture({ describeSession: async () => success(view) });
     try {
       await f.controller.refresh(); f.controller.setSession(view.sessionId); await settle(f.controller);
-      const menu = headerMenu(headerTree(component, f.controller));
-      assert.equal(menu.props.selectedId, actual ?? "");
-      const hint = menu.props.items.find(entry => entry.id === "@fallback");
+      const tree = headerTree(component, f.controller);
+      const menu = headerMenu(tree);
+      assert.equal(selectedProfileId(tree), actual ?? "");
+      const hint = findMenuEntry(tree, "@fallback");
       assert.ok(hint && "type" in hint && hint.type === "label" && hint.text.includes("missing-a") && hint.text.includes(actual ?? en.sessionBaseline));
       menu.props.onSelect("p"); await settle(f.controller);
       assert.equal(f.selections[0]?.expectedSelectionRevision, otherRevision);
       view.scope = "global-default"; view.selection = session(view.sessionId).selection;
       await f.controller.actions.refreshSession();
-      assert.equal(headerMenu(headerTree(component, f.controller)).props.items.some(entry => entry.id === "@fallback"), false);
+      assert.equal(findMenuEntry(headerTree(component, f.controller), "@fallback"), undefined);
     } finally { f.controller.dispose(); }
   }
 });
@@ -677,7 +774,7 @@ test("native profile menu keeps an admitted but unavailable identity as the sele
   const f = fixture({ describeSession: async () => success(admitted) });
   await f.controller.refresh(); f.controller.setSession(admitted.sessionId); await settle(f.controller);
   const tree = headerTree(component, f.controller);
-  assert.equal(headerMenu(tree).props.selectedId, "missing-pinned", "an absent sidecar must not mislabel the admitted profile as baseline");
+  assert.equal(selectedProfileId(tree), "missing-pinned", "an absent sidecar must not mislabel the admitted profile as baseline");
   assert.equal(menuRowDisabled(tree, "missing-pinned"), true);
   assert.deepEqual(f.selections, []);
   f.controller.dispose();
@@ -690,7 +787,7 @@ test("header refusal retains admitted selection and dirty drafts disable selecti
   await f.controller.refresh(); f.controller.setSession(admitted.sessionId); await settle(f.controller);
   headerMenu(headerTree(component, f.controller)).props.onSelect("p"); await settle(f.controller);
   const refused = headerTree(component, f.controller);
-  assert.equal(headerMenu(refused).props.selectedId, "old-profile");
+  assert.equal(selectedProfileId(refused), "old-profile");
   assert.equal(menuFeedback(refused), en.headerConflict);
   assert.ok(elements(refused).some((node) => node.type === "span" && node.props.role === "alert"));
   await f.controller.open("p"); f.controller.actions.editPath(["label"], "Keep dirty header draft");
@@ -709,7 +806,7 @@ test("refused activation exposes only its canonical code and configuration field
   await f.controller.refresh(); f.controller.setSession("activation-refused"); await settle(f.controller);
   headerMenu(headerTree(component, f.controller)).props.onSelect("p"); await settle(f.controller);
   const menu = headerMenu(headerTree(component, f.controller));
-  const diagnostics = menu.props.items.filter((entry) => "type" in entry && entry.type === "label").map((entry) => "text" in entry ? entry.text : "").join(" ");
+  const diagnostics = flattenMenuEntries(menu.props.items).filter((entry) => "type" in entry && entry.type === "label").map((entry) => "text" in entry ? entry.text : "").join(" ");
   assert.ok(diagnostics.includes("activation"), "generic refusal copy currently hides the actionable refusal code");
   assert.ok(diagnostics.includes(field), "canonical configuration fields must remain actionable");
   assert.ok(diagnostics.includes("Refresh") && diagnostics.includes("retry"));
@@ -735,14 +832,14 @@ test("header fences a retained menu against an old view while unknown captured d
   const component = await nativeHeaderComponent(); const pending = deferred<RemoteResult<SessionProfileSnapshot>>();
   const f = fixture({ selectSession: async () => pending.promise });
   await f.controller.refresh(); f.controller.setSession("old-header"); await settle(f.controller);
-  assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "__dsmm_captured_default__");
+  assert.equal(selectedProfileId(headerTree(component, f.controller)), "__dsmm_captured_default__");
   const retainedMenu = headerMenu(headerTree(component, f.controller));
   retainedMenu.props.onSelect("p");
   assert.equal(menuRowDisabled(headerTree(component, f.controller)), true);
   f.controller.setSession("new-header"); await settle(f.controller);
   pending.resolve(success({ ...session("old-header", "old-new-epoch"), scope: "session-override", selection: { selectedId: "p", appliedRevision: revision, selectionRevision: otherRevision } })); await setImmediate();
   assert.equal(headerTree(component, f.controller, "old-header"), null);
-  assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "__dsmm_captured_default__");
+  assert.equal(selectedProfileId(headerTree(component, f.controller)), "__dsmm_captured_default__");
   const count = f.selections.length; retainedMenu.props.onSelect("p"); await settle(f.controller);
   assert.equal(f.selections.length, count, "a retained foreign-view menu callback cannot act on the new current session");
   assert.equal(f.controller.store.getSnapshot().sessionNotice, null);
@@ -759,7 +856,8 @@ test("busy-session menu keeps its trigger inspectable, explains refusal inside a
   await f.controller.refresh(); f.controller.setSession("busy-header"); await settle(f.controller);
   const tree = headerTree(component, f.controller);
   assert.equal(menuRowDisabled(tree), true);
-  assert.ok(headerMenu(tree).props.items.some(entry => entry.id === "@overlay-reason" && "text" in entry && entry.text));
+  const overlayReason = findMenuEntry(tree, "@overlay-reason");
+  assert.ok(overlayReason && "text" in overlayReason && overlayReason.text);
   const trigger = elements(tree).find((node) => node.type === NativeProfileButton); assert.ok(trigger); assert.notEqual(trigger.props.disabled, true);
   headerMenu(tree).props.onSelect("p"); await settle(f.controller);
   assert.deepEqual(f.selections, []);
@@ -787,19 +885,21 @@ test("unavailable capability and failed session read have distinct feedback and 
       assert.deepEqual(f.selections, []);
       if (failure === "capability") {
         assert.equal(f.controller.store.getSnapshot().sessionIssue, null);
-        assert.ok(menu.props.items.some(entry => entry.id === "@overlay-reason" && "text" in entry && entry.text === "headerRuntimeUnavailable"));
-        assert.equal(menu.props.items.some(entry => entry.id === "@diagnostic"), false);
+        const reason = findMenuEntry(tree, "@overlay-reason");
+        assert.ok(reason && "text" in reason && reason.text === "headerRuntimeUnavailable");
+        assert.equal(findMenuEntry(tree, "@diagnostic"), undefined);
       } else {
         assert.equal(f.controller.store.getSnapshot().session, null);
         assert.equal(menuFeedback(tree), "headerUnavailableRefused");
         assert.ok(elements(tree).some(node => node.props.role === "alert"));
-        assert.ok(menu.props.items.some(entry => entry.id === "@diagnostic"));
+        assert.ok(findMenuEntry(tree, "@diagnostic"));
       }
       assert.ok(menu.props.footer.some(entry => entry.id === "@refresh" && !entry.disabled));
       recovered = true;
       menu.props.onSelect("@refresh"); await settle(f.controller);
       assert.equal(menuRowDisabled(render(), "p"), false);
-      assert.equal(headerMenu(render()).props.items.some(entry => entry.id === "@overlay-reason" || entry.id === "@diagnostic"), false);
+      assert.equal(findMenuEntry(render(), "@overlay-reason"), undefined);
+      assert.equal(findMenuEntry(render(), "@diagnostic"), undefined);
     } finally { f.controller.dispose(); }
   }
 });
@@ -819,13 +919,14 @@ test("the menu presents native readiness as status until its display deadline, t
     hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: false, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
   try {
     await f.controller.refresh(); f.controller.attachSessionSource(id, source); f.controller.setSession(id); await settle(f.controller);
-    const waiting = headerMenu(headerTree(component, f.controller));
-    assert.ok(waiting.props.items.some(entry => entry.id === "@status"));
-    assert.equal(waiting.props.items.some(entry => entry.id === "@diagnostic"), false);
+    const waitingTree = headerTree(component, f.controller);
+    assert.ok(findMenuEntry(waitingTree, "@status"));
+    assert.equal(findMenuEntry(waitingTree, "@diagnostic"), undefined);
     assert.ok(elements(headerTree(component, f.controller)).some(element => element.props.role === "status"));
     t.mock.timers.tick(10_000);
-    const expired = headerMenu(headerTree(component, f.controller));
-    assert.ok(expired.props.items.some(entry => entry.id === "@diagnostic"));
+    const expiredTree = headerTree(component, f.controller);
+    const expired = headerMenu(expiredTree);
+    assert.ok(findMenuEntry(expiredTree, "@diagnostic"));
     assert.ok(expired.props.footer.some(entry => entry.id === "@refresh" && !entry.disabled));
     assert.ok(elements(headerTree(component, f.controller)).some(element => element.props.role === "alert"));
   } finally { f.controller.dispose(); }
@@ -844,7 +945,10 @@ test("running native model selection stays available while overlay requires a ne
     const tree = headerTree(component, f.controller);
     assert.equal(menuRowDisabled(tree, "p"), true); assert.equal(menuRowDisabled(tree, ""), true);
     assert.equal(menuRowDisabled(tree, "@mode"), true); assert.equal(menuRowDisabled(tree, "@use-model"), false);
-    for (const id of ["@overlay-reason", "@mode-reason"]) assert.ok(headerMenu(tree).props.items.some(entry => entry.id === id && "text" in entry && entry.text));
+    for (const id of ["@overlay-reason", "@mode-reason"]) {
+      const entry = findMenuEntry(tree, id);
+      assert.ok(entry && "text" in entry && entry.text);
+    }
     const nodes = elements(headerTree(scope, f.controller));
     const buttons = nodes.filter(node => node.type === NativeProfileButton);
     assert.equal(buttons.find(node => node.props.children === en.headerUseCurrentModel)!.props.disabled, false);
@@ -978,9 +1082,10 @@ test("compact menu has one profile list and a model-only action using the admitt
   await f.controller.refresh(); f.controller.setSession("explicit-native"); await settle(f.controller);
   const tree = headerTree(component, f.controller);
   const menu = headerMenu(tree);
-  assert.equal(menu.props.items.filter((entry) => entry.id === "p").length, 1);
-  assert.equal(menu.props.items.some((entry) => entry.id === "@model-hint" || entry.id.startsWith("@model:")), false);
-  const option = menu.props.items.find((entry) => entry.id === "@use-model"); assert.ok(option);
+  const allEntries = flattenMenuEntries(menu.props.items);
+  assert.equal(allEntries.filter((entry) => entry.id === "p").length, 1);
+  assert.equal(allEntries.some((entry) => entry.id === "@model-hint" || entry.id.startsWith("@model:")), false);
+  const option = findMenuEntry(tree, "@use-model"); assert.ok(option);
   assert.equal(isProfileId(option.id), false, "model-action options cannot collide with any profile ID");
   hold = true;
   menu.props.onSelect("@use-model");
@@ -989,7 +1094,7 @@ test("compact menu has one profile list and a model-only action using the admitt
   accepted.resolve(success({ ...admitted, profileModel: { ...admitted.profileModel!, customParameters: { raw: false }, temperature: 0 } })); await settle(f.controller);
   assert.deepEqual(calls, [{ sessionId: "explicit-native", provider: "manual-provider", model: "profile-main", reasoningEffort: "exact-profile-effort" }]);
   assert.equal(f.controller.store.getSnapshot().sessionNotice, "applied-with-model");
-  assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "p", "the admitted ID, never an action prefix, remains selected");
+  assert.equal(selectedProfileId(headerTree(component, f.controller)), "p", "the admitted ID, never an action prefix, remains selected");
   assert.equal(f.controller.store.getSnapshot().snapshot!.selectedId, null);
   assert.equal(f.selections.length, 0, "model-only action never re-admits the saved profile's latest revision");
   f.controller.dispose();
@@ -1241,18 +1346,18 @@ test("new-session page selects the retained native blank's profile and baseline 
     // Native workspace navigation owns create/retain and the composer. DSMM
     // receives its real identity and never creates a substitute session.
     f.controller.setSession(accepted.sessionId); await settle(f.controller);
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "p");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "p");
     assert.equal(elements(headerTree(scope, f.controller)).find(node => node.type === "select")!.props.value, "p");
     sessionless.props.onSelect("q"); assert.equal(selections.length, 0, "retained sessionless callbacks cannot act on a new binding");
     const menu = headerMenu(headerTree(component, f.controller));
     menu.props.onClose(); assert.equal(selections.length, 0, "dismissing the menu does not apply a choice");
     menu.props.onSelect("q"); await settle(f.controller);
     assert.equal(selections[0]!.expectedSelectionRevision, "absent", "admitted future-default revision is not session sidecar CAS");
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "q");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "q");
     headerMenu(headerTree(component, f.controller)).props.onSelect(""); await settle(f.controller);
     assert.equal(selections[1]!.id, null); assert.equal(selections[1]!.expectedRevision, undefined);
     assert.equal(selections[1]!.expectedSelectionRevision, otherRevision);
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "");
     assert.equal(f.controller.store.getSnapshot().snapshot!.selectedId, "p");
     assert.equal(f.calls.includes("select"), false); assert.equal(models, 0);
   } finally { f.controller.dispose(); }
@@ -1346,7 +1451,7 @@ test("committed refresh-required selection is visible as pending confirmation an
     await f.controller.refresh(); f.controller.setSession(id); await settle(f.controller);
     f.controller.attachComposerBlocks(blocks, () => en.sessionSelectionBlock);
     headerMenu(headerTree(component, f.controller)).props.onSelect("p"); await settle(f.controller);
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "p");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "p");
     assert.equal(menuFeedback(headerTree(component, f.controller)), en.sessionCommittedRefresh);
     assert.equal(f.controller.store.getSnapshot().sessionNotice, null); assert.ok(blocks.storeFor(id).getSnapshot());
     await f.controller.actions.applySession(); await f.controller.actions.resetSession(); assert.equal(writes, 1);
@@ -1398,7 +1503,7 @@ test("returning to a blank with an in-flight selection waits for completion and 
     await f.controller.actions.applySession(); assert.equal(writes, 1);
     accepted = appliedWithModel(id); pending.resolve(success(accepted)); await applying; await settle(f.controller);
     assert.equal(reads, 3); assert.equal(writes, 1);
-    assert.equal(headerMenu(headerTree(component, f.controller)).props.selectedId, "p");
+    assert.equal(selectedProfileId(headerTree(component, f.controller)), "p");
     assert.equal(f.controller.store.getSnapshot().sessionUnconfirmed, false); assert.equal(blocks.storeFor(id).getSnapshot(), undefined);
   } finally { f.controller.dispose(); }
 });
@@ -1830,12 +1935,12 @@ test("header menu integrates per-session native subagent routing controls with s
     assert.equal(trigger.props["data-active-dot"], "true");
 
     const menu = headerMenu(tree);
-    assert.equal(menu.props.selectedId, "__dsmm_captured_default__");
-    assert.deepEqual(Array.from(menu.props.selectedIds ?? []), ["@routing-profile:inherit"]);
-    assert.ok(menu.props.items.some(entry => entry.id === "@routing-toggle"));
-    assert.equal(menu.props.items.some(entry => entry.id === "@routing-toggle-inherit"), false);
-    assert.ok(menu.props.items.some(entry => entry.id === "@routing-profile:r1"));
-    assert.ok(menu.props.items.some(entry => entry.id === "@routing-profile:r2"));
+    assert.equal(selectedProfileId(tree), "__dsmm_captured_default__");
+    assert.deepEqual(selectedRoutingIds(tree), ["@routing-profile:inherit"]);
+    assert.ok(findMenuEntry(tree, "@routing-toggle"));
+    assert.equal(findMenuEntry(tree, "@routing-toggle-inherit"), undefined);
+    assert.ok(findMenuEntry(tree, "@routing-profile:r1"));
+    assert.ok(findMenuEntry(tree, "@routing-profile:r2"));
     assert.equal(menuRowDisabled(tree, "@routing-toggle"), false);
     assert.equal(menuRowDisabled(tree, "@routing-profile:r2"), false);
 
@@ -1844,7 +1949,8 @@ test("header menu integrates per-session native subagent routing controls with s
     menu.props.onSelect("@routing-profile:none");
     menu.props.onSelect("@routing-profile:inherit");
     menu.props.onSelect("@refresh");
-    assert.deepEqual(calls, ["enabled:false", "profile:selected:r2", "profile:none:", "profile:inherit:", "refreshRouting"]);
+    menu.props.onSelect("@status-refresh");
+    assert.deepEqual(calls, ["enabled:false", "profile:selected:r2", "profile:none:", "profile:inherit:", "refreshRouting", "refreshRouting"]);
 
     // Explicit session override shows @routing-toggle-inherit and selects the chosen profile
     calls.length = 0;
@@ -1864,8 +1970,8 @@ test("header menu integrates per-session native subagent routing controls with s
 
     const overrideTree = render();
     const overrideMenu = headerMenu(overrideTree);
-    assert.deepEqual(Array.from(overrideMenu.props.selectedIds ?? []), ["@routing-profile:r2"]);
-    assert.ok(overrideMenu.props.items.some(entry => entry.id === "@routing-toggle-inherit"));
+    assert.deepEqual(selectedRoutingIds(overrideTree), ["@routing-profile:r2"]);
+    assert.ok(findMenuEntry(overrideTree, "@routing-toggle-inherit"));
     overrideMenu.props.onSelect("@routing-toggle");
     overrideMenu.props.onSelect("@routing-toggle-inherit");
     assert.deepEqual(calls, ["enabled:true", "enabled:null"]);
@@ -1883,6 +1989,136 @@ test("header menu integrates per-session native subagent routing controls with s
     assert.equal(menuRowDisabled(busyTree, "@routing-toggle"), true);
     assert.equal(menuRowDisabled(busyTree, "@routing-profile:r1"), true);
   } finally {
+    f.controller.dispose();
+  }
+});
+
+test("composer toolbar placement opens upward, suppresses header duplicate, and subscribes to direct subagents only while open", async () => {
+  const inputHooks = createStatefulHeaderHooks();
+  const inputComponent = await nativeHeaderComponent("SessionProfiles", inputHooks.runtime);
+  const headerComponent = await nativeHeaderComponent("SessionProfiles");
+  const f = fixture({
+    describeSession: async id => success({
+      ...session(id),
+      modules: [{
+        descriptor: { id: "deepwork", label: "Deepwork", key: "modules.deepwork.enabled" },
+        hostBundleEnabled: "unknown",
+        desired: { enabled: true, source: "defaults", capture: "admission" },
+        startupMounted: true,
+        admitted: true,
+        nextRoot: { admitted: true, reason: null },
+        reason: null,
+        pending: false,
+      }],
+      roles: [{ id: "dsmm-planner", admitted: true, enabled: true, levels: ["normal"], routeSource: "inherit" } as never],
+    }),
+  });
+  let mountCount = 0;
+  const acquireInputToolbarMount = () => {
+    let active = true;
+    mountCount += 1;
+    return () => {
+      if (!active) return;
+      active = false;
+      mountCount -= 1;
+    };
+  };
+  let activeSubagentSubscriptions = 0;
+  const subagentListeners = new Set<() => void>();
+  let obsState: RoleCallObservationState = { sessionId: "toolbar-session", status: "connecting", calls: new Map() };
+  const observeRoleCalls = (sessionId: string): HostObservable<RoleCallObservationState> => ({
+    getSnapshot: () => ({ ...obsState, sessionId }),
+    subscribe: listener => {
+      activeSubagentSubscriptions += 1;
+      subagentListeners.add(listener);
+      return () => {
+        activeSubagentSubscriptions -= 1;
+        subagentListeners.delete(listener);
+      };
+    },
+  });
+  try {
+    await f.controller.refresh();
+    f.controller.setSession("toolbar-session");
+    await settle(f.controller);
+
+    const renderInput = () => inputHooks.render(() => inputComponent({
+      ...f.controller.actions,
+      placement: "input",
+      readProfileView: f.controller.store.getSnapshot,
+      useProfiles: select => select(f.controller.store.getSnapshot()),
+      acquireInputToolbarMount,
+      observeRoleCalls,
+      t: translate,
+    }));
+    const renderHeader = () => headerComponent({
+      ...f.controller.actions,
+      placement: "header",
+      readProfileView: f.controller.store.getSnapshot,
+      useProfiles: select => select(f.controller.store.getSnapshot()),
+      useInputToolbarMounted: select => select(mountCount > 0),
+      t: translate,
+    });
+
+    // Closed initially: mounts toolbar ownership, suppresses header duplicate, does NOT subscribe to subagents stream.
+    const closedTree = renderInput();
+    assert.equal(mountCount, 1);
+    assert.equal(renderHeader(), null, "header fallback must yield while input toolbar is mounted");
+    assert.equal(activeSubagentSubscriptions, 0, "subagent stream stays idle while dropdown is closed");
+    const closedMenu = headerMenu(closedTree);
+    assert.equal(closedMenu.props.side, "top");
+    assert.equal(closedMenu.props.submenuBackLabel, en.headerMenuBack);
+    const trigger = elements(closedTree).find(node => node.type === NativeProfileButton)!;
+    assert.equal(String(trigger.props.className).includes("dsmm-input-trigger"), true);
+
+    // Opening the dropdown subscribes on demand and shows connecting state first.
+    (trigger.props.onClick as () => void)();
+    const connectingTree = renderInput();
+    assert.equal(activeSubagentSubscriptions, 1);
+    const connectingRow = findMenuEntry(connectingTree, "@status-agents-state");
+    assert.ok(connectingRow && "text" in connectingRow && connectingRow.text === en.headerStatusAgentsLoading);
+
+    // Live subagent observation updates the status submenu.
+    obsState = {
+      sessionId: "toolbar-session",
+      status: "live",
+      calls: new Map([
+        ["call-1", {
+          kind: "role",
+          parentSessionId: "toolbar-session",
+          parentAdmissionEpoch: "epoch-1",
+          callId: "call-1",
+          rootCallId: "call-1",
+          childId: "child-1",
+          role: "dsmm-planner",
+          level: "high",
+          routeSource: "primary",
+          initialRoute: { status: "unknown", reason: "missing-invocation-capture" },
+          actualRoute: { status: "known", source: "own-native-request-header", route: { provider: "p", model: "m-plan" } },
+          phase: "active",
+          delivery: "caller",
+        }],
+      ]),
+    };
+    for (const listener of subagentListeners) listener();
+    const liveTree = renderInput();
+    const agentRow = findMenuEntry(liveTree, "@status-agent:call-1");
+    assert.ok(agentRow && "text" in agentRow && agentRow.text.includes("dsmm-planner (high)") && agentRow.text.includes("m-plan"));
+    assert.ok(findMenuEntry(liveTree, "@status-module:deepwork"));
+    assert.ok(findMenuEntry(liveTree, "@status-role:dsmm-planner"));
+    assert.equal(menuRowDisabled(liveTree, "@status-refresh"), false);
+
+    // Closing the menu immediately unsubscribes.
+    headerMenu(liveTree).props.onClose();
+    renderInput();
+    assert.equal(activeSubagentSubscriptions, 0);
+
+    // Unmounting input toolbar restores header fallback visibility.
+    inputHooks.unmount();
+    assert.equal(mountCount, 0);
+    assert.notEqual(renderHeader(), null);
+  } finally {
+    inputHooks.unmount();
     f.controller.dispose();
   }
 });

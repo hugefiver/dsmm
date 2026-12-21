@@ -110,7 +110,11 @@ async function nativeClient<T>(packageName: string, document: ReturnType<typeof 
   });
 }
 
-const SettingsShell: SlotComponent<ComposedProps<"root", string, "settings.section" | "conversation.header.leading", undefined, object>> = (props) => [props.renderSlot("settings.section", { close() {} }), props.renderSlot("conversation.header.leading", {})];
+const SettingsShell: SlotComponent<ComposedProps<"root", string, "settings.section" | "conversation.input.left" | "conversation.header.leading", undefined, object>> = (props) => [
+  props.renderSlot("settings.section", { close() {} }),
+  props.renderSlot("conversation.input.left", {}),
+  props.renderSlot("conversation.header.leading", {}),
+];
 const PluginsShell: SlotComponent<ComposedProps<"root", string, "plugins.bundle.config", undefined, object>> = props => props.renderSlot("plugins.bundle.config", { view: "page" }, { entryKey: "@dsmm/dsmm" });
 const RoleToolsShell: SlotComponent<ComposedProps<"root", string, "tool.call.toolview", undefined, object>> = () => null;
 
@@ -217,7 +221,11 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
     const entry = client.plugin(production);
     return { host, client, slots, production, entry, remoteFiber, calls, requests, styles: dom.styles, installUi,
       declareRoleTools: () => client.slots.register({ name: "root", children: { "tool.call.toolview": { kind: "keyed", scope: "session" } } }, RoleToolsShell),
-      declareSettings: () => client.slots.register({ name: "root", children: { "settings.section": { kind: "list", scope: "root" }, "conversation.header.leading": { kind: "single", scope: "root" } } }, SettingsShell),
+      declareSettings: () => client.slots.register({ name: "root", children: {
+        "settings.section": { kind: "list", scope: "root" },
+        "conversation.input.left": { kind: "list", scope: "session" },
+        "conversation.header.leading": { kind: "single", scope: "root" },
+      } }, SettingsShell),
       declarePlugins: () => client.slots.register({ name: "root", priority: 1, children: { "plugins.bundle.config": { kind: "keyed", scope: "root" } } }, PluginsShell),
       async dispose() { await client.fiber.dispose(); if (nativeHost === undefined) await host.fiber.dispose(); await rm(root, { recursive: true, force: true }); },
     };
@@ -342,6 +350,7 @@ test("production client activates after mounting the independently injected nati
     assert.equal(f.client.slots.entries("settings.section").length, 0);
     assert.equal(f.client.get("remote.dsmmProfiles"), undefined, "the mounted contribution belongs to the production entry");
     assert.equal(f.client.slots.entries("plugins.bundle.config").length, 0);
+    assert.equal(f.client.slots.entries("conversation.input.left").length, 0);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 0);
     const calls = f.calls.length;
     const snapshot = face.hooks.profiles.getSnapshot();
@@ -352,15 +361,54 @@ test("production client activates after mounting the independently injected nati
   } finally { await f.dispose(); }
 });
 
-test("profile icon uses the persistent root leading slot at fallback priority and yields to foreign navigation", async () => {
+test("session controls register in conversation.input.left with header leading fallback and ref-counted deduplication", async () => {
   const f = await fixture();
   try {
     f.declareSettings(); await f.entry.await(); await namespaceChild(f).await();
+    const inputEntries = f.client.slots.entries("conversation.input.left");
+    assert.equal(inputEntries.length, 1);
+    assert.equal(f.client.slots.spec("conversation.input.left")?.scope, "session");
+    assert.equal(inputEntries[0].options.id, "dsmm-session-controls");
+    assert.equal(inputEntries[0].options.order, 20);
+    const inputInject = inputEntries[0].inject?.() as unknown as {
+      placement: string;
+      hooks: { inputToolbarMounted: { getSnapshot(): boolean; subscribe(fn: () => void): () => void } };
+      acquireInputToolbarMount?: () => () => void;
+      observeRoleCalls?: (sessionId: string) => unknown;
+    };
+    assert.equal(inputInject.placement, "input");
+    assert.equal(typeof inputInject.acquireInputToolbarMount, "function");
+    assert.equal(typeof inputInject.observeRoleCalls, "function");
+
     const leading = f.client.slots.entries("conversation.header.leading"); assert.equal(leading.length, 1);
     assert.equal(f.client.slots.spec("conversation.header.leading")?.scope, "root");
     assert.equal(leading[0].options.priority, Number.MAX_SAFE_INTEGER, "native lowest-numeric winner gives this entry the lowest precedence");
     assert.deepEqual(f.client.slots.entriesOfSlot("conversation.header.leading"), leading);
     assert.equal(f.client.slots.entries("conversation.session.header.utilities").length, 0, "there is only one profile control, not an active-only duplicate");
+    const headerInject = leading[0].inject?.() as unknown as {
+      placement: string;
+      hooks: { inputToolbarMounted: { getSnapshot(): boolean; subscribe(fn: () => void): () => void } };
+      acquireInputToolbarMount?: () => () => void;
+    };
+    assert.equal(headerInject.placement, "header");
+    assert.equal(headerInject.acquireInputToolbarMount, undefined);
+    assert.equal(headerInject.hooks.inputToolbarMounted, inputInject.hooks.inputToolbarMounted);
+
+    // Reference-counted mount deduplication is idempotent per release handle (StrictMode-safe).
+    const observed: boolean[] = [];
+    const stopObserve = headerInject.hooks.inputToolbarMounted.subscribe(() => observed.push(headerInject.hooks.inputToolbarMounted.getSnapshot()));
+    assert.equal(headerInject.hooks.inputToolbarMounted.getSnapshot(), false);
+    const release1 = inputInject.acquireInputToolbarMount!();
+    const release2 = inputInject.acquireInputToolbarMount!();
+    assert.equal(headerInject.hooks.inputToolbarMounted.getSnapshot(), true);
+    release1();
+    release1();
+    assert.equal(headerInject.hooks.inputToolbarMounted.getSnapshot(), true);
+    release2();
+    assert.equal(headerInject.hooks.inputToolbarMounted.getSnapshot(), false);
+    assert.deepEqual(observed, [true, false]);
+    stopObserve();
+
     const ForeignNavigation = () => null;
     const withdrawForeign = f.client.slots.register({ name: "conversation.header.leading", priority: 0 }, ForeignNavigation);
     assert.equal(f.client.slots.entriesOfSlot("conversation.header.leading")[0].component, ForeignNavigation, "foreign native navigation remains the active owner");
@@ -418,6 +466,7 @@ test("native namespace withdrawal disposes its UI and remote re-arrival installs
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), deploymentEn.title);
     assert.equal(f.client.locale.bind(NS)("title"), "title");
     assert.equal(f.client.slots.entries("settings.section").some(row => row.options.id === "dsmm-profiles"), false);
+    assert.equal(f.client.slots.entries("conversation.input.left").length, 0);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 0);
     const coreItems = f.client.slots.entries("plugins.bundle.config");
     assert.equal(coreItems.length, 1, "sessionless Plugins core survives named namespace withdrawal");
@@ -446,6 +495,7 @@ test("native namespace withdrawal disposes its UI and remote re-arrival installs
     const replacementStyles = surfaceStyles(f.styles);
     assert.notEqual(replacementStyles.profiles, styles.profiles);
     coreFace(f);
+    assert.equal(f.client.slots.entries("conversation.input.left").length, 1);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 1);
     assert.equal(f.client.locale.bind(NS)("title"), en.title);
     assert.deepEqual(f.calls, ["dsmmProfiles/describe", "dsmmProfiles/describe"]);
@@ -474,6 +524,7 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     assert.equal(f.client.get("remote.dsmmConfig"), undefined);
     assert.equal(fibers.profiles.state, 2);
     assert.equal(profilesFace(f).hooks.profiles, profiles.hooks.profiles);
+    assert.equal(f.client.slots.entries("conversation.input.left").length, 1);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 1);
     assert.equal(f.client.locale.bind(NS)("title"), en.title);
     const requests = f.requests.length;
@@ -495,6 +546,7 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     assert.equal(currentSection.core, currentCore.core);
     assert.equal(currentSection.workspace, currentCore.workspace);
     assert.notEqual(replacementStyles.core, styles.core);
+    assert.equal(f.client.slots.entries("conversation.input.left").length, 1);
     assert.equal(f.client.slots.entries("conversation.header.leading").length, 1);
     assert.equal(f.client.locale.bind(DEPLOYMENT_NS)("title"), deploymentEn.title);
     const returnedRequests = f.requests.length, coreSnapshot = core.core.getSnapshot();

@@ -53,7 +53,7 @@ Deepwork 是 DSMM 提供的角色委派与模型路由工作流模块。
 
 使用 DSMM 角色调度时，请选择原生 Agent 预设中的 **DW Orchestrator**。普通原生预设启用 Deepwork 后，只增加通用工作指导、按需技能和适用的模型参数调整，保留原生身份、模型选择与委派方式。
 
-- **在当前会话中开启**：点击会话菜单中的「启用 Deepwork」（英文界面为 Enable Deepwork）启用通用指导；点击「关闭 Deepwork」移除这层指导。显式预设的角色身份与权限保持独立。
+- **在当前会话中开启**：在 Desktop/Web 中直接打开输入框左侧工具栏的 **DSMM** 原生下拉菜单（未提供工具栏插槽时回退到会话标题栏左侧），点击「启用 Deepwork」（英文界面为 Enable Deepwork）启用通用指导；点击「关闭 Deepwork」移除这层指导。在同一菜单中也可按子菜单切换预设方案、应用方案模型、控制原生子代理路由，以及查看只读会话状态速览。显式预设的角色身份与权限保持独立。
 - **让新会话默认开启**：在预设方案配置中，将「默认 Deepwork 模式」（`defaultActive`）设置为启用。
 - **模块总开关限制**：如果在插件部署配置中关闭了 Deepwork 模块总开关，会话菜单中将无法开启该模式；若界面提示需要重启，需重启客户端生效。
 
@@ -69,7 +69,7 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.15 --save-exact --ignore-scripts --r
 
 重启对应服务并重新连接，选择 **DW Orchestrator** 使用角色委派。普通会话也能用 `/deepwork` 开启通用指导，`/deepwork off` 关闭；自定义了 `modeName` 时替换命令名。
 
-**会话操作**：在已打开的主会话中发送 `/dsmm`，从原生提问卡片选择开启或关闭 Deepwork、查看状态或了解配置范围。跳过不会更改设置。如果客户端没有接通提问服务，可直接输入 `/dsmm on`、`/dsmm off` 或 `/dsmm brief`。`/dsmm config` 显示配置入口和会话选项。如果原先把 `modeName` 设为 `dsmm`，请用 `/dsmm-status menu` 打开菜单，原有 `/dsmm` 仍用于开启模式。
+**会话操作（命令兜底）**：在 Desktop/Web 中优先使用输入框工具栏的原生 **DSMM** 下拉菜单。在 DSH Go 或纯文本命令环境中，可在已打开的主会话中发送 `/dsmm`，从原生提问卡片选择开启或关闭 Deepwork、查看状态或了解配置范围。跳过不会更改设置。如果客户端没有接通提问服务，可直接输入 `/dsmm on`、`/dsmm off` 或 `/dsmm brief`。`/dsmm config` 显示配置入口和会话选项。如果原先把 `modeName` 设为 `dsmm`，请用 `/dsmm-status menu` 打开菜单，原有 `/dsmm` 仍用于开启模式。
 
 本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.2/docs/plugins/hosts.md) 时，也可从会话信息、长按会话的菜单或聊天页「插件」打开 DSMM。Remote 中转不转发该面板，可使用上述命令。空白新对话可能只显示上次的命令列表，请先进入已有会话。
 

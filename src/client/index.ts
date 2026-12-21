@@ -202,18 +202,55 @@ export async function apply(ctx: Context): Promise<void> {
       label: () => t("title"), locale: NS,
       inject: () => ({ hooks: { profiles: controller.store }, ...controller.actions }),
     }, ProfilesSection));
+    let inputToolbarMountCount = 0;
+    const inputToolbarListeners = new Set<() => void>();
+    const notifyInputToolbarMounted = () => {
+      for (const listener of inputToolbarListeners) listener();
+    };
+    const inputToolbarMounted: HostObservable<boolean> = {
+      getSnapshot: () => inputToolbarMountCount > 0,
+      subscribe: (listener) => {
+        inputToolbarListeners.add(listener);
+        return () => { inputToolbarListeners.delete(listener); };
+      },
+    };
+    const acquireInputToolbarMount = (): (() => void) => {
+      let active = true;
+      const wasMounted = inputToolbarMountCount > 0;
+      inputToolbarMountCount += 1;
+      if (!wasMounted) notifyInputToolbarMounted();
+      return () => {
+        if (!active) return;
+        active = false;
+        inputToolbarMountCount = Math.max(0, inputToolbarMountCount - 1);
+        if (inputToolbarMountCount === 0) notifyInputToolbarMounted();
+      };
+    };
+    profileCtx.effect(() => () => {
+      inputToolbarMountCount = 0;
+      inputToolbarListeners.clear();
+    }, "dsmm: input toolbar mount state");
+    const sessionMenuInject = (placement: "input" | "header") => ({
+      placement,
+      hooks: { profiles: controller.store, routing: routingBridgeStore, inputToolbarMounted },
+      ...controller.actions,
+      readRoutingView: () => routingBridgeStore.getSnapshot(),
+      setRoutingEnabled: (enabled: boolean | null) => routingController?.setSessionEnabled(enabled) ?? Promise.resolve(),
+      setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => routingController?.setSessionProfile(scope, profileId) ?? Promise.resolve(),
+      refreshRouting: () => routingController?.refresh() ?? Promise.resolve(),
+      observeRoleCalls: (sessionId: string) => roleCalls.source(sessionId),
+      ...(placement === "input" ? { acquireInputToolbarMount } : {}),
+    });
+    // Primary native Desktop/Web session dropdown in the composer toolbar.
+    profileCtx.slots.inject("conversation.input.left", () => profileCtx.slots.register({
+      name: "conversation.input.left", id: "dsmm-session-controls", order: 20, locale: NS,
+      inject: () => sessionMenuInject("input"),
+    }, SessionProfiles));
     // Lowest numeric priority wins in native SlotCore. This root-scoped
     // fallback never replaces ordinary native/plugin leading navigation.
     profileCtx.slots.inject("conversation.header.leading", () => profileCtx.slots.register({
       name: "conversation.header.leading", priority: Number.MAX_SAFE_INTEGER, locale: NS,
-      inject: () => ({
-        hooks: { profiles: controller.store, routing: routingBridgeStore },
-        ...controller.actions,
-        readRoutingView: () => routingBridgeStore.getSnapshot(),
-        setRoutingEnabled: (enabled: boolean | null) => routingController?.setSessionEnabled(enabled) ?? Promise.resolve(),
-        setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => routingController?.setSessionProfile(scope, profileId) ?? Promise.resolve(),
-        refreshRouting: () => routingController?.refresh() ?? Promise.resolve(),
-      }),
+      inject: () => sessionMenuInject("header"),
     }, SessionProfiles));
     // Optional native services have their own lifetime. Do not await them or
     // make sessionless Settings depend on a Conversation/session provider.

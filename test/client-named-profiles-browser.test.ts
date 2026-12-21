@@ -57,7 +57,7 @@ test("Session profile menu applies B and baseline through the controller and dis
           function Surface() {
             const state = useSyncExternalStore(controller.store.subscribe, controller.store.getSnapshot);
             useEffect(() => { controller.setSession('stopped-session'); void controller.refresh(); }, []);
-            return <SessionProfiles {...actions} hooks={{ profiles: controller.store }}
+            return <SessionProfiles {...actions} placement="input" hooks={{ profiles: controller.store }}
               readProfileView={controller.store.getSnapshot} useProfiles={select => select(state)}
               t={(key, values) => en[key].replace(/\\{([^}]+)\\}/g, (match, name) => values?.[name] ?? match)} />;
           }
@@ -111,16 +111,24 @@ test("Session profile menu applies B and baseline through the controller and dis
     await page.goto(server.origin);
     const trigger = page.locator(".dsmm-profile-trigger"), menu = page.locator(".dsmm-profile-menu");
     await page.waitForFunction(() => window.__profilesController?.store.getSnapshot().sessionBusy === null && window.__profilesController.store.getSnapshot().snapshot !== null);
-    await trigger.click();
-    const optionB = menu.getByText("B", { exact: true });
+    const openProfilesSubmenu = async () => {
+      await trigger.click();
+      const profilesTrigger = menu.getByText(en.headerSubmenuProfiles, { exact: true });
+      await profilesTrigger.waitFor();
+      await profilesTrigger.hover();
+      await profilesTrigger.click();
+      await page.locator('[data-dsmm-submenu-item]').first().waitFor();
+    };
+    await openProfilesSubmenu();
+    const optionB = page.getByRole("menuitem", { name: "B", exact: true });
     assert.equal(await optionB.isEnabled(), true);
     await optionB.click();
     await page.waitForFunction(() => window.__profilesController.store.getSnapshot().session?.admittedSelection?.selectedId === "b");
     assert.equal(selections[0]!.id, "b");
     assert.equal(selections[0]!.expectedAdmissionEpoch, "epoch-0");
-    await trigger.click();
+    await openProfilesSubmenu();
     await menu.getByText(en.headerCurrentProfile.replace("{profile}", "B"), { exact: true }).waitFor();
-    const baseline = menu.getByText(en.sessionBaseline, { exact: true });
+    const baseline = page.getByRole("menuitem", { name: en.sessionBaseline, exact: true });
     assert.equal(await baseline.isEnabled(), true);
     await baseline.click();
     await page.waitForFunction(() => window.__profilesController.store.getSnapshot().session?.admittedSelection?.selectedId === null);
@@ -133,14 +141,14 @@ test("Session profile menu applies B and baseline through the controller and dis
     await page.keyboard.press("Escape");
     capability = false;
     await page.evaluate(() => window.__profilesController.actions.refreshSession());
-    await trigger.click();
-    await menu.getByText(en.headerRuntimeUnavailable, { exact: true }).waitFor();
+    await openProfilesSubmenu();
+    await page.getByText(en.headerRuntimeUnavailable, { exact: true }).waitFor();
     assert.equal(await optionB.isEnabled(), false);
     assert.equal(await page.locator(".dsmm-profile-announcement").getAttribute("role"), "status");
     await page.keyboard.press("Escape");
     readFailure = true;
     await page.evaluate(() => window.__profilesController.actions.refreshSession());
-    await trigger.click();
+    await openProfilesSubmenu();
     await menu.getByText(en.headerUnavailableRefused, { exact: true }).waitFor();
     assert.equal(await optionB.isEnabled(), false);
     assert.equal(await page.locator(".dsmm-profile-announcement").getAttribute("role"), "alert");
@@ -148,7 +156,7 @@ test("Session profile menu applies B and baseline through the controller and dis
     capability = true; readFailure = false;
     await menu.getByText(en.headerCompactRefresh, { exact: true }).click();
     await page.waitForFunction(() => window.__profilesController.store.getSnapshot().sessionIssue === null && window.__profilesController.store.getSnapshot().sessionBusy === null);
-    await trigger.click();
+    await openProfilesSubmenu();
     assert.equal(await optionB.isEnabled(), true);
     assert.deepEqual(errors, []);
   } finally {

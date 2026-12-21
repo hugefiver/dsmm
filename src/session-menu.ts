@@ -26,7 +26,9 @@ export function createSessionMenu(controller: DeepworkModeController, getSetting
   const startup = getSettings();
   const hint = `[on|off|${DSMM_STATUS_VIEWS.join("|")}|config]`;
   return {
-    name: "dsmm", description: "DSMM session menu · 会话菜单", input: { hint },
+    name: "dsmm",
+    description: "DSMM command menu (fallback; Desktop/Web uses composer toolbar) · 会话命令菜单（文本兜底，桌面/网页端优先使用输入框工具栏下拉菜单）",
+    input: { hint },
     async handler(invocation) {
       const { agent, signal } = invocation;
       const native = agent as Agent;
@@ -59,7 +61,10 @@ export function createSessionMenu(controller: DeepworkModeController, getSetting
           const wait = AbortSignal.any([lifetime, AbortSignal.timeout(25_000), ...signal ? [signal] : []]);
           const options = actions.map(key => ({ label: SESSION_ACTIONS[key][language] }));
           const result = await questions.ask({ agent: native, signal: wait, questions: [{ id: "dsmm", header: "DSMM",
-            question: zh ? "选择当前会话的操作" : "Choose a session action", options,
+            question: zh
+              ? "选择当前会话的操作（桌面/网页端可直接使用输入框工具栏的 DSMM 下拉菜单）"
+              : "Choose a session action (on Desktop/Web, use the DSMM dropdown in the composer toolbar)",
+            options,
             ...(input === "config" ? { detail: configHelp[language] } : {}) }] }).catch(() => undefined);
           current();
           if (!result || wait.aborted) return fallback;
