@@ -48,25 +48,7 @@ export function checkFrontendAssets(root = packageRoot, recipe = frontendRecipe(
     const path = destination(root, row.target, allowed);
     if (!existsSync(path)) { errors.push(`missing frontend resource: ${row.target} <- ${FRONTEND_PINS[row.upstream].repository}@${FRONTEND_PINS[row.upstream].commit}/${row.source}`); continue; }
   }
-  if (inventory !== undefined && errors.length === 0) errors.push(...pythonResourceProblems(root));
   return { outcome: errors.length === 0 ? "ready" : "failed", errors, files: inventory?.files ?? [], pins: FRONTEND_PINS };
-}
-
-// Static dependency inspection, not an import/execution of third-party Python.
-export function pythonResourceProblems(root = packageRoot) {
-  const base = join(root, "skills/frontend/references/ui-ux-db"), errors = [];
-  const standard = new Set(["argparse", "collections", "csv", "datetime", "io", "json", "math", "os", "pathlib", "re", "sys"]);
-  for (const name of ["core", "design_system", "search"]) {
-    const text = readFileSync(join(base, `scripts/${name}.py`), "utf8");
-    for (const match of text.matchAll(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/gmu)) {
-      const module = (match[1] ?? match[2]).split(".")[0];
-      if (!standard.has(module) && !existsSync(join(base, `scripts/${module}.py`))) errors.push(`unmapped Python import: ${name}.py -> ${module}`);
-    }
-    for (const match of text.matchAll(/["']((?:stacks\/)?[\w-]+\.csv)["']/gu)) {
-      if (!existsSync(join(base, "data", match[1]))) errors.push(`unmapped Python data resource: ${name}.py -> ${match[1]}`);
-    }
-  }
-  return [...new Set(errors)];
 }
 
 async function networkBytes(url) {
@@ -103,7 +85,7 @@ export async function materializeFrontend({ root = packageRoot, fetchBytes = net
   const fetched = new Map(), changes = [];
   for (const row of inventory.files) {
     const path = destination(root, row.target, allowed);
-    if (existsSync(path)) continue;
+    if (existsSync(path) && gitBlob(readFileSync(path)) === row.blob) continue;
     const pin = FRONTEND_PINS[row.upstream], key = `${pin.repository}@${pin.commit}/${row.source}`;
     let bytes = fetched.get(key);
     if (bytes === undefined) { requests++; bytes = await fetchBytes(`https://raw.githubusercontent.com/${pin.repository}/${pin.commit}/${row.source}`); fetched.set(key, bytes); }

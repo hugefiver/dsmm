@@ -165,9 +165,9 @@ selectively adapt their corresponding `obra/superpowers` v7.1.0 skills, while
 [receiving-code-review](../skills/receiving-code-review/SKILL.md) adapt v6.2.0. The
 planning decision/signature/assertion and path+symbol guidance comes from the v7.1.0
 [writing-plans skill](https://github.com/obra/superpowers/blob/v7.1.0/skills/writing-plans/SKILL.md);
-small-change fast-path and look-before-asking guidance comes from the v7.1.0
+small-change fast-path, look-before-asking, user-vocabulary framing, decided-item/scope-limit separation, open-vs-option questioning, explicit-vs-autonomous brainstorm pacing, and brief text-sketch guidance comes from the v7.1.0
 [brainstorming skill](https://github.com/obra/superpowers/blob/v7.1.0/skills/brainstorming/SKILL.md);
-and implied-input, cadence-respecting review, and unjudged-evidence guidance comes from the v7.1.0
+and implied-input, cadence-respecting review, plan closing checks, full commit-message committed-range reviews, and unjudged-evidence guidance comes from the v7.1.0
 [reviewer template](https://github.com/obra/superpowers/blob/v7.1.0/skills/requesting-code-review/code-reviewer.md)
 and related skill references. Upstream copyright and MIT notices for the adapted skills are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) without scattered per-skill `LICENSE` files or HTML attribution comments in `SKILL.md` bodies.
 
@@ -187,18 +187,21 @@ The full `skills/frontend/` runtime tree is maintained in this repository and sh
 the npm package without upstream metadata or license files inside `skills/`.
 `scripts/frontend-recipe.mjs`, fixed upstream commits,
 `scripts/frontend-materialized.json`, and root `THIRD_PARTY_NOTICES.md` define its
-provenance and license boundary, retaining the verified offline catalog (70 brand
-`DESIGN.md` references, 12 taste skills, and `ui-ux-db`). The local
-`references/perfection/state-and-flow.md` and behavioral/QA adaptations in
-`skills/frontend/SKILL.md`, `references/design/{clone-from-url,interaction-skill}.md`, and
-`references/visual-qa.md` reference OMO `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and
-`573e7885f6` in `THIRD_PARTY_NOTICES.md`; they are not fixed-pin materialization
-inputs and require no new inventory entries.
+provenance and license boundary, retaining the verified offline catalog (153 Layer B
+brand and aesthetic-archetype `DESIGN.md` references — 152 from `open-design` plus
+project-original `aside.md` — and 2 `taste-skill` v2.6.0 references: `taste-skill.md`
+and `taste-copywriting.md`). The local
+`references/perfection/state-and-flow.md`, `references/design/dribbble.md`, and
+behavioral/QA adaptations in `skills/frontend/SKILL.md`,
+`references/design/{README,_INDEX,clone-from-url,design-system-architecture,interaction-skill}.md`,
+and `references/visual-qa.md` reference OMO `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`,
+`573e7885f6`, and `d6cd0295df` in `THIRD_PARTY_NOTICES.md`; they are not fixed-pin
+materialization inputs and require no new inventory entries.
 
 Ordinary build and `check:frontend` are offline. They require the complete local
 resource set and never download or replace files. `pnpm run sync:frontend` is the
 only network materialization command; use it only with explicit authorization. It
-fetches missing files from the fixed commits, verifies Git blob identities, and
+fetches missing or stale-blob files from the fixed commits, verifies Git blob identities, and
 refuses unsafe destinations. Review and commit the resulting resource and inventory
 changes together.
 

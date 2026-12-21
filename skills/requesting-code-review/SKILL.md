@@ -42,7 +42,7 @@ Provide the reviewer, in whatever order is clearest:
 
 - the goal and ideal end state;
 - acceptance criteria;
-- the current working-tree diff or committed range, including newly created files;
+- the current working-tree diff or committed range, including newly created files (for a committed range, include full commit messages such as `git log`, not only one-line subjects);
 - relevant verification evidence and any intentionally unverified item;
 - current global constraints and permissions;
 - focused dependency/interface or risk context needed to evaluate the change. For a state race, name the actual writer and conflicting operation. Do not ask reviewers to assume internal, external, or database changes, to re-read confirmed state before writeback, or to require a broad integrity scan. Check that long-running application work sits outside database locks.

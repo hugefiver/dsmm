@@ -49,11 +49,11 @@ For each worker result or direct-execution wave:
 - check shared interfaces and assumptions against other work;
 - report current constraints, unresolved risks, and intentionally unverified items.
 
-This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
+This is outcome verification, not a mandatory per-task review pass. When executing an approved plan, follow the plan's own verification cadence instead of duplicating per-task review loops, run any closing verification sections placed after the last task in the plan (excluding plan-author handoff notes), and retain an integrated whole-branch or whole-change final review before completion when risk or policy warrants it.
 
 ## Constructing Review Requests
 
-When independent review is useful, provide the reviewer with the goal, acceptance criteria, current diff or committed range including new files, relevant verification evidence, and global constraints. Add focused context for a known concern without pre-judging the conclusion. Do not paste accumulated session history or require a fixed packet schema, receipt, or first-line verdict.
+When independent review is useful, provide the reviewer with the goal, acceptance criteria, current diff or committed range including new files (with full commit messages such as `git log`, not only one-line subjects, for a committed range), relevant verification evidence, and global constraints. Add focused context for a known concern without pre-judging the conclusion. Do not paste accumulated session history or require a fixed packet schema, receipt, or first-line verdict.
 
 Reviewers inspect the actual change and evidence; they should not rerun expensive checks without a reason. They consider material input classes and failure conditions implied by approved behavior and local contracts without inventing new product scope. Any important behavior they cannot judge must be named with the reason and missing evidence; no fixed heading, list, or count is required.
 

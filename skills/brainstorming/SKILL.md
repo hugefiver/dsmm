@@ -61,7 +61,7 @@ These paths size discovery and design; they do not replace workflow planning pol
 
 Inspect only enough project context to resolve material questions:
 
-- First read the context the user supplied or named, including relevant specs, plans, handoffs, files, and prior conversation, then inspect the connected project material until you can explain the relevant current behavior and affected area. Do not ask for facts that this context already answers.
+- First read the context the user supplied or named, including relevant specs, plans, handoffs, files, and prior conversation, then inspect the connected project material until you can explain the relevant current behavior and affected area. Do not ask for facts that this context already answers, and do not reopen decisions the user already made unless project evidence shows they block the goal.
 
 - current behavior and relevant local patterns;
 - affected boundaries, dependencies, and interfaces;
@@ -69,11 +69,13 @@ Inspect only enough project context to resolve material questions:
 - plausible failure, rollback, compatibility, security, data, and operational risks;
 - independent work that can form separate waves.
 
-Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Skip obvious questions whose answers are implied by context: state your current understanding so the user can correct it if needed. When material questions remain during an autonomously triggered design pass, present those questions alongside a proposed design rather than holding the proposal for another round. Ask the smallest useful question in the clearest form; state what its answer would change or why the unresolved point matters. There is no required question count, option count, or multiple-choice format. If the supplied and inspected context resolves every material question, proceed without manufacturing one.
+Frame findings in terms of what they mean for the request, matching the user's vocabulary (surface code or file identifiers only when the user uses them or precision requires them). Distinguish a hard conflict that blocks the goal (ask) from a scope limit or optional way to go further (mention in one line; the user's stated scope stands). Handle read-only recon and routine process steps directly rather than asking permission to look further.
+
+Use a clarifier or ask the user only when missing information would change the deliverable, create material rework, or cross an escalation boundary. Skip obvious questions whose answers are implied by context: state your current understanding so the user can correct it if needed. Before the underlying goal is clear, prefer open questions over menus; once the goal is clear and an open decision has concrete choices, sketch each option concretely with its trade-off and a recommendation. When material questions remain during an autonomously triggered design pass, present those questions alongside a proposed design rather than holding the proposal for another round; when the user explicitly asked to brainstorm or explore options, stop at the material question instead of pushing a premature approval shortcut. Infer from how the user communicates whether they want to choose implementation mechanics or leave them to you, and state any incidental technical calls you make explicitly as your own calls. Ask the smallest useful question in the clearest form; state what its answer would change or why the unresolved point matters. There is no required question count, option count, or multiple-choice format. If the supplied and inspected context resolves every material question, proceed without manufacturing one.
 
 ## Explore Approaches When They Matter
 
-Present alternatives only when there is a real decision with meaningful trade-offs. Give as many viable approaches as the decision warrants, including one when the evidence supports a single clear path. Explain the recommendation using project evidence, constraints, reversibility, risk, and cost.
+Present alternatives only when there is a real decision with meaningful trade-offs. Give as many viable approaches as the decision warrants, including one when the evidence supports a single clear path. Explain the recommendation using project evidence, constraints, reversibility, risk, and cost. Sketch layouts, flows, or structures briefly in text when seeing the shape clarifies a decision faster than prose.
 
 Start with what the user needs to accomplish in normal use. Choose a familiar design that delivers that outcome. Where the business contract tolerates temporary inconsistency, allow independent operations to proceed and reconcile their results instead of serializing the whole workflow. Match safeguards to the system's actual exposure and the consequences of failure; reserve high-assurance designs for an explicit requirement or a credible risk that ordinary controls do not cover.
 

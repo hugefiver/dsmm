@@ -2,19 +2,13 @@
   "pins": {
     "open-design": {
       "repository": "nexu-io/open-design",
-      "commit": "6afe7eae156bfa29251a51fd0636649c257f7444",
+      "commit": "cf58d3857424853f2307c92566c48cdd314c2c12",
       "license": "Apache-2.0",
       "notice": null
     },
     "taste-skill": {
       "repository": "Leonxlnx/taste-skill",
-      "commit": "06d6028b5c623016c59ce8536f578e5a1127b499",
-      "license": "MIT",
-      "notice": null
-    },
-    "ui-ux-pro-max": {
-      "repository": "nextlevelbuilder/ui-ux-pro-max-skill",
-      "commit": "f32d6a61cdf0bfd57404c45854583fd19ff95088",
+      "commit": "bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb",
       "license": "MIT",
       "notice": null
     }
@@ -43,6 +37,13 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/huggingface/DESIGN.md",
+      "target": "references/design/huggingface.md",
+      "reason": "declared source resource",
+      "blob": "233c4fa143f45c14846444a1cc650ba41035acbf"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/minimax/DESIGN.md",
       "target": "references/design/minimax.md",
       "reason": "declared source resource",
@@ -64,10 +65,24 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/openai/DESIGN.md",
+      "target": "references/design/openai.md",
+      "reason": "declared source resource",
+      "blob": "50b306cbf85b5651a338b83a8c218d7d37f47892"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/opencode-ai/DESIGN.md",
       "target": "references/design/opencode.ai.md",
       "reason": "declared source resource",
       "blob": "f69563985580133b0f46af859615c487fbe330ba"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/perplexity/DESIGN.md",
+      "target": "references/design/perplexity.md",
+      "reason": "declared source resource",
+      "blob": "490fabd2f2b6faef97736b529e008039ae20c4c6"
     },
     {
       "upstream": "open-design",
@@ -106,6 +121,13 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/cloudflare-kumo/DESIGN.md",
+      "target": "references/design/cloudflare-kumo.md",
+      "reason": "declared source resource",
+      "blob": "5699341771f1db9f5fe45eabfd568102ab0db19d"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/cursor/DESIGN.md",
       "target": "references/design/cursor.md",
       "reason": "declared source resource",
@@ -120,10 +142,24 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/github/DESIGN.md",
+      "target": "references/design/github.md",
+      "reason": "declared source resource",
+      "blob": "b5e1de8faa08d7fec80acb8664c18857b58f9104"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/lovable/DESIGN.md",
       "target": "references/design/lovable.md",
       "reason": "declared source resource",
       "blob": "9a6648dcf8caaa67a9afbe288a6b094eb78387ad"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/mission-control/DESIGN.md",
+      "target": "references/design/mission-control.md",
+      "reason": "declared source resource",
+      "blob": "b501a15c1c8f6a3cbb18475bc9049454a549c1a3"
     },
     {
       "upstream": "open-design",
@@ -152,6 +188,13 @@
       "target": "references/design/warp.md",
       "reason": "declared source resource",
       "blob": "9f4f95e4aef4d176e2120acd1d9557c0c372052e"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/cisco/DESIGN.md",
+      "target": "references/design/cisco.md",
+      "reason": "declared source resource",
+      "blob": "c2d8da7c23eee4081fff80df0a37451f2a11a2c0"
     },
     {
       "upstream": "open-design",
@@ -211,10 +254,31 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/arc/DESIGN.md",
+      "target": "references/design/arc.md",
+      "reason": "declared source resource",
+      "blob": "7f44290439a946111a6776b4c0644bdd29f4c7ad"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/cal/DESIGN.md",
       "target": "references/design/cal.md",
       "reason": "declared source resource",
       "blob": "41c0d7490c707cb95d2a3defc641b9c48c9af7bd"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/discord/DESIGN.md",
+      "target": "references/design/discord.md",
+      "reason": "declared source resource",
+      "blob": "2dd851bf73f754f13e55e63539077295af83ac29"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/duolingo/DESIGN.md",
+      "target": "references/design/duolingo.md",
+      "reason": "declared source resource",
+      "blob": "8fd3c8af1376992ec06e5bf14303e34ec304930d"
     },
     {
       "upstream": "open-design",
@@ -229,6 +293,13 @@
       "target": "references/design/linear.app.md",
       "reason": "declared source resource",
       "blob": "f2f13150569761a93e1da955659c8c266d62de23"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/loom/DESIGN.md",
+      "target": "references/design/loom.md",
+      "reason": "declared source resource",
+      "blob": "f5373077d78e1e28fec59130a3ddefd8a6aef350"
     },
     {
       "upstream": "open-design",
@@ -253,6 +324,20 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/slack/DESIGN.md",
+      "target": "references/design/slack.md",
+      "reason": "declared source resource",
+      "blob": "26cabd1d9027ece2224859050a2f727c116929ed"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/webex/DESIGN.md",
+      "target": "references/design/webex.md",
+      "reason": "declared source resource",
+      "blob": "bb9bb23e91c8750de7daa475e2222dcac23486b2"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/zapier/DESIGN.md",
       "target": "references/design/zapier.md",
       "reason": "declared source resource",
@@ -264,6 +349,13 @@
       "target": "references/design/airtable.md",
       "reason": "declared source resource",
       "blob": "18a9c2aeb607e5df30dd9dc85b1a5236af765b1b"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/canva/DESIGN.md",
+      "target": "references/design/canva.md",
+      "reason": "declared source resource",
+      "blob": "0add639b9478fec45a8af4578e3933710282c90c"
     },
     {
       "upstream": "open-design",
@@ -456,6 +548,13 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/wechat/DESIGN.md",
+      "target": "references/design/wechat.md",
+      "reason": "declared source resource",
+      "blob": "9ceb403eee0e7393b2f6eb4a008435942038e62a"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/wired/DESIGN.md",
       "target": "references/design/wired.md",
       "reason": "declared source resource",
@@ -463,10 +562,24 @@
     },
     {
       "upstream": "open-design",
+      "source": "design-systems/xiaohongshu/DESIGN.md",
+      "target": "references/design/xiaohongshu.md",
+      "reason": "declared source resource",
+      "blob": "8d5342f47c29cb3918e7d6a93d24799c8a76139c"
+    },
+    {
+      "upstream": "open-design",
       "source": "design-systems/bmw/DESIGN.md",
       "target": "references/design/bmw.md",
       "reason": "declared source resource",
       "blob": "3254627a5f1327201bc1a05c5ffa8cf4aac4a7fa"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/bmw-m/DESIGN.md",
+      "target": "references/design/bmw-m.md",
+      "reason": "declared source resource",
+      "blob": "c761a17585a66d4bd13e807cb8edd8cef7053627"
     },
     {
       "upstream": "open-design",
@@ -504,326 +617,480 @@
       "blob": "7f32287cb9229b4bf5b29cec1c428dc5ff83317f"
     },
     {
+      "upstream": "open-design",
+      "source": "design-systems/clean/DESIGN.md",
+      "target": "references/design/clean.md",
+      "reason": "declared source resource",
+      "blob": "e40d8412d532cf5e3d0049c0e45157251e44430d"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/contemporary/DESIGN.md",
+      "target": "references/design/contemporary.md",
+      "reason": "declared source resource",
+      "blob": "dbf5bf6a9cf195c0b89ff75e8f8256786fa5292c"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/default/DESIGN.md",
+      "target": "references/design/default.md",
+      "reason": "declared source resource",
+      "blob": "5826bc288229dcb19de9dc26705834a791dd1228"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/flat/DESIGN.md",
+      "target": "references/design/flat.md",
+      "reason": "declared source resource",
+      "blob": "e4e6d4c74566eb21d9dcfa65ad1fab8b40a7685c"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/minimal/DESIGN.md",
+      "target": "references/design/minimal.md",
+      "reason": "declared source resource",
+      "blob": "6c4ce3012eb067b91ac9c74c8cadccf52e01561e"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/modern/DESIGN.md",
+      "target": "references/design/modern.md",
+      "reason": "declared source resource",
+      "blob": "5d9579651ac31f726c7deb15b2d05ef0dadafcdd"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/mono/DESIGN.md",
+      "target": "references/design/mono.md",
+      "reason": "declared source resource",
+      "blob": "2f37f3543f8d439ef2778190d613b4b4a29f7cfc"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/refined/DESIGN.md",
+      "target": "references/design/refined.md",
+      "reason": "declared source resource",
+      "blob": "529e460d8eec6e8c012436505034b5130585b684"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/shadcn/DESIGN.md",
+      "target": "references/design/shadcn.md",
+      "reason": "declared source resource",
+      "blob": "93a4243717ab61291a21daec17b228808080f931"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/simple/DESIGN.md",
+      "target": "references/design/simple.md",
+      "reason": "declared source resource",
+      "blob": "53f845227d00cbc0aa5050424be19d9db9e5d9c9"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/sleek/DESIGN.md",
+      "target": "references/design/sleek.md",
+      "reason": "declared source resource",
+      "blob": "de252abb486b3636f1c3a3c8268283d1e46e0fac"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/tom-modern/DESIGN.md",
+      "target": "references/design/tom-modern.md",
+      "reason": "declared source resource",
+      "blob": "3f8b2c1d5ae08696b0c1d5f9b8bb1ff7d898d3c4"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/warm-editorial/DESIGN.md",
+      "target": "references/design/warm-editorial.md",
+      "reason": "declared source resource",
+      "blob": "491242090884d239a2dc92fa7793b794ee92baea"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/ant/DESIGN.md",
+      "target": "references/design/ant.md",
+      "reason": "declared source resource",
+      "blob": "42c8775099e99ded76cf4c5ea1d299d7a9b92807"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/application/DESIGN.md",
+      "target": "references/design/application.md",
+      "reason": "declared source resource",
+      "blob": "c06befa78ade83074496c956b053fdc53921e494"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/corporate/DESIGN.md",
+      "target": "references/design/corporate.md",
+      "reason": "declared source resource",
+      "blob": "cae8b26307043cabb09cfbf9e5e9945adf495403"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/dashboard/DESIGN.md",
+      "target": "references/design/dashboard.md",
+      "reason": "declared source resource",
+      "blob": "56e999fd4156dd64699851d531e418eb42576173"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/elegant/DESIGN.md",
+      "target": "references/design/elegant.md",
+      "reason": "declared source resource",
+      "blob": "4c255d7f862a4e690376306e56d4f634340788cc"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/enterprise/DESIGN.md",
+      "target": "references/design/enterprise.md",
+      "reason": "declared source resource",
+      "blob": "bcf2ab35b17267b4a6c79d638038c234a1fd5ecb"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/luxury/DESIGN.md",
+      "target": "references/design/luxury.md",
+      "reason": "declared source resource",
+      "blob": "bb3452d59f74b57a0b8b2792bdf659ac82984fed"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/material/DESIGN.md",
+      "target": "references/design/material.md",
+      "reason": "declared source resource",
+      "blob": "9e29058db8024b8e2beab3f87f43407491db6230"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/premium/DESIGN.md",
+      "target": "references/design/premium.md",
+      "reason": "declared source resource",
+      "blob": "cb24fe8aa197ba01802bde08134f139da98912a9"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/professional/DESIGN.md",
+      "target": "references/design/professional.md",
+      "reason": "declared source resource",
+      "blob": "4087c39325ea09df3117bb265e3aa645bd23cc90"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/artistic/DESIGN.md",
+      "target": "references/design/artistic.md",
+      "reason": "declared source resource",
+      "blob": "97e4a8d123c8220f2e4792eac68738ad6acc8da1"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/atelier-zero/DESIGN.md",
+      "target": "references/design/atelier-zero.md",
+      "reason": "declared source resource",
+      "blob": "159f1eb046039ac9c19111f83e45cadeb2552b4e"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/bold/DESIGN.md",
+      "target": "references/design/bold.md",
+      "reason": "declared source resource",
+      "blob": "004a0868a47c7767bbbaf2fdb747a1a2c5adfa9a"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/brutalism/DESIGN.md",
+      "target": "references/design/brutalism.md",
+      "reason": "declared source resource",
+      "blob": "5922713522dbac4e17fe5eb8ac64af7f5adc0e22"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/cafe/DESIGN.md",
+      "target": "references/design/cafe.md",
+      "reason": "declared source resource",
+      "blob": "7a6e9d037c61aa1d59121d4a184ae379a4968836"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/colorful/DESIGN.md",
+      "target": "references/design/colorful.md",
+      "reason": "declared source resource",
+      "blob": "d7bdd30f1c45185288f717371ca19ca09fa81583"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/creative/DESIGN.md",
+      "target": "references/design/creative.md",
+      "reason": "declared source resource",
+      "blob": "2727f862bb12ea9a756d3923c5906241e84489be"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/doodle/DESIGN.md",
+      "target": "references/design/doodle.md",
+      "reason": "declared source resource",
+      "blob": "b893c161783255605ae23751e1460f1d997218da"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/dramatic/DESIGN.md",
+      "target": "references/design/dramatic.md",
+      "reason": "declared source resource",
+      "blob": "4ec5fcf81bee726de0caf72986456ad5e6d54139"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/editorial/DESIGN.md",
+      "target": "references/design/editorial.md",
+      "reason": "declared source resource",
+      "blob": "f67fc5abc6b5d62cdc652b578627134138449eec"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/energetic/DESIGN.md",
+      "target": "references/design/energetic.md",
+      "reason": "declared source resource",
+      "blob": "56747147efba663f8946fb3baa6fe0c8c28f05e3"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/expressive/DESIGN.md",
+      "target": "references/design/expressive.md",
+      "reason": "declared source resource",
+      "blob": "be090af7645f290570184283a28422c873404e58"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/fantasy/DESIGN.md",
+      "target": "references/design/fantasy.md",
+      "reason": "declared source resource",
+      "blob": "82cedf63ef5238b93bb7c4560df1b1f2d240eb1c"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/friendly/DESIGN.md",
+      "target": "references/design/friendly.md",
+      "reason": "declared source resource",
+      "blob": "10b89f75d241aaf80bbc7410eb10eceb4c8417bd"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/kami/DESIGN.md",
+      "target": "references/design/kami.md",
+      "reason": "declared source resource",
+      "blob": "3a62ec48d570e568c20c368132346b4e3159a070"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/lingo/DESIGN.md",
+      "target": "references/design/lingo.md",
+      "reason": "declared source resource",
+      "blob": "e0d6b33809c2031679ec1ea3918de18e7d72d5e2"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/neobrutalism/DESIGN.md",
+      "target": "references/design/neobrutalism.md",
+      "reason": "declared source resource",
+      "blob": "f45b1346177cf8bc0cb635084701fcf78326be88"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/publication/DESIGN.md",
+      "target": "references/design/publication.md",
+      "reason": "declared source resource",
+      "blob": "fda77a69603c479bcf20901c6ef6233de5ae70e2"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/storytelling/DESIGN.md",
+      "target": "references/design/storytelling.md",
+      "reason": "declared source resource",
+      "blob": "714c2968856eae8a37e3ef61d078d174d2c02095"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/urdu/DESIGN.md",
+      "target": "references/design/urdu.md",
+      "reason": "declared source resource",
+      "blob": "c836a16cf75ff5a24a795940b55e1880feffaa6d"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/vibrant/DESIGN.md",
+      "target": "references/design/vibrant.md",
+      "reason": "declared source resource",
+      "blob": "002ebc92f477e0e05791d2f7679901e4ad769b04"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/agentic/DESIGN.md",
+      "target": "references/design/agentic.md",
+      "reason": "declared source resource",
+      "blob": "dfe4e62d495aa13b32281878a8be7e54d026138e"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/bento/DESIGN.md",
+      "target": "references/design/bento.md",
+      "reason": "declared source resource",
+      "blob": "48b685a3fe624ba9c20f4f897da338751ac3f3c0"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/claymorphism/DESIGN.md",
+      "target": "references/design/claymorphism.md",
+      "reason": "declared source resource",
+      "blob": "ef7d5f434dd7f0f8b4b2853c1a445c26a17962dc"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/cosmic/DESIGN.md",
+      "target": "references/design/cosmic.md",
+      "reason": "declared source resource",
+      "blob": "8ab80d125443bb3dd94dcecfd8fad424f6a82a44"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/dithered/DESIGN.md",
+      "target": "references/design/dithered.md",
+      "reason": "declared source resource",
+      "blob": "e0d0758ddbfac8e22301299a6744d77c32bb475f"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/futuristic/DESIGN.md",
+      "target": "references/design/futuristic.md",
+      "reason": "declared source resource",
+      "blob": "7b14407ce9c64d0aa8009a39a8759b6ee981fb12"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/glassmorphism/DESIGN.md",
+      "target": "references/design/glassmorphism.md",
+      "reason": "declared source resource",
+      "blob": "14ed02c1ba9fdc0fa0bf8539b07bc66442f26222"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/gradient/DESIGN.md",
+      "target": "references/design/gradient.md",
+      "reason": "declared source resource",
+      "blob": "20371a66e998d3845b4bcab88ebed278a9f26c8c"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/hud/DESIGN.md",
+      "target": "references/design/hud.md",
+      "reason": "declared source resource",
+      "blob": "d8e22352e6ebae4a05eff6d45c686e6127b28998"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/levels/DESIGN.md",
+      "target": "references/design/levels.md",
+      "reason": "declared source resource",
+      "blob": "8fe4fcb03735188807604a32e3fea88265dcfc5a"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/neon/DESIGN.md",
+      "target": "references/design/neon.md",
+      "reason": "declared source resource",
+      "blob": "2bd6ce90a8cecc0912f1164414a0baebdb2801b1"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/neumorphism/DESIGN.md",
+      "target": "references/design/neumorphism.md",
+      "reason": "declared source resource",
+      "blob": "71642bfb3e54d827cb64cf0c55a57540b5761062"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/pacman/DESIGN.md",
+      "target": "references/design/pacman.md",
+      "reason": "declared source resource",
+      "blob": "e61cb0863475ba573e6b2263c97ea982a36ef51d"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/paper/DESIGN.md",
+      "target": "references/design/paper.md",
+      "reason": "declared source resource",
+      "blob": "3306e19fc82b5a22d645c7e0f801681a0b820a52"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/perspective/DESIGN.md",
+      "target": "references/design/perspective.md",
+      "reason": "declared source resource",
+      "blob": "621d768f1747948a26889a3e6772cb1bf25db119"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/retro/DESIGN.md",
+      "target": "references/design/retro.md",
+      "reason": "declared source resource",
+      "blob": "96ea9e8f2f7797d45cfccdbe3042fd7aa7edd22a"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/skeumorphism/DESIGN.md",
+      "target": "references/design/skeumorphism.md",
+      "reason": "declared source resource",
+      "blob": "4902e4530b02f1cb2bc57ca96589a472c1454d7a"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/spacious/DESIGN.md",
+      "target": "references/design/spacious.md",
+      "reason": "declared source resource",
+      "blob": "612139d570620a33414715b8d60add3504e858e2"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/tetris/DESIGN.md",
+      "target": "references/design/tetris.md",
+      "reason": "declared source resource",
+      "blob": "b0f9b7f1ca92cd493bdd1074a3598bc1a98ea0d1"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/totality-festival/DESIGN.md",
+      "target": "references/design/totality-festival.md",
+      "reason": "declared source resource",
+      "blob": "acc3de05372585c7668c24aff9f612540fccd9c1"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/trading-terminal/DESIGN.md",
+      "target": "references/design/trading-terminal.md",
+      "reason": "declared source resource",
+      "blob": "1c5744eacc225120470ee2c28cafb66ae9816c03"
+    },
+    {
+      "upstream": "open-design",
+      "source": "design-systems/vintage/DESIGN.md",
+      "target": "references/design/vintage.md",
+      "reason": "declared source resource",
+      "blob": "54500c9a000862a100be1d6f80a256bda7415732"
+    },
+    {
       "upstream": "taste-skill",
       "source": "skills/taste-skill/SKILL.md",
       "target": "references/design/taste-skill.md",
       "reason": "declared source resource",
-      "blob": "b72132fcd466da605623ffe96e370b3991fc5285"
+      "blob": "8d88f6903b6d34ff9f8dcfe7e21e1475b59b76b8"
     },
     {
       "upstream": "taste-skill",
-      "source": "skills/gpt-tasteskill/SKILL.md",
-      "target": "references/design/gpt-tasteskill.md",
+      "source": "skills/taste-copywriting/SKILL.md",
+      "target": "references/design/taste-copywriting.md",
       "reason": "declared source resource",
-      "blob": "03ed209b8fdc0a3cd6bccf8a5b3bfffe56aa4558"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/minimalist-skill/SKILL.md",
-      "target": "references/design/minimalist-skill.md",
-      "reason": "declared source resource",
-      "blob": "44ead27ef04ffe79ade0c6df7fd696dbcf7b246b"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/brutalist-skill/SKILL.md",
-      "target": "references/design/brutalist-skill.md",
-      "reason": "declared source resource",
-      "blob": "f5375b908340e1376ed391232a31c5d82d5babfb"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/soft-skill/SKILL.md",
-      "target": "references/design/soft-skill.md",
-      "reason": "declared source resource",
-      "blob": "4038f41ec0137ec92e98ed0151fe3b7038b9329e"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/redesign-skill/SKILL.md",
-      "target": "references/design/redesign-skill.md",
-      "reason": "declared source resource",
-      "blob": "c8304f0c9301385e3641b052d6b25b8af11cb6c1"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/image-to-code-skill/SKILL.md",
-      "target": "references/design/image-to-code-skill.md",
-      "reason": "declared source resource",
-      "blob": "d19f8de112252ea88724c540647cad85b7653d46"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/output-skill/SKILL.md",
-      "target": "references/design/output-skill.md",
-      "reason": "declared source resource",
-      "blob": "d983bbcf040b6f433c624ce2212a2c044ad2da3c"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/stitch-skill/SKILL.md",
-      "target": "references/design/stitch-skill.md",
-      "reason": "declared source resource",
-      "blob": "19d958cdb5f83d14e4021fac942c1bcf8395c042"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/imagegen-frontend-web/SKILL.md",
-      "target": "references/design/imagegen-frontend-web.md",
-      "reason": "declared source resource",
-      "blob": "26b293b8d0088631c41ebefde4a650768d01cf22"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/imagegen-frontend-mobile/SKILL.md",
-      "target": "references/design/imagegen-frontend-mobile.md",
-      "reason": "declared source resource",
-      "blob": "9d8d55f3ca7a77e18329922ea8a67694dee52ebb"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/brandkit/SKILL.md",
-      "target": "references/design/imagegen-brandkit.md",
-      "reason": "declared source resource",
-      "blob": "d76399f666af97ac8c142928e02602d9732e78aa"
-    },
-    {
-      "upstream": "taste-skill",
-      "source": "skills/stitch-skill/DESIGN.md",
-      "target": "references/design/stitch-design-example.md",
-      "reason": "declared source resource",
-      "blob": "ef78a972599e7b1791580a5bcd6cf0242abac65b"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": ".claude/skills/ui-ux-pro-max/SKILL.md",
-      "target": "references/ui-ux-db/README.md",
-      "reason": "declared source resource",
-      "blob": "a64d6c233a6293c05ab70f67156cc7e30284232a"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/scripts/core.py",
-      "target": "references/ui-ux-db/scripts/core.py",
-      "reason": "declared source resource",
-      "blob": "8d02065480ecab6978935133371658789782e093"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/scripts/design_system.py",
-      "target": "references/ui-ux-db/scripts/design_system.py",
-      "reason": "declared source resource",
-      "blob": "d3152e5fb6cd284d03f4169ce63b91f3df40b32d"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/scripts/search.py",
-      "target": "references/ui-ux-db/scripts/search.py",
-      "reason": "declared source resource",
-      "blob": "d782d315f5cf3bb9dc9cbd16d43186e7c6adaf43"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/charts.csv",
-      "target": "references/ui-ux-db/data/charts.csv",
-      "reason": "declared source data",
-      "blob": "c27b726c1162aa79d93f46ef039523666be44187"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/colors.csv",
-      "target": "references/ui-ux-db/data/colors.csv",
-      "reason": "declared source data",
-      "blob": "7b2b0672037001ef08f1686f3d1f1c87e14a71c1"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/icons.csv",
-      "target": "references/ui-ux-db/data/icons.csv",
-      "reason": "declared source data",
-      "blob": "210a8d0863177abe5e559750d076a27216c87e49"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/landing.csv",
-      "target": "references/ui-ux-db/data/landing.csv",
-      "reason": "declared source data",
-      "blob": "f64101ec49882e68b0555da56e328187fd2f9a8c"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/products.csv",
-      "target": "references/ui-ux-db/data/products.csv",
-      "reason": "declared source data",
-      "blob": "0bb9fcb3e03d7f70ca3e53a79de9bea49e585ef0"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/react-performance.csv",
-      "target": "references/ui-ux-db/data/react-performance.csv",
-      "reason": "declared source data",
-      "blob": "671465f29ce8d1b12e1576ab81c7b610161f2f6d"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/styles.csv",
-      "target": "references/ui-ux-db/data/styles.csv",
-      "reason": "declared source data",
-      "blob": "8bacc703fadb0165b0a2b746ca78c80513e0d5b0"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/typography.csv",
-      "target": "references/ui-ux-db/data/typography.csv",
-      "reason": "declared source data",
-      "blob": "51a63f01ac248e51240652131bb342b6606b6856"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/ui-reasoning.csv",
-      "target": "references/ui-ux-db/data/ui-reasoning.csv",
-      "reason": "declared source data",
-      "blob": "8b6ca2fb256e13ff2a0a9dd150f34e1bc2ec8e25"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/ux-guidelines.csv",
-      "target": "references/ui-ux-db/data/ux-guidelines.csv",
-      "reason": "declared source data",
-      "blob": "e347aeda7401aac08879a7b11c3907782c7bcadb"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/app-interface.csv",
-      "target": "references/ui-ux-db/data/web-interface.csv",
-      "reason": "declared source data",
-      "blob": "f34c3cd0de0eee83553b996756e1b999749d56a1"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/google-fonts.csv",
-      "target": "references/ui-ux-db/data/google-fonts.csv",
-      "reason": "actual core.py CSV_CONFIG dependency at this fixed pin",
-      "blob": "45ece9ea26e9df5405b987270067cb88dab79f67"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/app-interface.csv",
-      "target": "references/ui-ux-db/data/app-interface.csv",
-      "reason": "verbatim core.py runtime name; web-interface mapping is retained too",
-      "blob": "f34c3cd0de0eee83553b996756e1b999749d56a1"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/astro.csv",
-      "target": "references/ui-ux-db/data/stacks/astro.csv",
-      "reason": "declared source stack",
-      "blob": "cacba81c96005b527b55bdb56e37d69bd616ca54"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/flutter.csv",
-      "target": "references/ui-ux-db/data/stacks/flutter.csv",
-      "reason": "declared source stack",
-      "blob": "b8dfd0d696bdb885184c271feb0d8722f7d7c655"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/html-tailwind.csv",
-      "target": "references/ui-ux-db/data/stacks/html-tailwind.csv",
-      "reason": "declared source stack",
-      "blob": "51ff57a6808b199e664eda22fbd7736d827d9a9a"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/jetpack-compose.csv",
-      "target": "references/ui-ux-db/data/stacks/jetpack-compose.csv",
-      "reason": "declared source stack",
-      "blob": "971ff9e3074c9a1a414b1a7e69745f286291d3f6"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/nextjs.csv",
-      "target": "references/ui-ux-db/data/stacks/nextjs.csv",
-      "reason": "declared source stack",
-      "blob": "8762161a982279b2bdaad86860d10f0afbfeb13f"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/nuxt-ui.csv",
-      "target": "references/ui-ux-db/data/stacks/nuxt-ui.csv",
-      "reason": "declared source stack",
-      "blob": "7146e84836c504d4374a9b1cace3262b771a2956"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/nuxtjs.csv",
-      "target": "references/ui-ux-db/data/stacks/nuxtjs.csv",
-      "reason": "declared source stack",
-      "blob": "c275d0de8c6a06a06f8439be017af660fefe91bb"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/react-native.csv",
-      "target": "references/ui-ux-db/data/stacks/react-native.csv",
-      "reason": "declared source stack",
-      "blob": "209e893c3b2441813add061270009d9b6fe3e512"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/react.csv",
-      "target": "references/ui-ux-db/data/stacks/react.csv",
-      "reason": "declared source stack",
-      "blob": "9f891f4ab9cc8362b22f919f1dcae5b9853fc9bf"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/shadcn.csv",
-      "target": "references/ui-ux-db/data/stacks/shadcn.csv",
-      "reason": "declared source stack",
-      "blob": "fb86e8d1c135aa384df284f216c3db9c5187ae57"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/svelte.csv",
-      "target": "references/ui-ux-db/data/stacks/svelte.csv",
-      "reason": "declared source stack",
-      "blob": "39b6d2e4404cca19d2afe86529597638e6752d2e"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/swiftui.csv",
-      "target": "references/ui-ux-db/data/stacks/swiftui.csv",
-      "reason": "declared source stack",
-      "blob": "1009d75ccdac6eb667ee141285908a249e82fb50"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/vue.csv",
-      "target": "references/ui-ux-db/data/stacks/vue.csv",
-      "reason": "declared source stack",
-      "blob": "86b05cffdcd30abedf357e21ddf0fe51baed541f"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/threejs.csv",
-      "target": "references/ui-ux-db/data/stacks/threejs.csv",
-      "reason": "actual core.py STACK_CONFIG dependency at this fixed pin",
-      "blob": "7035a99742baa094c42e551c03048c02715164a3"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/angular.csv",
-      "target": "references/ui-ux-db/data/stacks/angular.csv",
-      "reason": "actual core.py STACK_CONFIG dependency at this fixed pin",
-      "blob": "75cb670f247923ba78946501c004e36dd37d3407"
-    },
-    {
-      "upstream": "ui-ux-pro-max",
-      "source": "src/ui-ux-pro-max/data/stacks/laravel.csv",
-      "target": "references/ui-ux-db/data/stacks/laravel.csv",
-      "reason": "actual core.py STACK_CONFIG dependency at this fixed pin",
-      "blob": "c32f2084373cc2f917c414949bb8e691825a529e"
+      "blob": "a58eb576c3fdbbbc4e00be518e1ee9751dfd1df7"
     }
   ]
 }

@@ -150,7 +150,7 @@ Applies to `skills/coding-agent-sessions/`.
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: retains the Python 3.11+ standard-library implementation (omitting upstream development-only files `pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) and adapts it with DSH resource/authority boundaries, `~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples.
-- `skills/frontend/references/perfection/state-and-flow.md`, state/flow and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{clone-from-url,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, and `573e7885f6` rather than verbatim upstream copies.
+- `skills/frontend/references/perfection/state-and-flow.md`, `skills/frontend/references/design/dribbble.md`, and state/flow, visual-research, and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{README,_INDEX,clone-from-url,design-system-architecture,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df` rather than verbatim upstream copies.
 
 ```text
 # License
@@ -241,17 +241,17 @@ management and policies by vote, contract, or otherwise. Control can be direct o
 
 ## 6. Frontend Skill Bundled References
 
-The DSMM-maintained frontend router, index, guidance, and modifications remain under the root `LICENSE` (`LicenseRef-AAAPL`). The separable third-party files bundled under `skills/frontend/references/` retain their original licenses below. Path mapping (and shipping both `app-interface.csv` and `web-interface.csv` under `references/ui-ux-db/data/`) are the only layout changes; third-party resource bytes are copied verbatim from fixed commits recorded in `scripts/frontend-recipe.mjs` and `scripts/frontend-materialized.json`.
+The DSMM-maintained frontend router, index, guidance, and modifications remain under the root `LICENSE` (`LicenseRef-AAAPL`). The separable third-party files bundled under `skills/frontend/references/` retain their original licenses below. Path mapping is the only layout change; third-party resource bytes are copied verbatim from fixed commits recorded in `scripts/frontend-recipe.mjs` and `scripts/frontend-materialized.json`.
 
 Trademark notice: Product names, brands, typefaces, and trademarks referenced in design-system documentation remain their owners' property. These references grant no trademark, font-binary, logo, or proprietary-asset rights, and do not imply affiliation or endorsement.
 
 ### 6.1 Open Design (Apache-2.0)
 
-Applies to brand design-system files under `skills/frontend/references/design/<brand>.md` (excluding project-original `aside.md`, `README.md`, `_INDEX.md`, `clone-from-url.md`, `design-system-architecture.md`, `interaction-skill.md`, `react-dev-tooling-skill.md`, and the taste-skill files below).
+Applies to brand and aesthetic-archetype design-system files under `skills/frontend/references/design/<system>.md` (excluding project-original `aside.md`, `README.md`, `_INDEX.md`, `clone-from-url.md`, `design-system-architecture.md`, `dribbble.md`, `interaction-skill.md`, `react-dev-tooling-skill.md`, and the taste-skill files below).
 
 - Source: https://github.com/nexu-io/open-design
-- Pinned commit: `6afe7eae156bfa29251a51fd0636649c257f7444`
-- Mapping: `design-systems/<brand>/DESIGN.md` -> `skills/frontend/references/design/<brand>.md` (dots replaced with dashes in upstream directory lookup). No root `NOTICE` file exists in this upstream commit.
+- Pinned commit: `cf58d3857424853f2307c92566c48cdd314c2c12`
+- Mapping: `design-systems/<system>/DESIGN.md` -> `skills/frontend/references/design/<system>.md` (dots replaced with dashes in upstream directory lookup). No root `NOTICE` file exists in this upstream commit.
 
 ```text
                                  Apache License
@@ -436,46 +436,15 @@ Applies to brand design-system files under `skills/frontend/references/design/<b
 
 ### 6.2 taste-skill (MIT)
 
-Applies to `skills/frontend/references/design/{taste-skill,gpt-tasteskill,minimalist-skill,brutalist-skill,soft-skill,redesign-skill,image-to-code-skill,output-skill,stitch-skill,imagegen-frontend-web,imagegen-frontend-mobile,imagegen-brandkit,stitch-design-example}.md`.
+Applies to `skills/frontend/references/design/{taste-skill,taste-copywriting}.md`.
 
 - Source: https://github.com/Leonxlnx/taste-skill
-- Pinned commit: `06d6028b5c623016c59ce8536f578e5a1127b499`
+- Pinned commit: `bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb`
 
 ```text
 MIT License
 
 Copyright (c) 2026 Leonxlnx
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
-### 6.3 UI/UX Pro Max (MIT)
-
-Applies to `skills/frontend/references/ui-ux-db/`.
-
-- Source: https://github.com/nextlevelbuilder/ui-ux-pro-max-skill
-- Pinned commit: `f32d6a61cdf0bfd57404c45854583fd19ff95088`
-
-```text
-MIT License
-
-Copyright (c) 2024 Next Level Builder
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
