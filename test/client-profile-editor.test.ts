@@ -17,7 +17,7 @@ import type { MenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 import type { ProfilesActions, ProfilesViewSnapshot } from "../src/client/controller.js";
 import type { RoleCallObservationState } from "../src/client/role-call-observations.js";
 import type { SubagentRoutingViewSnapshot } from "../src/client/subagent-routing-controller.js";
-import type { SubagentRoutingSessionProfileScope } from "../src/subagent-routing-types.js";
+import type { SubagentEncouragementPolicy, SubagentRoutingSessionProfileScope } from "../src/subagent-routing-types.js";
 import type { DsmmProfilesRemote } from "../src/profile-remote.js";
 import type { ProfileSnapshot, SessionProfileSnapshot, SessionProfileSelectRequest } from "../src/profile-types.js";
 import type { RemoteResult } from "@deepseek-ai/dsh-typert-protocol";
@@ -132,6 +132,7 @@ type HeaderInput = ProfilesActions & {
   useRouting?(selector: (value: SubagentRoutingViewSnapshot | null) => SubagentRoutingViewSnapshot | null): SubagentRoutingViewSnapshot | null;
   readRoutingView?(): SubagentRoutingViewSnapshot | null;
   setRoutingEnabled?(enabled: boolean | null): Promise<void>;
+  setRoutingPolicy?(policy: SubagentEncouragementPolicy | null): Promise<void>;
   setRoutingProfile?(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void>;
   refreshRouting?(): Promise<void>;
   useInputToolbarMounted?(selector: (value: boolean) => boolean): boolean;
@@ -459,7 +460,7 @@ test("root menu without native preparation rejects stale welcome actions and app
     const welcome = headerMenu(headerTree(component, f.controller));
     const entries = welcome.props.items;
     assert.ok(entries.some(entry => "type" in entry && entry.type === "label" && entry.id === "@status" && entry.text.length > 0));
-    const leafItems = flattenMenuEntries(entries).filter(entry => !("type" in entry) && !("submenu" in entry && entry.submenu !== undefined) && entry.id !== "@status-refresh");
+    const leafItems = flattenMenuEntries(entries).filter(entry => !("type" in entry) && !("submenu" in entry && entry.submenu !== undefined));
     assert.ok(leafItems.length > 0 && leafItems.every(entry => "disabled" in entry && entry.disabled));
     assert.equal(f.controller.store.getSnapshot().currentSessionId, null);
 
@@ -1875,6 +1876,7 @@ test("header menu integrates per-session native subagent routing controls with s
       routingEnabled: true,
       orchestratorEnabled: true,
       encourageSubagent: false,
+      encouragementPolicy: "standard",
     },
     editor: null,
     dirty: false,
@@ -1898,6 +1900,9 @@ test("header menu integrates per-session native subagent routing controls with s
       profileScope: "inherit",
       defaultProfileId: "r1",
       encourageSubagent: false,
+      encouragementPolicy: "standard",
+      encouragementPolicyOverride: null,
+      inheritedEncouragementPolicy: "standard",
       revision: "routing-rev-1",
       canModify: true,
     },
@@ -1920,6 +1925,7 @@ test("header menu integrates per-session native subagent routing controls with s
       useRouting: select => select(state),
       readRoutingView: () => liveRouting,
       setRoutingEnabled: async enabled => { calls.push(`enabled:${String(enabled)}`); },
+      setRoutingPolicy: async policy => { calls.push(`policy:${String(policy)}`); },
       setRoutingProfile: async (scope, profileId) => { calls.push(`profile:${scope}:${profileId ?? ""}`); },
       refreshRouting: async () => { calls.push("refreshRouting"); },
       t: translate,
@@ -1932,27 +1938,48 @@ test("header menu integrates per-session native subagent routing controls with s
     assert.ok(trigger);
     assert.equal(trigger.props.children, undefined);
     assert.equal(trigger.props["aria-label"], en.headerProfileLabel);
-    assert.equal(trigger.props["data-active-dot"], "true");
+    assert.equal(trigger.props["data-active-dot"], undefined);
 
     const menu = headerMenu(tree);
     assert.equal(selectedProfileId(tree), "__dsmm_captured_default__");
-    assert.deepEqual(selectedRoutingIds(tree), ["@routing-profile:inherit"]);
+    assert.deepEqual(selectedRoutingIds(tree), ["@routing-policy:inherit", "@routing-profile:inherit"]);
     assert.ok(findMenuEntry(tree, "@routing-toggle"));
     assert.equal(findMenuEntry(tree, "@routing-toggle-inherit"), undefined);
+    assert.ok(findMenuEntry(tree, "@routing-policy:inherit"));
+    assert.ok(findMenuEntry(tree, "@routing-policy:standard"));
+    assert.ok(findMenuEntry(tree, "@routing-policy:all"));
+    assert.ok(findMenuEntry(tree, "@routing-policy:starred-only"));
     assert.ok(findMenuEntry(tree, "@routing-profile:r1"));
     assert.ok(findMenuEntry(tree, "@routing-profile:r2"));
     assert.equal(menuRowDisabled(tree, "@routing-toggle"), false);
+    assert.equal(menuRowDisabled(tree, "@routing-policy:starred-only"), false);
     assert.equal(menuRowDisabled(tree, "@routing-profile:r2"), false);
+    assert.equal(findMenuEntry(tree, "@status-refresh"), undefined);
+    const routingStatusRow = findMenuEntry(tree, "@status-routing");
+    assert.ok(routingStatusRow && "text" in routingStatusRow && routingStatusRow.text.includes("Fast Routing") && routingStatusRow.text.includes(en.headerRoutingPolicyStandard));
 
     menu.props.onSelect("@routing-toggle");
+    menu.props.onSelect("@routing-policy:starred-only");
+    menu.props.onSelect("@routing-policy:all");
+    menu.props.onSelect("@routing-policy:standard");
+    menu.props.onSelect("@routing-policy:inherit");
     menu.props.onSelect("@routing-profile:r2");
     menu.props.onSelect("@routing-profile:none");
     menu.props.onSelect("@routing-profile:inherit");
     menu.props.onSelect("@refresh");
-    menu.props.onSelect("@status-refresh");
-    assert.deepEqual(calls, ["enabled:false", "profile:selected:r2", "profile:none:", "profile:inherit:", "refreshRouting", "refreshRouting"]);
+    assert.deepEqual(calls, [
+      "enabled:false",
+      "policy:starred-only",
+      "policy:all",
+      "policy:standard",
+      "policy:null",
+      "profile:selected:r2",
+      "profile:none:",
+      "profile:inherit:",
+      "refreshRouting",
+    ]);
 
-    // Explicit session override shows @routing-toggle-inherit and selects the chosen profile
+    // Explicit session override shows @routing-toggle-inherit and selects policy & profile independently
     calls.length = 0;
     liveRouting = makeRoutingState({
       sessionViewEpoch: 2,
@@ -1960,34 +1987,88 @@ test("header menu integrates per-session native subagent routing controls with s
         ...makeRoutingState().session!,
         enabled: false,
         enabledOverride: false,
+        encouragementPolicy: "starred-only",
+        encouragementPolicyOverride: "starred-only",
         profileScope: "selected",
         profileId: "r2",
       },
     });
     // Stale menu rendered at epoch 1 must not dispatch after live view advances to epoch 2
     menu.props.onSelect("@routing-toggle");
+    menu.props.onSelect("@routing-policy:all");
     assert.deepEqual(calls, []);
 
     const overrideTree = render();
     const overrideMenu = headerMenu(overrideTree);
-    assert.deepEqual(selectedRoutingIds(overrideTree), ["@routing-profile:r2"]);
+    assert.deepEqual(selectedRoutingIds(overrideTree), ["@routing-policy:starred-only", "@routing-profile:r2"]);
     assert.ok(findMenuEntry(overrideTree, "@routing-toggle-inherit"));
     overrideMenu.props.onSelect("@routing-toggle");
     overrideMenu.props.onSelect("@routing-toggle-inherit");
-    assert.deepEqual(calls, ["enabled:true", "enabled:null"]);
+    overrideMenu.props.onSelect("@routing-policy:inherit");
+    assert.deepEqual(calls, ["enabled:true", "enabled:null", "policy:null"]);
 
-    // Busy / read-only routing session disables routing actions
+    // Updating routing disables routing actions AND footer @refresh
     liveRouting = makeRoutingState({
       sessionViewEpoch: 3,
+      sessionBusy: "update",
+    });
+    const updatingTree = render();
+    assert.equal(menuRowDisabled(updatingTree, "@routing-toggle"), true);
+    assert.equal(menuRowDisabled(updatingTree, "@routing-policy:starred-only"), true);
+    assert.equal(menuRowDisabled(updatingTree, "@routing-profile:r1"), true);
+    assert.equal(headerMenu(updatingTree).props.footer[0]?.disabled, true);
+
+    // Read-only routing session disables routing actions
+    liveRouting = makeRoutingState({
+      sessionViewEpoch: 4,
       session: {
         ...makeRoutingState().session!,
         canModify: false,
-        unavailableReason: "busy",
+        unavailableReason: "not-owned",
       },
     });
-    const busyTree = render();
-    assert.equal(menuRowDisabled(busyTree, "@routing-toggle"), true);
-    assert.equal(menuRowDisabled(busyTree, "@routing-profile:r1"), true);
+    const readOnlyTree = render();
+    assert.equal(menuRowDisabled(readOnlyTree, "@routing-toggle"), true);
+    assert.equal(menuRowDisabled(readOnlyTree, "@routing-policy:all"), true);
+    assert.equal(menuRowDisabled(readOnlyTree, "@routing-profile:r1"), true);
+
+    // Running profile session (busy overlay/mode) does NOT block routing menu operations
+    const runningCalls: string[] = [];
+    const runningFixture = fixture({
+      describeSession: async id => success({
+        ...session(id),
+        canApplyOverlay: false,
+        applyOverlayUnavailableReason: "busy",
+        canToggleMode: false,
+        toggleModeUnavailableReason: "busy",
+      }),
+    });
+    try {
+      await runningFixture.controller.refresh();
+      runningFixture.controller.setSession("routing-session");
+      await settle(runningFixture.controller);
+      liveRouting = makeRoutingState({ sessionViewEpoch: 5 });
+      const runningTree = component({
+        ...runningFixture.controller.actions,
+        readProfileView: runningFixture.controller.store.getSnapshot,
+        useProfiles: select => select(runningFixture.controller.store.getSnapshot()),
+        useRouting: select => select(liveRouting),
+        readRoutingView: () => liveRouting,
+        setRoutingEnabled: async enabled => { runningCalls.push(`enabled:${String(enabled)}`); },
+        setRoutingPolicy: async policy => { runningCalls.push(`policy:${String(policy)}`); },
+        setRoutingProfile: async (scope, profileId) => { runningCalls.push(`profile:${scope}:${profileId ?? ""}`); },
+        refreshRouting: async () => { runningCalls.push("refreshRouting"); },
+        t: translate,
+      });
+      assert.equal(menuRowDisabled(runningTree, "@routing-toggle"), false);
+      assert.equal(menuRowDisabled(runningTree, "@routing-policy:starred-only"), false);
+      assert.equal(menuRowDisabled(runningTree, "@routing-profile:r2"), false);
+      headerMenu(runningTree).props.onSelect("@routing-policy:starred-only");
+      headerMenu(runningTree).props.onSelect("@routing-profile:r2");
+      assert.deepEqual(runningCalls, ["policy:starred-only", "profile:selected:r2"]);
+    } finally {
+      runningFixture.controller.dispose();
+    }
   } finally {
     f.controller.dispose();
   }
@@ -2070,15 +2151,16 @@ test("composer toolbar placement opens upward, suppresses header duplicate, and 
     assert.equal(closedMenu.props.submenuBackLabel, en.headerMenuBack);
     const trigger = elements(closedTree).find(node => node.type === NativeProfileButton)!;
     assert.equal(String(trigger.props.className).includes("dsmm-input-trigger"), true);
+    assert.equal(trigger.props["data-active-dot"], undefined);
 
     // Opening the dropdown subscribes on demand and shows connecting state first.
     (trigger.props.onClick as () => void)();
     const connectingTree = renderInput();
     assert.equal(activeSubagentSubscriptions, 1);
-    const connectingRow = findMenuEntry(connectingTree, "@status-agents-state");
+    const connectingRow = findMenuEntry(connectingTree, "@status-agents-summary");
     assert.ok(connectingRow && "text" in connectingRow && connectingRow.text === en.headerStatusAgentsLoading);
 
-    // Live subagent observation updates the status submenu.
+    // Live subagent observation updates the compact status submenu without verbose diagnostics/details.
     obsState = {
       sessionId: "toolbar-session",
       status: "live",
@@ -2102,11 +2184,16 @@ test("composer toolbar placement opens upward, suppresses header duplicate, and 
     };
     for (const listener of subagentListeners) listener();
     const liveTree = renderInput();
-    const agentRow = findMenuEntry(liveTree, "@status-agent:call-1");
-    assert.ok(agentRow && "text" in agentRow && agentRow.text.includes("dsmm-planner (high)") && agentRow.text.includes("m-plan"));
-    assert.ok(findMenuEntry(liveTree, "@status-module:deepwork"));
-    assert.ok(findMenuEntry(liveTree, "@status-role:dsmm-planner"));
-    assert.equal(menuRowDisabled(liveTree, "@status-refresh"), false);
+    const agentsSummaryRow = findMenuEntry(liveTree, "@status-agents-summary");
+    assert.ok(agentsSummaryRow && "text" in agentsSummaryRow && agentsSummaryRow.text === "Direct subagents: 1 active · 0 done");
+    assert.ok(findMenuEntry(liveTree, "@status-profile"));
+    assert.ok(findMenuEntry(liveTree, "@status-mode"));
+    assert.ok(findMenuEntry(liveTree, "@status-routing"));
+    assert.equal(findMenuEntry(liveTree, "@status-agent:call-1"), undefined);
+    assert.equal(findMenuEntry(liveTree, "@status-module:deepwork"), undefined);
+    assert.equal(findMenuEntry(liveTree, "@status-role:dsmm-planner"), undefined);
+    assert.equal(findMenuEntry(liveTree, "@status-diagnostics-heading"), undefined);
+    assert.equal(findMenuEntry(liveTree, "@status-refresh"), undefined);
 
     // Closing the menu immediately unsubscribes.
     headerMenu(liveTree).props.onClose();
@@ -2119,6 +2206,33 @@ test("composer toolbar placement opens upward, suppresses header duplicate, and 
     assert.notEqual(renderHeader(), null);
   } finally {
     inputHooks.unmount();
+    f.controller.dispose();
+  }
+});
+
+test("compact status submenu shows diagnostics section and warn pill only when attention is needed", async () => {
+  const component = await nativeHeaderComponent();
+  const f = fixture({
+    describeSession: async id => success({
+      ...session(id),
+      warnings: [{ severity: "warning", code: "blank-label", field: "label", reason: "The label is blank; the profile ID is used for display." }],
+      subagentRuntime: { binding: "stock", deliveryFenceReady: true, restartRequired: true },
+    }),
+  });
+  try {
+    await f.controller.refresh();
+    f.controller.setSession("attention-session");
+    await settle(f.controller);
+
+    const tree = headerTree(component, f.controller);
+    const statusItem = headerMenu(tree).props.items.find(entry => !("type" in entry) && entry.id === "@submenu-status");
+    assert.ok(statusItem && !("type" in statusItem));
+    const warnPill = elements(statusItem.label).find(node => String(node.props.className ?? "").includes("is-warn"));
+    assert.ok(warnPill, "attention conditions must surface the warn pill on @submenu-status");
+    assert.ok(findMenuEntry(tree, "@status-diagnostics-heading"));
+    assert.ok(findMenuEntry(tree, "@warning:blank-label"));
+    assert.ok(findMenuEntry(tree, "@status-restart"));
+  } finally {
     f.controller.dispose();
   }
 });

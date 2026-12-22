@@ -13,7 +13,8 @@ import type { HostObservable, InjectFace, PropsLocale } from "@deepseek-ai/dsh-c
 import type { ProfilesActions, ProfilesController, ProfilesIssue, ProfilesViewSnapshot } from "./controller.js";
 import type { RoleCallObservationState } from "./role-call-observations.js";
 import type { SubagentRoutingViewSnapshot } from "./subagent-routing-controller.js";
-import type { SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
+import { isSubagentEncouragementPolicy, SUBAGENT_ENCOURAGEMENT_POLICIES } from "../subagent-routing-types.js";
+import type { SubagentEncouragementPolicy, SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
 import { sessionFallback, sessionProfileLabels } from "./session-labels.js";
 import { IssueDetails, ProfileWarnings, profileWarnings } from "./diagnostics.js";
 import { RoleAvailability } from "./RoleAvailability.js";
@@ -22,13 +23,13 @@ import { isSafeDiagnosticField } from "../profile-diagnostics.js";
 import { isConfigRevision } from "../config-revision.js";
 import { sourceRelationship, writableSelectionVersion } from "./configuration-display.js";
 import type { SessionActionUnavailableReason } from "../profile-types.js";
-import type { DsmmProfileScope } from "../settings.js";
 
 type Injected = ProfilesActions & { hooks: { profiles: ProfilesController["store"] }; readProfileView: ProfilesController["store"]["getSnapshot"] };
 type RoutingInjected = InjectFace<{
   hooks: { routing: HostObservable<SubagentRoutingViewSnapshot | null> };
   readRoutingView: () => SubagentRoutingViewSnapshot | null;
   setRoutingEnabled: (enabled: boolean | null) => Promise<void>;
+  setRoutingPolicy: (policy: SubagentEncouragementPolicy | null) => Promise<void>;
   setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => Promise<void>;
   refreshRouting: () => Promise<void>;
 }>;
@@ -74,10 +75,10 @@ function submenuRow(main: ReactNode, options?: { selected?: boolean; trailing?: 
   );
 }
 
-function scopeText(scope: DsmmProfileScope, t: PropsLocale<"settings.dsmm-profiles">["t"]): string {
-  if (scope === "session-override") return t("headerScopeSessionOverride");
-  if (scope === "global-default") return t("headerScopeGlobalDefault");
-  return t("headerScopeBaseline");
+function routingPolicyLabel(policy: SubagentEncouragementPolicy, t: PropsLocale<"settings.dsmm-profiles">["t"]): string {
+  if (policy === "all") return t("headerRoutingPolicyAll");
+  if (policy === "starred-only") return t("headerRoutingPolicyStarredOnly");
+  return t("headerRoutingPolicyStandard");
 }
 
 function useRoleCallsWhenOpen(
@@ -423,6 +424,32 @@ export function SessionProfiles(props: SessionProfilesProps) {
       });
     }
     if (routingSession !== null) {
+      const routingPolicySelectedId = routingSession.encouragementPolicyOverride === null
+        ? "@routing-policy:inherit"
+        : `@routing-policy:${routingSession.encouragementPolicyOverride}`;
+      const inheritedPolicyName = routingPolicyLabel(routingSession.inheritedEncouragementPolicy, t);
+      routingEntries.push(
+        { type: "separator", id: "@routing-policy-separator" },
+        { type: "label", id: "@routing-policy-heading", text: t("headerRoutingPolicyHeading") },
+        {
+          id: "@routing-policy:inherit",
+          label: submenuRow(t("headerRoutingPolicyInherit"), {
+            selected: routingPolicySelectedId === "@routing-policy:inherit",
+            trailing: <span className="dsmm-menu-pill is-muted">{inheritedPolicyName}</span>,
+          }),
+          disabled: !routingCanModify,
+        },
+        ...SUBAGENT_ENCOURAGEMENT_POLICIES.map(policy => {
+          const entryId = `@routing-policy:${policy}`;
+          return {
+            id: entryId,
+            label: submenuRow(routingPolicyLabel(policy, t), {
+              selected: routingPolicySelectedId === entryId,
+            }),
+            disabled: !routingCanModify,
+          };
+        }),
+      );
       const defaultRoutingName = routingSession.defaultProfileId === null
         ? t("headerRoutingNoneShort")
         : routingProfiles.find(profile => profile.id === routingSession.defaultProfileId)?.label?.trim() || routingSession.defaultProfileId;
@@ -435,6 +462,7 @@ export function SessionProfiles(props: SessionProfilesProps) {
             : undefined;
       routingEntries.push(
         { type: "separator", id: "@routing-profiles-separator" },
+        { type: "label", id: "@routing-profiles-heading", text: t("headerRoutingProfilesHeading") },
         {
           id: "@routing-profile:inherit",
           label: submenuRow(t("headerRoutingProfileInherit"), {
@@ -497,161 +525,107 @@ export function SessionProfiles(props: SessionProfilesProps) {
     });
   }
 
-  // Submenu 3: Read-only session status overview (pure MenuLabel rows + bottom refresh action)
+  // Submenu 3: Compact read-only session status overview
   let binding = session?.subagentRuntime;
   try { if (binding !== undefined) binding = parseSubagentRuntimeAdmissionView(binding); } catch { binding = undefined; }
   const restartFields = session?.configuration?.restartRequired ?? [];
-  const hasAttention = (state.sessionIssue !== null && !state.sessionReadinessPending)
-    || state.sessionUnconfirmed
-    || session?.refreshRequired === true
-    || session?.selection.refreshRequired === true
-    || activeWarnings.length > 0
-    || Boolean(fallback)
-    || binding?.restartRequired === true
-    || restartFields.length > 0;
+  const runtimeUnavailable = binding !== undefined && (binding.binding === "unavailable" || !binding.deliveryFenceReady);
+  const routingIssue = id !== null && routingState !== null && routingState.currentSessionId === id ? routingState.sessionIssue : null;
+  const attentionRows: MenuEntry[] = [];
+  if (fallback) {
+    attentionRows.push({ type: "label", id: "@fallback", text: fallback });
+  }
+  for (const warning of activeWarnings) {
+    attentionRows.push({ type: "label", id: `@warning:${warning.code}`, text: t("warningMarker", { code: warning.code, field: warning.field }) });
+  }
+  if (diagnostic !== null) {
+    attentionRows.push(
+      { type: "label", id: "@diagnostic", text: diagnosticText },
+      { type: "label", id: "@retry", text: retryHint },
+    );
+  }
+  if (state.sessionUnconfirmed && diagnostic === null) {
+    attentionRows.push({ type: "label", id: "@status-unconfirmed", text: t("sessionUnconfirmedRefresh") });
+  }
+  if (session?.refreshRequired === true || session?.selection.refreshRequired === true) {
+    attentionRows.push({ type: "label", id: "@status-refresh-required", text: t("sessionCommittedRefresh") });
+  }
+  if (routingIssue !== null) {
+    attentionRows.push({
+      type: "label",
+      id: "@status-routing-issue",
+      text: t(routingIssue.code === "conflict" ? "headerRoutingConflict" : routingIssue.code === "busy" ? "headerBusy" : "headerRoutingUnavailable"),
+    });
+  }
+  if (runtimeUnavailable && binding !== undefined) {
+    attentionRows.push({
+      type: "label",
+      id: "@status-runtime-unavailable",
+      text: binding.reason !== undefined
+        ? `${t("headerStatusRuntimeUnavailable")} (${t("bindingReason", { reason: binding.reason })})`
+        : t("headerStatusRuntimeUnavailable"),
+    });
+  }
+  if (binding?.restartRequired === true || restartFields.length > 0) {
+    attentionRows.push({
+      type: "label",
+      id: "@status-restart",
+      text: restartFields.length > 0
+        ? t("headerStatusRestartFields", { fields: restartFields.slice(0, 4).join(", ") })
+        : t("headerStatusRestartRequired"),
+    });
+  }
+  const hasAttention = attentionRows.length > 0;
   const observedCalls = roleCalls?.status === "live" ? [...roleCalls.calls.values()] : [];
   const activeCallCount = observedCalls.filter(call => call.phase !== "settled").length;
   const settledCallCount = observedCalls.length - activeCallCount;
+  const modeSummaryState = mode === undefined
+    ? t("headerPillUnavailable")
+    : mode.locked
+      ? t("headerPillLocked")
+      : mode.active
+        ? t("headerPillOn")
+        : t("headerPillOff");
+  const routingSummaryText = (() => {
+    if (id === null || routingState === null) return t("headerStatusRoutingUnavailable");
+    if (routingSession === null) {
+      return routingState.sessionBusy === "read" ? t("headerStatusRoutingLoading") : t("headerStatusRoutingUnavailable");
+    }
+    if (!routingSession.enabled) return t("headerStatusRoutingOff");
+    const activeProfileName = routingSession.profileId === null
+      ? null
+      : routingSession.profileLabel?.trim()
+        || routingState.snapshot?.profiles.find(profile => profile.id === routingSession.profileId)?.label?.trim()
+        || routingSession.profileId;
+    const policyName = routingPolicyLabel(routingSession.encouragementPolicy, t);
+    return activeProfileName === null
+      ? t("headerStatusRoutingOnNoProfile", { policy: policyName })
+      : t("headerStatusRoutingOn", { profile: activeProfileName, policy: policyName });
+  })();
   const statusEntries: MenuEntry[] = [
     { type: "label", id: "@status-profile", text: currentLabel },
+    { type: "label", id: "@status-mode", text: t("headerStatusModeLine", { state: modeSummaryState }) },
+    { type: "label", id: "@status-routing", text: routingSummaryText },
   ];
-  if (session !== null) {
-    statusEntries.push({ type: "label", id: "@status-scope", text: t("headerStatusScopeLabel", { scope: scopeText(session.scope, t) }) });
-  }
-  if (session !== null && (session.modules?.length || binding !== undefined || restartFields.length > 0)) {
-    statusEntries.push(
-      { type: "separator", id: "@status-modules-separator" },
-      { type: "label", id: "@status-modules-heading", text: t("headerStatusModulesHeading") },
-    );
-    for (const mod of session.modules ?? []) {
-      const active = mod.admitted ?? mod.desired.enabled;
-      statusEntries.push({
-        type: "label",
-        id: `@status-module:${mod.descriptor.id}`,
-        text: t("headerStatusModuleLine", { name: mod.descriptor.label, state: t(active ? "enabled" : "disabled") }),
-      });
-    }
-    if (binding !== undefined) {
-      statusEntries.push({
-        type: "label",
-        id: "@status-runtime",
-        text: t("headerStatusRuntimeLine", {
-          ready: t(binding.deliveryFenceReady ? "enabled" : "disabled"),
-          restart: t(binding.restartRequired ? "enabled" : "disabled"),
-        }),
-      });
-      if (binding.reason !== undefined) {
-        statusEntries.push({ type: "label", id: "@status-runtime-reason", text: t("bindingReason", { reason: binding.reason }) });
-      }
-    }
-    if (restartFields.length > 0) {
-      statusEntries.push({ type: "label", id: "@status-restart-fields", text: t("headerStatusRestartFields", { fields: restartFields.slice(0, 4).join(", ") }) });
-    }
-  }
-  if (session !== null) {
-    const roles = session.roles ?? [];
-    const admittedRoles = roles.filter(role => role.admitted);
-    statusEntries.push(
-      { type: "separator", id: "@status-roles-separator" },
-      { type: "label", id: "@status-roles-heading", text: t("headerStatusRolesHeading", { admitted: String(admittedRoles.length), total: String(roles.length) }) },
-    );
-    if (roles.length === 0) {
-      statusEntries.push({ type: "label", id: "@status-roles-empty", text: t("headerStatusRolesNone") });
-    } else {
-      const shown = admittedRoles.slice(0, 6);
-      for (const role of shown) {
-        statusEntries.push({ type: "label", id: `@status-role:${role.id}`, text: role.id });
-      }
-      if (admittedRoles.length > shown.length) {
-        statusEntries.push({ type: "label", id: "@status-roles-more", text: t("headerStatusRolesMore", { count: String(admittedRoles.length - shown.length) }) });
-      }
-    }
-  }
-  if (session?.rolePolicy !== undefined) {
-    const policy = session.rolePolicy;
-    const routeText = policy.route === undefined
-      ? t("inheritRoute")
-      : `${policy.route.provider}/${policy.route.model}${policy.route.reasoningEffort === undefined ? "" : ` (${policy.route.reasoningEffort})`}`;
-    statusEntries.push(
-      { type: "separator", id: "@status-policy-separator" },
-      { type: "label", id: "@status-policy-heading", text: t("headerStatusPolicyHeading") },
-      {
-        type: "label",
-        id: "@status-policy",
-        text: t("roleState", {
-          route: routeText,
-          strategy: policy.strategy,
-          retries: String(policy.retries),
-          failures: String(policy.rateLimitFailures),
-          switches: String(policy.switches),
-          delay: String(policy.totalDelayMs),
-        }),
-      },
-    );
-  }
   if (id !== null && props.observeRoleCalls !== undefined) {
+    const agentsText = roleCalls === null || roleCalls.status === "connecting"
+      ? t("headerStatusAgentsLoading")
+      : roleCalls.status === "stale"
+        ? t("headerStatusAgentsStale")
+        : roleCalls.status === "unavailable"
+          ? t("headerStatusAgentsUnavailable")
+          : observedCalls.length === 0
+            ? t("headerStatusAgentsEmpty")
+            : t("headerStatusAgentsSummary", { active: String(activeCallCount), settled: String(settledCallCount) });
+    statusEntries.push({ type: "label", id: "@status-agents-summary", text: agentsText });
+  }
+  if (attentionRows.length > 0) {
     statusEntries.push(
-      { type: "separator", id: "@status-agents-separator" },
-      { type: "label", id: "@status-agents-heading", text: t("headerStatusAgentsHeading") },
+      { type: "separator", id: "@status-diagnostics-separator" },
+      { type: "label", id: "@status-diagnostics-heading", text: t("headerStatusDiagnosticsHeading") },
+      ...attentionRows,
     );
-    if (roleCalls === null || roleCalls.status === "connecting") {
-      statusEntries.push({ type: "label", id: "@status-agents-state", text: t("headerStatusAgentsLoading") });
-    } else if (roleCalls.status === "stale") {
-      statusEntries.push({ type: "label", id: "@status-agents-state", text: t("headerStatusAgentsStale") });
-    } else if (roleCalls.status === "unavailable") {
-      statusEntries.push({ type: "label", id: "@status-agents-state", text: t("headerStatusAgentsUnavailable") });
-    } else if (observedCalls.length === 0) {
-      statusEntries.push({ type: "label", id: "@status-agents-empty", text: t("headerStatusAgentsEmpty") });
-    } else {
-      statusEntries.push({
-        type: "label",
-        id: "@status-agents-summary",
-        text: t("headerStatusAgentsSummary", { active: String(activeCallCount), settled: String(settledCallCount) }),
-      });
-      const ordered = [...observedCalls].sort((a, b) => (a.phase === "settled" ? 1 : 0) - (b.phase === "settled" ? 1 : 0));
-      const shown = ordered.slice(0, 6);
-      for (const call of shown) {
-        const phase = t(call.phase === "settled" ? "headerStatusAgentPhaseSettled" : call.phase === "reserved" ? "headerStatusAgentPhaseReserved" : "headerStatusAgentPhaseActive");
-        const subject = call.kind === "native"
-          ? (call.nativeName ?? call.toolName)
-          : call.level === "normal" ? call.role : `${call.role} (${call.level})`;
-        const routeDetail = call.actualRoute.status === "known" ? ` · ${call.actualRoute.route.model}` : "";
-        statusEntries.push({ type: "label", id: `@status-agent:${call.callId}`, text: `${subject} · ${phase}${routeDetail}` });
-      }
-      if (ordered.length > shown.length) {
-        statusEntries.push({ type: "label", id: "@status-agents-more", text: t("headerStatusAgentsMore", { count: String(ordered.length - shown.length) }) });
-      }
-    }
   }
-  statusEntries.push(
-    { type: "separator", id: "@status-diagnostics-separator" },
-    { type: "label", id: "@status-diagnostics-heading", text: t("headerStatusDiagnosticsHeading") },
-  );
-  let hasDiagnosticRow = false;
-  if (fallback) {
-    hasDiagnosticRow = true;
-    statusEntries.push({ type: "label", id: "@fallback", text: fallback });
-  }
-  for (const warning of activeWarnings) {
-    hasDiagnosticRow = true;
-    statusEntries.push({ type: "label", id: `@warning:${warning.code}`, text: t("warningMarker", { code: warning.code, field: warning.field }) });
-  }
-  if (diagnostic !== null) {
-    hasDiagnosticRow = true;
-    statusEntries.push({ type: "label", id: "@diagnostic", text: diagnosticText }, { type: "label", id: "@retry", text: retryHint });
-  }
-  if (!hasDiagnosticRow) {
-    statusEntries.push({ type: "label", id: "@status-diagnostics-empty", text: t("headerStatusDiagnosticsNone") });
-  }
-  statusEntries.push(
-    { type: "separator", id: "@status-refresh-separator" },
-    {
-      id: "@status-refresh",
-      icon: <IconRefreshOutlineRegular size={14} />,
-      label: submenuRow(t("headerCompactRefresh")),
-      disabled: committing || state.busy !== null,
-    },
-  );
   entries.push({
     id: "@submenu-status",
     label: (
@@ -669,8 +643,7 @@ export function SessionProfiles(props: SessionProfilesProps) {
     submenu: statusEntries,
   });
 
-  const activeDot = mode?.active === true || routingSession?.enabled === true;
-  const dotState = hasAttention ? "warn" : activeDot ? "true" : undefined;
+  const refreshDisabled = committing || state.busy !== null || routingState?.sessionBusy === "update";
   const handleTriggerClick = () => {
     if (!open && id !== null) {
       if (!committing && state.sessionIssue?.code !== "conflict" && (session?.applyOverlayUnavailableReason === "busy" || session?.applyOverlayUnavailableReason === "maintenance"
@@ -686,7 +659,6 @@ export function SessionProfiles(props: SessionProfilesProps) {
         size="sm"
         variant="ghost"
         className="dsmm-profile-trigger dsmm-input-trigger"
-        data-active-dot={dotState}
         aria-label={t("headerProfileLabel")}
         aria-haspopup="menu"
         aria-expanded={open}
@@ -706,7 +678,6 @@ export function SessionProfiles(props: SessionProfilesProps) {
         size="sm"
         variant="toolbar"
         className="dsmm-profile-trigger"
-        data-active-dot={dotState}
         icon={<IconBranchOutlineRegular />}
         aria-label={t("headerProfileLabel")}
         aria-haspopup="menu"
@@ -726,25 +697,30 @@ export function SessionProfiles(props: SessionProfilesProps) {
       className="dsmm-profile-anchor"
       listClassName="dsmm-profile-menu"
       items={entries}
-      footer={[{ id: "@refresh", icon: <IconRefreshOutlineRegular size={14} />, label: t("headerCompactRefresh"), disabled: committing || state.busy !== null }]}
+      footer={[{ id: "@refresh", icon: <IconRefreshOutlineRegular size={14} />, label: t("headerCompactRefresh"), disabled: refreshDisabled }]}
       anchor={anchor}
       onClose={() => setOpenFor(undefined)} onSelect={(value) => {
         const live = props.readProfileView();
         if (live.currentSessionId !== id || live.sessionViewEpoch !== state.sessionViewEpoch || live.session !== session) return;
-        if (value === "@refresh" || value === "@status-refresh") {
-          if (committing || state.busy !== null) return;
+        if (value === "@refresh") {
+          if (refreshDisabled) return;
           void props.refresh();
           void props.refreshRouting?.();
         } else {
           const row = findMenuItem(entries, value);
           if (row === undefined || row.disabled === true) return;
-          if (value === "@routing-toggle" || value === "@routing-toggle-inherit" || value.startsWith("@routing-profile:")) {
+          if (value === "@routing-toggle" || value === "@routing-toggle-inherit" || value.startsWith("@routing-policy:") || value.startsWith("@routing-profile:")) {
             const liveRouting = props.readRoutingView ? props.readRoutingView() : routingState;
             if (liveRouting === null || liveRouting.currentSessionId !== id || liveRouting.sessionViewEpoch !== routingState?.sessionViewEpoch || liveRouting.session !== routingSession) return;
             if (value === "@routing-toggle") {
               if (routingSession !== null) void props.setRoutingEnabled?.(!routingSession.enabled);
             } else if (value === "@routing-toggle-inherit") {
               void props.setRoutingEnabled?.(null);
+            } else if (value === "@routing-policy:inherit") {
+              void props.setRoutingPolicy?.(null);
+            } else if (value.startsWith("@routing-policy:")) {
+              const policy = value.slice("@routing-policy:".length);
+              if (isSubagentEncouragementPolicy(policy)) void props.setRoutingPolicy?.(policy);
             } else if (value === "@routing-profile:inherit") {
               void props.setRoutingProfile?.("inherit");
             } else if (value === "@routing-profile:none") {

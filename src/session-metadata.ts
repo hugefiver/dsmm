@@ -9,6 +9,7 @@ import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
 import { childOwnedSessionEvents, sessionEvents } from "./session-scope.js";
 import { validateProfileId } from "./profiles.js";
+import { isSubagentEncouragementPolicy, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 
 interface DelegationCeilingRestrictions {
   readonly version: 1;
@@ -41,6 +42,7 @@ export interface DsmmSubagentRoutingSessionRecord {
   readonly enabled: boolean | null;
   readonly profileScope: "inherit" | "none" | "selected";
   readonly profileId: string | null;
+  readonly encouragementPolicy?: SubagentEncouragementPolicy | null;
 }
 
 declare module "@deepseek-ai/dsh-session/types" {
@@ -84,13 +86,17 @@ export function appendSubagentRoutingRecord(session: DshSession, data: DsmmSubag
   appendPluginRecord(session as Session, "plugin:dsmm/subagent-routing", data);
 }
 
-export function readSubagentRoutingRecord(session: DshSession): DsmmSubagentRoutingSessionRecord | undefined {
-  const events = sessionEvents(session);
+export function readSubagentRoutingRecord(session: DshSession, childOwned = false): DsmmSubagentRoutingSessionRecord | undefined {
+  const events = childOwned ? childOwnedSessionEvents(session) : sessionEvents(session);
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const record = pluginRecordOf(events[index] as SessionEvent);
     if (record?.type !== "plugin:dsmm/subagent-routing" || !isRecord(record.data)) continue;
     const data = record.data;
-    if (Object.keys(data).length !== 4 || data.version !== 1
+    const required = ["version", "enabled", "profileScope", "profileId"];
+    const policy = Object.hasOwn(data, "encouragementPolicy") ? data.encouragementPolicy : null;
+    if (required.some(key => !Object.hasOwn(data, key)) || data.version !== 1
+      || Object.keys(data).some(key => key !== "encouragementPolicy" && !required.includes(key))
+      || policy !== null && !isSubagentEncouragementPolicy(policy)
       || (data.enabled !== null && typeof data.enabled !== "boolean")
       || data.profileScope !== "inherit" && data.profileScope !== "none" && data.profileScope !== "selected"
       || data.profileId !== null && typeof data.profileId !== "string") continue;
@@ -102,6 +108,7 @@ export function readSubagentRoutingRecord(session: DshSession): DsmmSubagentRout
       enabled: data.enabled,
       profileScope: data.profileScope,
       profileId: data.profileId,
+      encouragementPolicy: policy,
     };
   }
   return undefined;

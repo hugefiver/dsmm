@@ -1,4 +1,5 @@
 import Schema from "@deepseek-ai/schemastery";
+import { SUBAGENT_ENCOURAGEMENT_POLICIES, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 import type { DshAgent, DshContext } from "./dsh-types.js";
 import { DEFAULT_DSMM_LSP_SETTINGS, resolveLspSettings } from "./lsp.js";
 import type { DsmmLspSettings } from "./lsp.js";
@@ -53,6 +54,7 @@ export interface DsmmNativeModelRoutingSettings {
   enabled: boolean;
   orchestratorEnabled: boolean;
   encourageSubagent: boolean;
+  encouragementPolicy?: SubagentEncouragementPolicy;
 }
 
 export interface DsmmSubagentSettings {
@@ -355,7 +357,8 @@ const PRESETS_SCHEMA = Schema.object({
 const NATIVE_MODEL_ROUTING_SCHEMA = Schema.object({
   enabled: Schema.boolean().default(false),
   orchestratorEnabled: Schema.boolean().default(false),
-  encourageSubagent: Schema.boolean().default(false)
+  encourageSubagent: Schema.boolean().default(false),
+  encouragementPolicy: Schema.union(SUBAGENT_ENCOURAGEMENT_POLICIES.map(policy => Schema.const(policy)))
 });
 const SUBAGENTS_SCHEMA = Schema.object({
   toolTopology: Schema.union([Schema.const("per-role"), Schema.const("parameterized")]).default("per-role"),

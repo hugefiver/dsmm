@@ -3,6 +3,24 @@ import type { ProfileDiagnostic, ProfileErrorInfo, ProfileReadResult, ProfileSav
 export const SUBAGENT_ROUTING_DIFFICULTIES = ["low", "medium", "high"] as const;
 export type SubagentRoutingDifficulty = (typeof SUBAGENT_ROUTING_DIFFICULTIES)[number];
 
+export const SUBAGENT_ENCOURAGEMENT_POLICIES = ["standard", "all", "starred-only"] as const;
+export type SubagentEncouragementPolicy = (typeof SUBAGENT_ENCOURAGEMENT_POLICIES)[number];
+
+export function isSubagentEncouragementPolicy(value: unknown): value is SubagentEncouragementPolicy {
+  return SUBAGENT_ENCOURAGEMENT_POLICIES.some(policy => policy === value);
+}
+
+export function resolveEncouragementPolicy(
+  settings: { encourageSubagent?: boolean; encouragementPolicy?: SubagentEncouragementPolicy },
+  profile: Pick<SubagentRoutingProfileDocument, "encourageSubagent" | "encouragementPolicy"> | null | undefined,
+  override?: SubagentEncouragementPolicy | null,
+): SubagentEncouragementPolicy {
+  if (override != null) return override;
+  if (profile?.encouragementPolicy !== undefined) return profile.encouragementPolicy;
+  if (profile?.encourageSubagent !== undefined) return profile.encourageSubagent ? "all" : "standard";
+  return settings.encouragementPolicy ?? (settings.encourageSubagent ? "all" : "standard");
+}
+
 export interface SubagentRoutingDirectRouteEntry {
   provider: string;
   model: string;
@@ -37,6 +55,7 @@ export interface SubagentRoutingProfileDocument {
   label?: string;
   notes?: string;
   encourageSubagent?: boolean;
+  encouragementPolicy?: SubagentEncouragementPolicy;
   aliases?: Record<string, SubagentRoutingDirectRouteEntry>;
   categories: Record<string, SubagentRoutingCategory>;
 }
@@ -80,6 +99,7 @@ export interface SubagentRoutingProfileSnapshot {
   routingEnabled?: boolean;
   orchestratorEnabled?: boolean;
   encourageSubagent?: boolean;
+  encouragementPolicy?: SubagentEncouragementPolicy;
 }
 
 export type SubagentRoutingSessionProfileScope = "inherit" | "none" | "selected";
@@ -94,6 +114,9 @@ export interface SubagentRoutingSessionSnapshot {
   profileScope: SubagentRoutingSessionProfileScope;
   defaultProfileId: string | null;
   encourageSubagent: boolean;
+  encouragementPolicy: SubagentEncouragementPolicy;
+  encouragementPolicyOverride: SubagentEncouragementPolicy | null;
+  inheritedEncouragementPolicy: SubagentEncouragementPolicy;
   revision: string;
   canModify: boolean;
   unavailableReason?: "busy" | "not-owned" | "unavailable";
@@ -101,6 +124,7 @@ export interface SubagentRoutingSessionSnapshot {
 export interface SubagentRoutingSessionUpdateRequest {
   sessionId: string;
   enabled?: boolean | null;
+  encouragementPolicy?: SubagentEncouragementPolicy | null;
   profileScope?: SubagentRoutingSessionProfileScope;
   profileId?: string | null;
   expectedRevision?: string;

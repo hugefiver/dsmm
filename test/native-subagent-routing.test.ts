@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
-import { ToolCallId } from "@deepseek-ai/dsh-llm";
+import { createUserMessage, ToolCallId, type GenerateOptions } from "@deepseek-ai/dsh-llm";
+import BasicCompactionEngine from "@deepseek-ai/dsh-compaction-basic";
+import { hasOpenTurn } from "../src/state.ts";
+import type { SubagentRoutingSessionSnapshot } from "../src/subagent-routing-types.ts";
 import * as ToolSubagent from "@deepseek-ai/dsh-tool-subagent";
 import SubagentModelSelectionConfig from "@deepseek-ai/dsh-tool-subagent/model-selection-settings";
 import { TypertGatewayService } from "@deepseek-ai/dsh-api-gateway";
@@ -16,7 +19,7 @@ import { SUBAGENT_ROUTING_HOST, SUBAGENT_ROUTING_REMOTE } from "../src/subagent-
 import { TYPERT_HOST } from "../src/profile-remote.ts";
 import { ROLE_CONTROL_HOST } from "../src/role-control-remote.ts";
 import { PERMISSION_HOST } from "../src/permission-remote.ts";
-import { executeFixtureTool, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
+import { executeFixtureTool, nativeFixturePlugin, nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 import { nativeConfigRun } from "./native-config-fixture.ts";
 import { resolveConfig } from "../src/settings.ts";
 
@@ -34,6 +37,7 @@ async function installRoutingProfile(
 ) {
   const runtime = f.ctx.dsmmSubagentRoutingRuntime;
   const doc = createStarterSubagentRoutingProfile(id, `Profile ${id}`);
+  doc.categories.explore.starred = true;
   doc.categories.quick.chain = quickChain;
   doc.categories.quick.difficulties = {
     low: { reasoningEffort: "low" },
@@ -187,6 +191,118 @@ test("session routing changes replace the native system section without user rem
   } finally {
     await f.dispose();
   }
+});
+
+function pauseFirstRequest(adapter: { beforeStream?: (options: GenerateOptions) => Promise<void> }) {
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  adapter.beforeStream = async options => {
+    if (options.purpose !== undefined) return;
+    adapter.beforeStream = undefined;
+    entered.resolve();
+    await release.promise;
+  };
+  return { entered: entered.promise, release: release.resolve };
+}
+
+test("live policy appends once within a turn and compaction rebuilds the head with the latest policy", { timeout: 30000 }, async () => {
+  const config = { defaultActive: false, subagents: { nativeModelRouting: { enabled: true, encouragementPolicy: "all" as const } } };
+  const settings = resolveConfig(config);
+  const f = await nativeRoutingFixture(config, {
+    async beforeDsmm(ctx) {
+      const meter = await nativeFixturePlugin("@deepseek-ai/dsh-token-meter", "@deepseek-ai/dsh-compaction-tool-result-pruner");
+      await ctx.plugin(meter.default, {}).await();
+      await ctx.plugin(BasicCompactionEngine, { auto: false }).await();
+      await ctx.plugin(SubagentModelSelectionConfig, { enabled: true, allowedModels: [{ provider: "fixture", model: "allowed-fast" }] }).await();
+    },
+  });
+  try {
+    await installRoutingProfile(f, "live", [{ provider: "fixture", model: "allowed-fast" }]);
+    const agent = await f.create({ agentPreset: "standard" }, undefined, { setup: ctx => mountNativeSubagentTool(ctx) });
+    const runtime = f.ctx.dsmmSubagentRoutingRuntime;
+    const requests = () => f.adapter.calls.filter(call => call.purpose !== "compaction");
+    const leading = (call: GenerateOptions) => {
+      const boundary = call.messages.findIndex(message => message.role !== "system");
+      assert.ok(boundary > 0);
+      return JSON.stringify(call.messages.slice(0, boundary).map(message => message.content));
+    };
+    const routingEvents = () => agent.session.snapshotEvents().flatMap(event => {
+      if (event.type !== "system/message") return [];
+      const { source, content } = event.data.message;
+      if (source.kind !== "system-prompt") return [];
+      const section = source.sections?.find(item => item.name === "dsmm:subagent-model-routing");
+      return section?.state === "active" ? [{ seq: event.seq, source, section, content }] : [];
+    });
+    const pause = pauseFirstRequest(f.adapter);
+    const turn = runFixtureTurn(agent);
+    await pause.entered;
+    const head = agent.session.surface.systemNodes[0].seq;
+    const first = leading(requests()[0]);
+    let revision: string;
+    try {
+      assert.equal(agent.status, "running");
+      assert.equal(hasOpenTurn(agent.session.snapshotEvents()), true);
+      assert.match(first, /Proactively delegate suitable bounded work/);
+      const snapshot = await runtime.describeSession(agent, settings);
+      assert.equal(snapshot.canModify, true);
+      assert.equal(snapshot.encouragementPolicy, "all");
+      const request = { sessionId: agent.id, expectedRevision: snapshot.revision };
+      const changed = runtime.updateSession(agent, { ...request, encouragementPolicy: "starred-only" }, settings);
+      const stale = runtime.updateSession(agent, { ...request, encouragementPolicy: "standard" }, settings);
+      const updated = await changed;
+      await assert.rejects(stale, { code: "conflict" });
+      revision = updated.revision;
+      assert.notEqual(revision, snapshot.revision);
+      assert.equal(updated.encouragementPolicy, "starred-only");
+      assert.equal(updated.inheritedEncouragementPolicy, "all");
+      assert.equal(updated.encourageSubagent, false);
+      agent.steer(createUserMessage({ content: [{ type: "text", text: "Continue with another check" }], source: { kind: "user" } }));
+    } finally { pause.release(); await turn; }
+
+    const steps = agent.session.snapshotEvents().filter(event => event.type === "step/start");
+    assert.equal(steps.length, 2);
+    assert.equal(steps[0].data.turn, steps[1].data.turn);
+    assert.notEqual(steps[0].data.step, steps[1].data.step);
+    assert.equal(agent.session.surface.systemNodes[0].seq, head);
+    const second = requests()[1];
+    assert.equal(leading(second), first);
+    assert.equal(routingEvents().length, 2);
+    const delta = routingEvents()[1];
+    assert.notEqual(delta.source.reset, true);
+    assert.ok(delta.section.noticeIndex);
+    const notice = delta.content[delta.section.noticeIndex[0]];
+    const sectionContent = delta.content[delta.section.contentIndex];
+    assert.equal(notice.type, "text");
+    assert.equal(sectionContent.type, "text");
+    assert.match(notice.text, /DSMM subagent model routing changed/);
+    const guidance = sectionContent.text;
+    assert.match(guidance, /`quick` \(explicit user request only\)/);
+    assert.match(guidance, /`explore` ★/);
+    const history = second.messages.findIndex(message => message.role !== "system");
+    assert.ok(second.messages.some((message, index) => index > history && message.role === "system" && message.content.some(block => block.type === "text" && block.text === guidance)));
+    await runFixtureTurn(agent);
+    assert.equal(routingEvents().length, 2);
+
+    const { compaction } = f.ctx;
+    assert.ok("compactNow" in compaction && typeof compaction.compactNow === "function");
+    const compacted = await compaction.compactNow(agent, new AbortController().signal);
+    assert.notEqual(compacted, null);
+    assert.ok(agent.session.snapshotEvents().some(event => event.type === "compaction/summary"));
+    await runtime.updateSession(agent, { sessionId: agent.id, encouragementPolicy: "standard", expectedRevision: revision }, settings);
+    await runFixtureTurn(agent);
+    const rebuilt = agent.session.surface.systemNodes[0].seq;
+    assert.notEqual(rebuilt, head);
+    const events = routingEvents();
+    assert.equal(events.find(event => event.seq === rebuilt)?.source.reset, true);
+    const latest = leading(requests().at(-1)!);
+    assert.match(latest, /Categories marked with ★/);
+    assert.doesNotMatch(latest, /Proactively delegate suitable bounded work|explicit user request only|DSMM subagent model routing changed/);
+    const active = agent.session.surface.systemNodes.filter(node => !node.isEmpty && events.some(event => event.seq === node.seq));
+    assert.deepEqual(active.map(node => node.seq), [rebuilt]);
+    await runFixtureTurn(agent);
+    assert.equal(routingEvents().length, events.length);
+    assert.equal(leading(requests().at(-1)!), latest);
+  } finally { await f.dispose(); }
 });
 
 test("Orchestrator gates native subagent by orchestratorEnabled, allows local continuable child with stripped persona, and denies external non-continuable backend", { timeout: 30000 }, async () => {
@@ -404,6 +520,28 @@ test("Subagent routing Typert RPC registers under distinct package and enforces 
     assert.equal(selected.selectedId, "rpc-p1");
 
     const root = await profile.create();
+    const pause = pauseFirstRequest(profile.adapter);
+    const turn = runFixtureTurn(root);
+    try {
+      await pause.entered;
+      assert.equal(root.status, "running");
+      const sessionId = root.id;
+      const describe = async () => await callHost("describeSession", { sessionId }) as SubagentRoutingSessionSnapshot;
+      const live = await describe();
+      assert.equal(live.canModify, true);
+      const request = { sessionId, encouragementPolicy: "starred-only", expectedRevision: live.revision };
+      const result = await callHost("updateSession", { sessionId, request }) as SubagentRoutingSessionSnapshot;
+      assert.equal(result.encouragementPolicy, "starred-only");
+      assert.equal(result.encouragementPolicyOverride, "starred-only");
+      assert.equal(result.inheritedEncouragementPolicy, "standard");
+      assert.notEqual(result.revision, live.revision);
+      const clear = { ...request, encouragementPolicy: null, expectedRevision: result.revision };
+      await assert.rejects(callHost("updateSession", { sessionId, request: clear }, { id: "foreign-peer", signal: new AbortController().signal } as never));
+      for (const invalid of [{ ...clear, sessionId: "different-session" }, { ...clear, encouragementPolicy: "unknown" }, { ...clear, expectedRevision: live.revision }]) {
+        await assert.rejects(callHost("updateSession", { sessionId, request: invalid }));
+      }
+      assert.deepEqual(await describe(), result);
+    } finally { pause.release(); await turn; }
     const described = await callHost("describeSession", { sessionId: root.id }) as {
       sessionId: string; enabled: boolean; profileId: string | null; revision: string; canModify: boolean;
     };

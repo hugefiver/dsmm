@@ -59,7 +59,8 @@ export { DSMM_SKILL_NAMES, DSMM_SETTINGS_SCHEMA, DEFAULT_DSMM_SETTINGS, MVP_SKIL
 export type { DsmmFinalReviewPolicy, DsmmGitWritePolicy, DsmmGitWriteScope, DsmmGuardScope, DsmmGuardSettings, DsmmPluginConfig, DsmmNativeConfig,
   DsmmModelRoute, DsmmRootModelPolicy, DsmmRoleRoutingConfig, DsmmRoleRouting, DsmmRecoveryRoute, DsmmRuntimeRecoverySettings, DsmmSettings,
   DsmmSettingsGetter, DsmmSkillName, DsmmWorkflowSettings, MvpSkillName, DsmmSubagentSettings, DsmmNativeModelRoutingSettings, DsmmDeploymentSnapshot } from "./settings.js";
-export { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
+export { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES, SUBAGENT_ENCOURAGEMENT_POLICIES,
+  isSubagentEncouragementPolicy, resolveEncouragementPolicy, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 export type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingProfileDeleteRequest,
   SubagentRoutingProfileDocument, SubagentRoutingProfileReadResult, SubagentRoutingProfileSaveRequest, SubagentRoutingProfileSelectRequest,
   SubagentRoutingProfileSelectionState, SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary, SubagentRoutingRouteEntry,

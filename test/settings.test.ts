@@ -10,6 +10,8 @@ import { DsmmConfigValidationError } from "../lib/profile-diagnostics.js";
 import { DEFAULT_DSMM_RUNTIME_POLICY, DSMM_RATE_LIMIT_BOUNDS } from "../lib/routing-policy.js";
 import type { DsmmPluginConfig, DsmmSettings } from "../lib/settings.js";
 import { useIsolatedDshEnvironment } from "./dsh-test-environment.ts";
+import { checkGoEdits, goSettingsForm } from "../lib/go-settings-form.js";
+import { resolveEncouragementPolicy } from "../lib/subagent-routing-types.js";
 
 useIsolatedDshEnvironment();
 
@@ -238,6 +240,38 @@ test("root model policy resolves native by default while deployment transports s
     assert.throws(() => DSMM_CONFIG_SCHEMA(config as DsmmPluginConfig));
     assert.throws(() => DSMM_NATIVE_CONFIG_SCHEMA(config as DsmmPluginConfig));
     assert.throws(() => DSMM_SETTINGS_SCHEMA(config as DsmmSettings));
+  }
+});
+
+test("native delegation policy stays sparse, falls back to legacy switches and round-trips Go settings edits", () => {
+  const global = { subagents: { nativeModelRouting: { encourageSubagent: true, encouragementPolicy: "starred-only" as const } } };
+  const profile = { subagents: { nativeModelRouting: { encouragementPolicy: "standard" as const } } };
+  const effective = resolveDeployment(global, profile).subagents.nativeModelRouting;
+  assert.equal(resolveEncouragementPolicy(effective, null), "standard");
+  const inherited = resolveDeployment(global, {}).subagents.nativeModelRouting;
+  assert.equal(resolveEncouragementPolicy(inherited, null), "starred-only");
+  for (const encourageSubagent of [true, false]) {
+    const legacy = resolveDeployment({ subagents: { nativeModelRouting: { encourageSubagent } } }, {}).subagents.nativeModelRouting;
+    assert.equal(legacy.encouragementPolicy, undefined);
+    assert.equal(resolveEncouragementPolicy(legacy, null), encourageSubagent ? "all" : "standard");
+    assert.equal(resolveEncouragementPolicy(inherited, { encourageSubagent }), encourageSubagent ? "all" : "standard");
+    assert.equal(resolveEncouragementPolicy(inherited, { encourageSubagent, encouragementPolicy: "standard" }, "all"), "all");
+  }
+  const path = ["subagents", "nativeModelRouting", "encouragementPolicy"];
+  const form = goSettingsForm({
+    ns: "dsmm", applies: "live", autoGenerate: false, revision: 0, schema: {}, secrets: [],
+    value: profile, user: profile, base: {},
+  }, global, 1);
+  assert.deepEqual(form.user, { global, profile });
+  assert.partialDeepStrictEqual(form.base, { profile: { subagents: { nativeModelRouting: { encouragementPolicy: "starred-only" } } } });
+  for (const layer of ["profile", "global"]) {
+    const full = [layer, ...path];
+    assert.deepEqual(checkGoEdits([{ op: "set", path: full, value: "all" }]), { layer, edits: [{ op: "set", path, value: "all" }] });
+    assert.deepEqual(checkGoEdits([{ op: "unset", path: full }]), { layer, edits: [{ op: "unset", path }] });
+    for (const value of [true, "inherit", "unknown", null]) {
+      assert.throws(() => validateSparseConfig({ subagents: { nativeModelRouting: { encouragementPolicy: value } } }, layer === "global"));
+      assert.throws(() => checkGoEdits([{ op: "set", path: full, value }]));
+    }
   }
 });
 

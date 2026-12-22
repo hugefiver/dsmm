@@ -42,6 +42,7 @@ const descriptions: Record<string, [string, string]> = {
   nativeModelRouting: ["Native subagent model routing", "原生子代理模型路由"],
   orchestratorEnabled: ["Apply routing to the Orchestrator", "将路由应用于编排器"],
   encourageSubagent: ["Encourage delegation of independent tasks", "鼓励委派独立任务"],
+  encouragementPolicy: ["Proactive delegation policy", "主动委派策略"],
   skills: ["Choose available skills", "选择可用技能"],
   roles: ["Choose available roles. New roles may require a restart.", "选择可用角色，新增角色可能需要重启。"],
   roleRouting: ["Model routes by role ID", "按角色 ID 设置模型路由"],

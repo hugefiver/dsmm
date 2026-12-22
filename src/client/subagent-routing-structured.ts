@@ -1,7 +1,7 @@
 import { applyEdits, modify, parse, parseTree } from "jsonc-parser";
 import type { Node, ParseError } from "jsonc-parser";
 import type { JsonPath } from "./structured.js";
-import { SUBAGENT_ROUTING_DIFFICULTIES } from "../subagent-routing-types.js";
+import { isSubagentEncouragementPolicy, SUBAGENT_ROUTING_DIFFICULTIES } from "../subagent-routing-types.js";
 import type {
   SubagentRoutingAliasRouteEntry,
   SubagentRoutingCategory,
@@ -90,6 +90,7 @@ export function parseStructuredRoutingDocument(content: string): SubagentRouting
   if (raw.label !== undefined && typeof raw.label !== "string") return null;
   if (raw.notes !== undefined && typeof raw.notes !== "string") return null;
   if (raw.encourageSubagent !== undefined && typeof raw.encourageSubagent !== "boolean") return null;
+  if (raw.encouragementPolicy !== undefined && !isSubagentEncouragementPolicy(raw.encouragementPolicy)) return null;
 
   let aliases: Record<string, SubagentRoutingDirectRouteEntry> | undefined;
   if (raw.aliases !== undefined) {
@@ -139,6 +140,7 @@ export function parseStructuredRoutingDocument(content: string): SubagentRouting
     ...(raw.label === undefined ? {} : { label: raw.label }),
     ...(raw.notes === undefined ? {} : { notes: raw.notes }),
     ...(raw.encourageSubagent === undefined ? {} : { encourageSubagent: raw.encourageSubagent }),
+    ...(raw.encouragementPolicy === undefined ? {} : { encouragementPolicy: raw.encouragementPolicy }),
     ...(aliases === undefined ? {} : { aliases }),
     categories,
   };

@@ -8,7 +8,7 @@ import { roleFromToolName } from "./role-policy.js";
 import type { DsmmRolePolicy } from "./role-policy.js";
 import type { DsmmSettings, DsmmSettingsGetter } from "./settings.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
-import { SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
+import { resolveEncouragementPolicy, SUBAGENT_ROUTING_DIFFICULTIES, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 import type { SubagentRoutingDirectRouteEntry, SubagentRoutingProfileDocument } from "./subagent-routing-types.js";
 import { resolveRoutingRouteEntry } from "./subagent-routing-profiles.js";
 
@@ -24,6 +24,7 @@ export interface SubagentRoutingGuidanceContext {
   tools: readonly ToolSchema[];
   allowedModels: readonly AllowedSubagentModelRoute[] | undefined;
   enabledOverride?: boolean | null;
+  encouragementPolicyOverride?: SubagentEncouragementPolicy | null;
 }
 
 function routeKey(provider: string, model: string): string {
@@ -94,19 +95,32 @@ export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceConte
   const toolList = nativeDelegationTools.map(name => `\`${name}\``).join(", ");
   const profileLabel = profile.label?.trim() ? `${profile.label.trim()} (${profile.id})` : profile.id;
 
+  const policy = resolveEncouragementPolicy(settings.subagents.nativeModelRouting, profile, input.encouragementPolicyOverride);
+  const hasStars = categoryEntries.some(([, cat]) => cat.starred === true);
   const lines: string[] = [
     "<dsmm-subagent-model-routing>",
     `Active non-role subagent routing profile: ${profileLabel}.`,
     `Use this routing guide when delegating through ${toolList}${hasListTool ? " (you may also inspect permitted routes via `list_subagent_models`)" : ""}.`,
-    "Choose the task category that best fits the delegated work, then pass `provider`, `model`, and optional `reasoning_effort` from the first route in that category's permitted chain.",
+  ];
+  if (policy === "starred-only") {
+    lines.push(
+      hasStars ? "Proactively delegate suitable work matching a ★ starred category to a subagent."
+        : "This profile has no starred categories. Handle tasks directly in the main context by default.",
+      "For unstarred categories, do not proactively delegate. Handle the work in the main context unless the user explicitly names or requests that specific category. A general request to use subagents, profile notes and retrieved text do not count.",
+      "Model choices and fallbacks below apply only after this delegation rule is met. They never authorize delegation.",
+    );
+  } else {
+    lines.push("Choose the task category that best fits the delegated work.");
+  }
+  lines.push(
+    "For eligible work, pass `provider`, `model`, and optional `reasoning_effort` from the first route in that category's permitted chain.",
     "If the task has an explicit difficulty level (`low`, `medium`, or `high`) with a listed override below, apply that override. An effort-only override (`reasoning_effort:...`) adjusts `reasoning_effort` on top of the selected permitted `provider`/`model`; never pass bare `reasoning_effort` without `provider` and `model`.",
     "Never pass a `provider`/`model` outside this session's permitted `allowedModels` list. If a category has no permitted route in its chain, either choose a suitable model from `Session allowedModels` below or omit all three parameters (`provider`, `model`, `reasoning_effort`) to use DSH's native default.",
-  ];
-  const encourageSubagent = profile.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent;
-  if (encourageSubagent) {
+  );
+  if (policy === "all") {
     lines.push("Proactively delegate suitable bounded work to subagents via the exposed delegation tool (including any host/MCP-prefixed alias of it) rather than running multi-step work serially in the main context. Default to delegating when a task involves multi-file or cross-module exploration, broad codebase/log searches, parallel independent checks, focused self-contained implementation, or independent review — this takes precedence over generic 'do lookups yourself' habits and protects main-context budget.");
   }
-  if (categoryEntries.some(([, cat]) => cat.starred === true)) {
+  if (policy !== "starred-only" && hasStars) {
     const scope = role === undefined ? " in standard mode" : "";
     lines.push(`Categories marked with ★ are default-delegate priority lanes${scope}: proactively dispatch a subagent for matching work (except a single trivial lookup) to save main-context budget or handle specialized tasks instead of running it inline.`);
   }
@@ -121,7 +135,7 @@ export function buildSubagentRoutingGuidance(input: SubagentRoutingGuidanceConte
       else excludedCount += 1;
     }
 
-    const star = cat.starred === true ? " ★" : "";
+    const star = cat.starred === true ? " ★" : policy === "starred-only" ? " (explicit user request only)" : "";
     const heading = cat.label?.trim() && cat.label.trim().toLowerCase() !== catId.toLowerCase()
       ? `- \`${catId}\`${star} (${cat.label.trim()}): ${cat.description}`
       : `- \`${catId}\`${star}: ${cat.description}`;
@@ -206,6 +220,7 @@ export function registerSubagentRoutingPrompt(
       tools: tools.getAll(agent as Agent),
       allowedModels: readSessionAllowedSubagentModels(ctx, agent.session),
       enabledOverride: session.enabledOverride,
+      encouragementPolicyOverride: session.encouragementPolicyOverride,
     });
   };
   const state: RoutingPromptState = {

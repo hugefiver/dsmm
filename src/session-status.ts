@@ -12,6 +12,7 @@ import { resolveRoleRuntimePolicy } from "./routing-policy.js";
 import type { DsmmProfileAdmission } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
+import { resolveEncouragementPolicy } from "./subagent-routing-types.js";
 
 export interface SessionStatusServices {
   assert(agent: Agent): DsmmProfileAdmission;
@@ -94,11 +95,14 @@ export async function querySessionStatus(view: typeof DSMM_STATUS_VIEWS[number],
         const observed = roleRouteComparison(native).liveRoute;
         const routing = services.subagentRouting.sessionState(agent);
         const enabled = routing.enabledOverride ?? settings.subagents.nativeModelRouting.enabled;
+        const policy = resolveEncouragementPolicy(settings.subagents.nativeModelRouting, routing.admission.document, routing.encouragementPolicyOverride);
+        const source = routing.encouragementPolicyOverride === null ? (zh ? "继承" : "inherited") : (zh ? "会话覆盖" : "session override");
         lines = [
           `${zh ? "角色配置" : "Configured role route"}: ${model(configured.primary)}`,
           `${zh ? "配置策略" : "Configured strategy"}: ${configured.strategy} · ${zh ? "备用路由" : "fallbacks"}: ${configured.fallbackRoutes.length}`,
           `${zh ? "最近请求" : "Last observed request"}: ${observed.status === "known" ? model(observed.route) : "—"}`,
           `${zh ? "原生子代理路由" : "Native subagent routing"}: ${onOff(enabled)}`,
+          `${zh ? "主动委派策略" : "Delegation policy"}: ${policy} (${source})`,
           `${zh ? "路由方案" : "Routing profile"}: ${routing.profileId ? field(routing.profileId) : "—"} (${routing.profileScope})`
         ];
         break;

@@ -147,8 +147,15 @@ test("TUI settings use the exact native namespace and typed inherit clears", () 
   assert.deepEqual(section.fields.map(field => field.path.join(".")), [
     "rootModelPolicy", "defaultActive", "locale", "workflow.policy", "subagents.toolTopology",
     "subagents.nativeModelRouting.enabled", "subagents.nativeModelRouting.orchestratorEnabled",
-    "subagents.nativeModelRouting.encourageSubagent"
+    "subagents.nativeModelRouting.encourageSubagent", "subagents.nativeModelRouting.encouragementPolicy"
   ]);
+  const delegation = section.fields.at(-1)!;
+  assert.deepEqual(delegation.parse?.("inherit"), { kind: "clear" });
+  assert.equal(delegation.parse?.("other"), undefined);
+  for (const value of ["standard", "all", "starred-only"]) {
+    assert.equal(delegation.format?.(value), value);
+    assert.deepEqual(delegation.parse?.(value), { kind: "set", value });
+  }
   assert.equal(section.fields.some(field => field.path.includes("profile") || field.path.includes("model")), false);
   const policy = section.fields[0]!;
   assert.deepEqual(policy.parse?.("inherit"), { kind: "clear" });
@@ -676,24 +683,37 @@ test("managed TUI config, status, and routing manage independent subagent routin
 
     const selections: (string | undefined)[] = [
       "native-subagent-routing", "true",
+      "encouragement-policy", "starred-only", "encouragement-policy", "inherit",
       "browse",
       "future", "routing:0",
       "session-toggle", "false",
       "session-profile", "routing:0",
+      "session-policy", "starred-only", "session-policy", "inherit", "session-policy", "inherit",
       "future", "none",
+      "session-policy", "all",
       "future", "routing:0"
     ];
     let revokeOnConfirm = false;
+    let confirm = true;
     const dialogs = {
       select: async () => selections.shift(),
       input: async () => undefined,
       confirm: async () => {
         if (revokeOnConfirm) f.host.allowed = false;
-        return true;
+        return confirm;
       }
     };
     const f = await managedFixture(t, dialogs, { roster: true, settings: routingSettings, subagentRouting: runtime });
     runtime.captureForAgent(f.agent);
+    const raw = fixture(undefined, routingSettings);
+    raw.services.set("agents", f.services.get("agents"));
+    const adapter = registerDsmmTuiAdapter(raw.ctx, { ...raw, status: {
+      assert: () => raw.admission, policy: new DsmmRolePolicy(raw.ctx, raw.getSettings, raw.controller),
+      profiles: raw.profiles, subagentRouting: runtime,
+    } });
+    t.after(() => adapter.dispose());
+    await adapter.settled();
+    const routingStatus = () => raw.commands.definitions.get("dsmm-status")!.handler({ agent: f.agent, rawInput: "routing" });
 
     const cfg = await f.run("config");
     assert.equal(cfg.kind, "success");
@@ -701,6 +721,11 @@ test("managed TUI config, status, and routing manage independent subagent routin
       expectedRevision: "global-1",
       edits: [{ op: "set", path: ["subagents", "nativeModelRouting", "enabled"], value: true }]
     });
+    const path = ["subagents", "nativeModelRouting", "encouragementPolicy"];
+    assert.equal((await f.run("config")).kind, "success");
+    assert.deepEqual(f.globalSave()?.edits, [{ op: "set", path, value: "starred-only" }]);
+    assert.equal((await f.run("config")).kind, "success");
+    assert.deepEqual(f.globalSave()?.edits, [{ op: "unset", path }]);
 
     const browse = await f.run("routing");
     assert.equal(browse.kind, "success");
@@ -718,6 +743,16 @@ test("managed TUI config, status, and routing manage independent subagent routin
     const sessionProfile = await f.run("routing");
     assert.equal(sessionProfile.kind, "success");
     assert.equal(runtime.admission(f.agent).selectedId, "tiered");
+    assert.equal((await f.run("routing")).kind, "success");
+    const captured = runtime.sessionState(f.agent);
+    assert.equal(captured.encouragementPolicyOverride, "starred-only");
+    assert.match((await routingStatus()).text!, /starred-only \(session override\)/);
+    confirm = false;
+    assert.equal((await f.run("routing")).kind, "error");
+    assert.equal(runtime.sessionState(f.agent), captured);
+    confirm = true;
+    assert.equal((await f.run("routing")).kind, "success");
+    assert.match((await routingStatus()).text!, /standard \(inherited\)/);
 
     const status = await f.run("status");
     assert.equal(status.kind, "success");
@@ -729,6 +764,9 @@ test("managed TUI config, status, and routing manage independent subagent routin
     assert.equal((await runtime.describe()).selectedId, null);
 
     revokeOnConfirm = true;
+    assert.equal((await f.run("routing")).kind, "error");
+    assert.equal(runtime.sessionState(f.agent).encouragementPolicyOverride, null);
+    f.host.allowed = true;
     const revoked = await f.run("routing");
     assert.equal(revoked.kind, "error");
     assert.equal((await runtime.describe()).selectedId, null);

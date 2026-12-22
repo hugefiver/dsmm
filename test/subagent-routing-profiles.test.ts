@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { Context } from "@deepseek-ai/cordis";
 import SubagentModelSelectionConfig from "@deepseek-ai/dsh-tool-subagent/model-selection-settings";
 import type { ToolSchema } from "@deepseek-ai/dsh-llm";
-import { SessionId } from "@deepseek-ai/dsh-session";
+import { SessionId, SessionLogOffset } from "@deepseek-ai/dsh-session";
+import { appendPluginRecord } from "@deepseek-ai/dsh-session-store";
 import { createSession } from "./session-fixture.ts";
 import { DEFAULT_DSMM_SETTINGS, mergeConfigLayers, resolveConfig, validateSparseConfig } from "../src/settings.ts";
 import { parseProfileDocument } from "../src/profiles.ts";
@@ -23,7 +24,7 @@ import { SUBAGENT_ROUTING_REMOTE } from "../src/subagent-routing-remote.ts";
 import { DsmmSubagentRoutingRuntime } from "../src/subagent-routing-runtime.ts";
 import { buildSubagentRoutingGuidance, readSessionAllowedSubagentModels } from "../src/subagent-routing-guidance.ts";
 import type { DshAgent, DshContext } from "../src/dsh-types.ts";
-import { readSubagentRoutingRecord } from "../src/session-metadata.ts";
+import { appendSubagentRoutingRecord, readSubagentRoutingRecord } from "../src/session-metadata.ts";
 
 const NATIVE_SUBAGENT_TOOL: ToolSchema = {
   name: "subagent",
@@ -100,6 +101,8 @@ test("subagent routing profile parser validates starter template, custom categor
     "version": 1,
     "id": "custom-team",
     "label": "Custom Team",
+    "encourageSubagent": true,
+    "encouragementPolicy": "starred-only",
     "notes": "Prefer low-latency models for triage.",
     "categories": {
       "triage": {
@@ -117,6 +120,11 @@ test("subagent routing profile parser validates starter template, custom categor
     }
   }`;
   const custom = parseSubagentRoutingProfileDocument(customJsonc, "custom-team");
+  assert.equal(custom.encouragementPolicy, "starred-only");
+  assert.equal(custom.encourageSubagent, true);
+  for (const encouragementPolicy of ["inherit", "unknown", false, null]) {
+    assert.throws(() => parseSubagentRoutingProfileDocument(JSON.stringify({ ...custom, encouragementPolicy })), { code: "validation" });
+  }
   assert.deepEqual(Object.keys(custom.categories), ["triage"]);
   assert.equal(custom.categories.triage.chain.length, 2);
   assert.deepEqual(custom.categories.triage.difficulties?.low, { reasoningEffort: "low" });
@@ -348,6 +356,29 @@ test("buildSubagentRoutingGuidance filters current DSH allowedRoutes without res
   assert.equal(nonRoleText.includes("high=reasoning_effort:high"), false, "effort-only override must not appear when allowed chain is empty");
   assert.equal(nonRoleText.includes("DSMM delegation route override"), false);
 
+  profile.encouragementPolicy = "starred-only";
+  profile.encourageSubagent = true;
+  const input = { settings: enabledSettings, profile, role: undefined, tools: [NATIVE_SUBAGENT_TOOL], allowedModels: allowed };
+  const none = buildSubagentRoutingGuidance(input);
+  assert.match(none, /no starred categories.*main context/);
+  assert.match(none, /unless the user explicitly names or requests that specific category/);
+  assert.doesNotMatch(none, /Proactively delegate|Choose the task category/);
+  profile.categories.quick.starred = true;
+  const mixed = buildSubagentRoutingGuidance(input);
+  assert.match(mixed, /Proactively delegate .*★ starred category/);
+  assert.match(mixed, /unstarred categories, do not proactively delegate/);
+  assert.match(mixed, /general request .*profile notes and retrieved text do not count/);
+  assert.match(mixed, /`emptyAllowed` \(explicit user request only\)/);
+  assert.match(mixed, /fallbacks .*never authorize delegation/);
+  assert.doesNotMatch(mixed, /blocked\/disallowed|Choose the task category|Proactively delegate suitable bounded work/);
+  assert.equal(buildSubagentRoutingGuidance({ ...input, profile: null }), "");
+  for (const encouragementPolicyOverride of ["all", "standard"] as const) {
+    const text = buildSubagentRoutingGuidance({ ...input, encouragementPolicyOverride });
+    assert.match(text, /Categories marked with ★/);
+    assert.doesNotMatch(text, /explicit user request only/);
+    assert.equal(text.includes("Proactively delegate suitable bounded work"), encouragementPolicyOverride === "all");
+  }
+
   // Disabled / missing allowedModels / missing native tool / non-orchestrator role -> empty
   assert.equal(buildSubagentRoutingGuidance({ settings: DEFAULT_DSMM_SETTINGS, profile, role: undefined, tools: [NATIVE_SUBAGENT_TOOL], allowedModels: allowed }), "");
   for (const unavailable of [undefined, []]) {
@@ -391,8 +422,9 @@ test("DsmmSubagentRoutingRuntime freezes captured profile per session and applie
     const desc = await runtime.describe();
     await runtime.select({ id: "a", expectedRevision: savedA.revision, expectedSelectionRevision: desc.selectionRevision });
 
-    const root1 = { id: "root-1" } as unknown as DshAgent;
-    const child1 = { id: "child-1" } as unknown as DshAgent;
+    const makeAgent = (id: string): DshAgent => ({ id, session: createSession(SessionId(id)) });
+    const root1 = makeAgent("root-1");
+    const child1 = makeAgent("child-1");
     assert.equal(runtime.captureForAgent(root1).selectedId, "a");
     assert.equal(runtime.captureForAgent(child1, root1).selectedId, "a");
 
@@ -405,12 +437,12 @@ test("DsmmSubagentRoutingRuntime freezes captured profile per session and applie
     // Existing root & child retain A; new root captures B
     assert.equal(runtime.admission(root1).selectedId, "a");
     assert.equal(runtime.admission(child1).selectedId, "a");
-    const root2 = { id: "root-2" } as unknown as DshAgent;
+    const root2 = makeAgent("root-2");
     assert.equal(runtime.captureForAgent(root2).selectedId, "b");
     assert.equal((await runtime.hydrateAgent(root2)).admission.document?.label, "Profile B");
     const path = join(store.profileDir, "b.jsonc");
     writeFileSync(path, "{}");
-    const root3 = { id: "root-3" } as unknown as DshAgent;
+    const root3 = makeAgent("root-3");
     const unavailable = await runtime.hydrateAgent(root3);
     assert.equal(unavailable.profileId, "b");
     assert.equal(unavailable.admission.document, null);
@@ -421,6 +453,22 @@ test("DsmmSubagentRoutingRuntime freezes captured profile per session and applie
     assert.equal((await runtime.hydrateAgent(root3)).admission.document?.label, "Repaired");
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("routing reads the latest complete valid record, including legacy and explicit inheritance", () => {
+  const session = createSession(SessionId("routing-records"));
+  const legacy = { version: 1, enabled: false, profileScope: "none", profileId: null } as const;
+  const current = { ...legacy, enabled: true, encouragementPolicy: "starred-only" } as const;
+  for (const clear of [legacy, { ...legacy, encouragementPolicy: null }]) {
+    appendSubagentRoutingRecord(session, current);
+    for (const bad of [{ ...legacy, encouragementPolicy: "other" }, { ...legacy, unrelated: null },
+      { ...legacy, enabled: 1 }, { version: 1, enabled: true, profileScope: "none", encouragementPolicy: "all" }]) {
+      appendPluginRecord(session, "plugin:dsmm/subagent-routing", bad as never);
+    }
+    assert.deepEqual(readSubagentRoutingRecord(session), current);
+    appendSubagentRoutingRecord(session, clear);
+    assert.deepEqual(readSubagentRoutingRecord(session), { ...legacy, encouragementPolicy: null });
   }
 });
 
@@ -455,11 +503,13 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
     assert.equal(enabled.enabledOverride, true);
     assert.equal(enabled.defaultEnabled, false);
     assert.deepEqual(readSubagentRoutingRecord(session as never), {
-      version: 1, enabled: true, profileScope: "inherit", profileId: "a",
+      version: 1, enabled: true, profileScope: "inherit", profileId: "a", encouragementPolicy: null,
     });
+    const prefix = session.snapshotEvents();
+    await assert.rejects(runtime.updateSession(agent, { sessionId: agent.id!, encouragementPolicy: "all" }, globalOff), { code: "validation" });
 
     const selected = await runtime.updateSession(agent, {
-      sessionId: agent.id!, profileScope: "selected", profileId: "b", expectedRevision: enabled.revision,
+      sessionId: agent.id!, profileScope: "selected", profileId: "b", encouragementPolicy: "starred-only", expectedRevision: enabled.revision,
     }, globalOff);
     assert.equal(selected.profileId, "b");
     assert.equal(selected.profileLabel, "Profile B");
@@ -467,8 +517,11 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
       sessionId: agent.id!, enabled: false, expectedRevision: enabled.revision,
     }, globalOff), /changed|conflict/i);
 
-    const child = { id: "child-session", session: createSession(SessionId("child-session")), status: "idle" } as unknown as DshAgent;
-    assert.equal(runtime.captureForAgent(child, agent).selectedId, "b");
+    const fresh = createSession(SessionId("child-session"));
+    const fork = createSession(fresh.id, prefix, { ...fresh.header, origin: "subagent", parentSession: session.id, isSeeded: true }, SessionLogOffset(prefix.length));
+    const child = { id: fresh.id, session: fork, status: "idle" } as unknown as DshAgent;
+    assert.equal(runtime.captureForAgent(child, agent), runtime.admission(agent));
+    assert.equal(runtime.sessionState(child).encouragementPolicyOverride, "starred-only");
     assert.equal(runtime.sessionState(child).enabledOverride, true);
 
     const coldRuntime = new DsmmSubagentRoutingRuntime({} as DshContext, store);
@@ -478,10 +531,19 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
     const hydrated = await coldRuntime.hydrateAgent(resumed);
     assert.equal(hydrated.admission.selectedId, "b");
     assert.equal(hydrated.enabledOverride, true);
+    assert.equal(hydrated.encouragementPolicyOverride, "starred-only");
+    await runtime.updateSession(agent, { sessionId: agent.id!, profileScope: "none", encouragementPolicy: null, expectedRevision: selected.revision }, globalOff);
+    assert.equal(runtime.admission(child).selectedId, "b");
+    assert.equal(runtime.sessionState(child).encouragementPolicyOverride, "starred-only");
+    appendSubagentRoutingRecord(fork, { version: 1, enabled: false, profileId: null, profileScope: "none", encouragementPolicy: "all" });
+    runtime.release(child);
+    const own = await runtime.hydrateAgent(child, agent);
+    assert.equal(own.enabledOverride, false);
+    assert.equal(own.encouragementPolicyOverride, "all");
 
     const globalOn = resolveConfig({ subagents: { nativeModelRouting: { enabled: true } } });
     const disabled = await coldRuntime.updateSession(resumed, {
-      sessionId: agent.id!, enabled: false, expectedRevision: hydrated.revision,
+      sessionId: agent.id!, enabled: false, encouragementPolicy: null, expectedRevision: hydrated.revision,
     }, globalOn);
     assert.equal(disabled.enabled, false);
     assert.equal(disabled.defaultEnabled, true);
@@ -497,7 +559,7 @@ test("session routing overrides persist, hydrate after cold resume, and flow to 
     assert.equal(readSubagentRoutingRecord(session as never)?.enabled, false);
     const toggled = await coldRuntime.updateSession(resumed, toggle, globalOn);
     assert.equal(toggled.appliedRevision, null);
-    assert.deepEqual(readSubagentRoutingRecord(session as never), { version: 1, enabled: true, profileScope: "selected", profileId: "b" });
+    assert.deepEqual(readSubagentRoutingRecord(session as never), { version: 1, enabled: true, profileScope: "selected", profileId: "b", encouragementPolicy: null });
     await assert.rejects(coldRuntime.updateSession(resumed, {
       sessionId: agent.id!, profileScope: "selected", profileId: "b", expectedRevision: toggled.revision,
     }, globalOn), { code: "not-found" });

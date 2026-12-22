@@ -320,6 +320,16 @@ test("schema-driven Global selectors save explicit values and clear back to inhe
         assert.deepEqual(f.get().global.subagents, { forceBackground: true });
       },
       cleared: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).subagents.forceBackground, false) },
+    { module: "module:workflow", field: "subagents.nativeModelRouting.encouragementPolicy",
+      options: ["inherit", '"standard"', '"all"', '"starred-only"'], set: '"starred-only"',
+      labels: [
+        `${deploymentEn.useDefaults} · ${deploymentEn.encouragementPolicyStandard}`,
+        deploymentEn.encouragementPolicyStandard,
+        deploymentEn.encouragementPolicyAll,
+        deploymentEn.encouragementPolicyStarredOnly,
+      ],
+      saved: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).subagents.nativeModelRouting.encouragementPolicy, "starred-only"),
+      cleared: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).subagents.nativeModelRouting.encouragementPolicy, undefined) },
     { module: "module:permissions", field: "guards.gitWriteScope", options: ["inherit", '"all-writes"', '"high-risk"'], set: '"high-risk"',
       labels: [`${deploymentEn.useDefaults} · ${deploymentEn.gitWriteAllWrites}`, deploymentEn.gitWriteAllWrites, deploymentEn.gitWriteHighRisk],
       saved: (f: ReturnType<typeof fixture>) => assert.equal(resolved(f).guards.gitWriteScope, "high-risk"),

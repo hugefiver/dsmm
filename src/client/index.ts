@@ -28,7 +28,7 @@ import { ROLE_CONTROL_REMOTE } from "../role-control-remote.js";
 import { SUBAGENT_ROUTING_REMOTE } from "../subagent-routing-remote.js";
 import { SubagentRoutingController } from "./subagent-routing-controller.js";
 import type { SubagentRoutingViewSnapshot } from "./subagent-routing-controller.js";
-import type { SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
+import type { SubagentEncouragementPolicy, SubagentRoutingSessionProfileScope } from "../subagent-routing-types.js";
 import { SubagentRoutingSection } from "./SubagentRoutingSection.js";
 import { SUBAGENT_ROUTING_NS, subagentRoutingEn, subagentRoutingZh } from "./subagent-routing-locales.js";
 import { PERMISSION_REMOTE } from "../permission-remote.js";
@@ -236,6 +236,7 @@ export async function apply(ctx: Context): Promise<void> {
       ...controller.actions,
       readRoutingView: () => routingBridgeStore.getSnapshot(),
       setRoutingEnabled: (enabled: boolean | null) => routingController?.setSessionEnabled(enabled) ?? Promise.resolve(),
+      setRoutingPolicy: (policy: SubagentEncouragementPolicy | null) => routingController?.setSessionPolicy(policy) ?? Promise.resolve(),
       setRoutingProfile: (scope: SubagentRoutingSessionProfileScope, profileId?: string | null) => routingController?.setSessionProfile(scope, profileId) ?? Promise.resolve(),
       refreshRouting: () => routingController?.refresh() ?? Promise.resolve(),
       observeRoleCalls: (sessionId: string) => roleCalls.source(sessionId),
@@ -324,31 +325,25 @@ export async function apply(ctx: Context): Promise<void> {
     void routingCtx.inject(["uiSession", "sessions"], (sessionCtx) => {
       const source = sessionCtx.uiSession.adapter.current;
       const nativeSessions = sessionCtx.sessions as unknown as ISessions;
-      let stopRunningWatch: (() => void) | null = null;
-      let lastRunning = false;
+      let stopSessionWatch: (() => void) | null = null;
       const syncSession = () => {
-        stopRunningWatch?.();
-        stopRunningWatch = null;
-        lastRunning = false;
+        stopSessionWatch?.();
+        stopSessionWatch = null;
         const key = source.getSnapshot().key ?? null;
         const binding = key === null ? undefined : nativeSessions.binding(key as SessionId);
         if (binding === undefined) { controller.setSession(null); return; }
         const update = () => {
-          const { subagent, running } = binding.session.getSnapshot();
+          const { subagent } = binding.session.getSnapshot();
           const child = subagent != null || nativeSessions.list.getSnapshot().byId[binding.sessionId]?.origin === "subagent";
           controller.setSession(child ? null : key);
-          if (!child && lastRunning && !running && controller.store.getSnapshot().session?.unavailableReason === "busy") {
-            void controller.refreshSession();
-          }
-          lastRunning = running;
         };
-        stopRunningWatch = binding.session.subscribe(update);
+        stopSessionWatch = binding.session.subscribe(update);
         update();
       };
       sessionCtx.effect(() => source.subscribe(syncSession), "dsmm: subagent routing current session");
       sessionCtx.effect(() => nativeSessions.list.subscribe(syncSession), "dsmm: native routing session origin");
       syncSession();
-      sessionCtx.effect(() => () => { stopRunningWatch?.(); stopRunningWatch = null; controller.setSession(null); }, "dsmm: subagent routing session withdrawal");
+      sessionCtx.effect(() => () => { stopSessionWatch?.(); stopSessionWatch = null; controller.setSession(null); }, "dsmm: subagent routing session withdrawal");
     });
     routingCtx.effect(() => () => {
       if (routingController === controller) attachRoutingBridge(null);

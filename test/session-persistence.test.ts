@@ -67,7 +67,8 @@ for (const [name, persistence] of backends) test(`official ${name} preserves mod
       assert.deepEqual(pluginRecordOf(events[1])?.data, policy);
       assert.equal(events[2].type, "model/selection");
       assert.deepEqual(readModelSelectionRecord(events[3]), { version: 1, source: "dsmm-selection", selectionSeq: events[2].seq, route, recordSeq: events[3].seq });
-      assert.deepEqual(readSubagentRoutingRecord(restored), routing);
+      assert.deepEqual(pluginRecordOf(events[4])?.data, routing);
+      assert.deepEqual(readSubagentRoutingRecord(restored), { ...routing, encouragementPolicy: null });
       assert.equal(isDeepworkActive(sessionEvents(restored)), true);
       assert.deepEqual(restored.deriveMessages(), messages);
       assert.equal(restored.deriveMessages().length, 1);

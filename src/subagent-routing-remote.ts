@@ -2,6 +2,7 @@ import type { InvocationDescriptor, RemoteResult, TypertCodec, TypertRemoteContr
 import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import type { ProfileDiagnostic } from "./profile-diagnostics.js";
 import { isConfigRevision } from "./config-revision.js";
+import { isSubagentEncouragementPolicy, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 import { isNativeSessionId, isProfileId, parseProfileDiagnostic, parseProfileErrorInfo } from "./profile-remote.js";
 import type {
   SubagentRoutingProfileDeleteRequest,
@@ -140,11 +141,15 @@ function readResult(value: unknown): SubagentRoutingProfileReadResult {
   };
 }
 
+function policy(value: unknown): SubagentEncouragementPolicy {
+  return isSubagentEncouragementPolicy(value) ? value : fail("encouragementPolicy");
+}
+
 function snapshot(value: unknown): SubagentRoutingProfileSnapshot {
   const row = object(
     value,
     ["profiles", "selectedId", "appliedRevision", "selectionRevision"],
-    ["sourceRevision", "selectedWarnings", "selectionError", "origin", "readOnly", "routingEnabled", "orchestratorEnabled", "encourageSubagent"],
+    ["sourceRevision", "selectedWarnings", "selectionError", "origin", "readOnly", "routingEnabled", "orchestratorEnabled", "encourageSubagent", "encouragementPolicy"],
   );
   if (!Array.isArray(row.profiles) || row.profiles.length > 128) fail("profiles");
   if (row.origin !== undefined && row.origin !== "central" && row.origin !== "explicit") fail("origin");
@@ -162,6 +167,7 @@ function snapshot(value: unknown): SubagentRoutingProfileSnapshot {
     ...(Object.hasOwn(row, "routingEnabled") ? { routingEnabled: boolean(row.routingEnabled, "routingEnabled") } : {}),
     ...(Object.hasOwn(row, "orchestratorEnabled") ? { orchestratorEnabled: boolean(row.orchestratorEnabled, "orchestratorEnabled") } : {}),
     ...(Object.hasOwn(row, "encourageSubagent") ? { encourageSubagent: boolean(row.encourageSubagent, "encourageSubagent") } : {}),
+    ...(Object.hasOwn(row, "encouragementPolicy") ? { encouragementPolicy: policy(row.encouragementPolicy) } : {}),
   };
 }
 
@@ -195,6 +201,7 @@ function sessionSnapshot(value: unknown): SubagentRoutingSessionSnapshot {
   const row = object(value, [
     "sessionId", "enabled", "enabledOverride", "defaultEnabled", "profileId", "appliedRevision",
     "profileScope", "defaultProfileId", "encourageSubagent", "revision", "canModify",
+    "encouragementPolicy", "encouragementPolicyOverride", "inheritedEncouragementPolicy",
   ], ["profileLabel", "unavailableReason"]);
   if (row.enabledOverride !== null && typeof row.enabledOverride !== "boolean") fail("enabledOverride");
   if (row.profileScope !== "inherit" && row.profileScope !== "none" && row.profileScope !== "selected") fail("profileScope");
@@ -210,6 +217,9 @@ function sessionSnapshot(value: unknown): SubagentRoutingSessionSnapshot {
     profileScope: row.profileScope,
     defaultProfileId: row.defaultProfileId === null ? null : profileId(row.defaultProfileId),
     encourageSubagent: boolean(row.encourageSubagent, "encourageSubagent"),
+    encouragementPolicy: policy(row.encouragementPolicy),
+    encouragementPolicyOverride: row.encouragementPolicyOverride === null ? null : policy(row.encouragementPolicyOverride),
+    inheritedEncouragementPolicy: policy(row.inheritedEncouragementPolicy),
     revision: revision(row.revision),
     canModify: boolean(row.canModify, "canModify"),
     ...(row.unavailableReason === undefined ? {} : { unavailableReason: row.unavailableReason as "busy" | "not-owned" | "unavailable" }),
@@ -217,12 +227,13 @@ function sessionSnapshot(value: unknown): SubagentRoutingSessionSnapshot {
 }
 
 function sessionUpdateRequest(value: unknown): SubagentRoutingSessionUpdateRequest {
-  const row = object(value, ["sessionId"], ["enabled", "profileScope", "profileId", "expectedRevision"]);
+  const row = object(value, ["sessionId"], ["enabled", "profileScope", "profileId", "expectedRevision", "encouragementPolicy"]);
   if (Object.hasOwn(row, "enabled") && row.enabled !== null && typeof row.enabled !== "boolean") fail("enabled");
   if (row.profileScope !== undefined && !["inherit", "none", "selected"].includes(String(row.profileScope))) fail("profileScope");
   return {
     sessionId: sessionId(row.sessionId),
     ...(Object.hasOwn(row, "enabled") ? { enabled: row.enabled as boolean | null } : {}),
+    ...(Object.hasOwn(row, "encouragementPolicy") ? { encouragementPolicy: row.encouragementPolicy === null ? null : policy(row.encouragementPolicy) } : {}),
     ...(row.profileScope === undefined ? {} : { profileScope: row.profileScope as "inherit" | "none" | "selected" }),
     ...(Object.hasOwn(row, "profileId") ? { profileId: row.profileId === null ? null : profileId(row.profileId) } : {}),
     ...(Object.hasOwn(row, "expectedRevision") ? { expectedRevision: revision(row.expectedRevision) } : {}),

@@ -9,6 +9,7 @@ import type { DsmmSettingsGetter, DsmmPluginConfig } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
+import { isSubagentEncouragementPolicy, resolveEncouragementPolicy, SUBAGENT_ENCOURAGEMENT_POLICIES } from "./subagent-routing-types.js";
 import type { DsmmDeploymentConfig, DeploymentPathEdit } from "./deployment-config.js";
 import type { ProfileSnapshot, ProfileSummary } from "./profile-types.js";
 import type { SubagentRoutingProfileSnapshot, SubagentRoutingProfileSummary, SubagentRoutingSessionSnapshot } from "./subagent-routing-types.js";
@@ -46,6 +47,9 @@ const BOOLEAN_VALUES = Object.freeze([
 ]);
 
 const GLOBAL_FIELDS: readonly GlobalField[] = Object.freeze([
+  { id: "encouragement-policy", label: "Proactive delegation policy", path: ["subagents", "nativeModelRouting", "encouragementPolicy"], values: [
+    { id: INHERIT, label: "Inherit" }, ...SUBAGENT_ENCOURAGEMENT_POLICIES.map(value => ({ id: value, label: value, value }))
+  ] },
   { id: "root-model-policy", label: "Root model policy", path: ["rootModelPolicy"], values: [
     { id: INHERIT, label: "Inherit" }, { id: "native", label: "Native", value: "native" }, { id: "configured", label: "Configured", value: "configured" }
   ] },
@@ -173,6 +177,8 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
   const desired = await deps.deployment.readDesired();
   authority.assertCurrent();
   const sessionRouting = deps.subagentRouting?.sessionState(invocation.agent);
+  const policy = resolveEncouragementPolicy(settings.subagents.nativeModelRouting, sessionRouting?.admission.document, sessionRouting?.encouragementPolicyOverride);
+  const desiredPolicy = resolveEncouragementPolicy(desired.settings.subagents.nativeModelRouting, null);
   let futureRoutingLine: string | undefined;
   if (deps.subagentRouting !== undefined) {
     try {
@@ -185,7 +191,7 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
   }
   return success([
     formatDsmmStatus(snapshot),
-    `Native subagent routing (admitted): enabled=${sessionRouting?.enabledOverride ?? settings.subagents.nativeModelRouting.enabled}; default=${settings.subagents.nativeModelRouting.enabled}; orchestrator=${settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${sessionRouting?.admission.document?.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent}${sessionRouting === undefined ? "" : `; profile=${sessionRouting.profileId ?? "none"}; scope=${sessionRouting.profileScope}`}`,
+    `Native subagent routing (admitted): enabled=${sessionRouting?.enabledOverride ?? settings.subagents.nativeModelRouting.enabled}; default=${settings.subagents.nativeModelRouting.enabled}; orchestrator=${settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${policy === "all"}${sessionRouting === undefined ? "" : `; profile=${sessionRouting.profileId ?? "none"}; scope=${sessionRouting.profileScope}`}; policy=${policy}; policyOverride=${sessionRouting?.encouragementPolicyOverride ?? INHERIT}`,
     "",
     "Desired deployment (future admission)",
     `Root model policy: ${desired.settings.rootModelPolicy}`,
@@ -193,7 +199,7 @@ async function managementStatus(deps: DsmmTuiActionDependencies, invocation: Dsh
     `Locale: ${desired.settings.locale ?? "inherit"}`,
     `Workflow policy: ${desired.settings.workflow.policy}`,
     `Tool topology: ${desired.settings.subagents.toolTopology}`,
-    `Native subagent routing: enabled=${desired.settings.subagents.nativeModelRouting.enabled}; orchestrator=${desired.settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${desired.settings.subagents.nativeModelRouting.encourageSubagent}`,
+    `Native subagent routing: enabled=${desired.settings.subagents.nativeModelRouting.enabled}; orchestrator=${desired.settings.subagents.nativeModelRouting.orchestratorEnabled}; encourage=${desiredPolicy === "all"}; policy=${desiredPolicy}`,
     ...(futureRoutingLine === undefined ? [] : [futureRoutingLine]),
     `Deepwork module desired: ${desired.settings.modules.deepwork.enabled}`,
     `Revisions: global=${desired.globalRevision}; native=${desired.nativeRevision}`
@@ -360,10 +366,28 @@ async function manageSubagentRouting(deps: DsmmTuiActionDependencies, invocation
     { id: "browse", label: "Browse", description: "Show saved subagent routing profiles, diagnostics and revisions" },
     { id: "future", label: "Select future default", description: "Set or clear the non-role subagent routing default for new sessions" },
     { id: "session-toggle", label: "Session routing switch", description: "Enable, disable, or inherit the global default for this session" },
+    { id: "session-policy", label: "Session delegation policy", description: "Choose which categories to delegate proactively" },
     { id: "session-profile", label: "Session routing profile", description: "Inherit the default, use no profile, or select a saved profile" }
   ]);
   if (operation === undefined) return error("Subagent routing profile action cancelled.");
   authority.assertCurrent();
+  if (operation === "session-policy") {
+    const session = await deps.subagentRouting.describeSession(invocation.agent, deps.getSettings(invocation.agent));
+    authority.assertCurrent();
+    const choice = await authority.select("Session delegation policy", [
+      { id: INHERIT, label: `Inherit (${session.inheritedEncouragementPolicy})` },
+      ...SUBAGENT_ENCOURAGEMENT_POLICIES.map(id => ({ id, label: id })),
+    ]);
+    if (choice !== INHERIT && !isSubagentEncouragementPolicy(choice)) return error("Session policy action cancelled.");
+    authority.assertCurrent();
+    if (await authority.confirm("Confirm delegation policy", `Set session ${session.sessionId} policy to ${choice}; revision ${session.revision}.`, "Apply") !== true) {
+      return error("Session policy action cancelled.");
+    }
+    const updated = await deps.subagentRouting.updateSession(invocation.agent, {
+      sessionId: session.sessionId, encouragementPolicy: choice === INHERIT ? null : choice, expectedRevision: session.revision,
+    }, deps.getSettings(invocation.agent), () => authority.assertCurrent());
+    return success(`Session delegation policy: ${updated.encouragementPolicy}; override=${updated.encouragementPolicyOverride ?? INHERIT}.`);
+  }
   const inventory = await deps.subagentRouting.describe();
   authority.assertCurrent();
   if (operation === "browse") {
@@ -458,9 +482,10 @@ function formatSubagentRoutingInventory(snapshot: SubagentRoutingProfileSnapshot
   return [
     `This session: enabled=${session.enabled}; override=${session.enabledOverride ?? "inherit"}; profile=${session.profileId ?? "none"}; scope=${session.profileScope}; encourage=${session.encourageSubagent}`,
     `Session profile revision: ${session.appliedRevision ?? "none"}`,
+    `Session delegation policy: ${session.encouragementPolicy}; override=${session.encouragementPolicyOverride ?? INHERIT}; inherited=${session.inheritedEncouragementPolicy}`,
     `Future default: ${snapshot.selectedId ?? "none"}`,
     `Selection revision: ${snapshot.selectionRevision}`,
-    `Native routing switches: enabled=${snapshot.routingEnabled ?? false}; orchestrator=${snapshot.orchestratorEnabled ?? false}; encourage=${snapshot.encourageSubagent ?? false}`,
+    `Native routing switches: enabled=${snapshot.routingEnabled ?? false}; orchestrator=${snapshot.orchestratorEnabled ?? false}; policy=${resolveEncouragementPolicy(snapshot, null)}`,
     `Store: ${snapshot.origin ?? "unknown"}; ${snapshot.readOnly ? "read-only" : "writable"}`,
     ...(rows.length === 0 ? ["No saved subagent routing profiles."] : rows)
   ].join("\n");

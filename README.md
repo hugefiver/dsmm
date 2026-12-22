@@ -71,13 +71,13 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.16 --save-exact --ignore-scripts --r
 
 **会话操作（命令兜底）**：在 Desktop/Web 中优先使用输入框工具栏的原生 **DSMM** 下拉菜单。在 DSH Go 或纯文本命令环境中，可在已打开的主会话中发送 `/dsmm`，从原生提问卡片选择开启或关闭 Deepwork、查看状态或了解配置范围。跳过不会更改设置。如果客户端没有接通提问服务，可直接输入 `/dsmm on`、`/dsmm off` 或 `/dsmm brief`。`/dsmm config` 显示配置入口和会话选项。如果原先把 `modeName` 设为 `dsmm`，请用 `/dsmm-status menu` 打开菜单，原有 `/dsmm` 仍用于开启模式。
 
-本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.2/docs/plugins/hosts.md) 时，也可从会话信息、长按会话的菜单或聊天页「插件」打开 DSMM。Remote 中转不转发该面板，可使用上述命令。空白新对话可能只显示上次的命令列表，请先进入已有会话。
+本机或 SSH 主机提供兼容的 [Go Bridge](https://github.com/ccch1mneyyy/dsh-Go/blob/v2.1.2/docs/plugins/hosts.md) 时，可在支持 `composer.actions` 的客户端点击输入框旁的 **DSMM** 打开会话面板，也可从会话信息、长按会话的菜单或聊天页「插件」进入。Remote 中转不转发该面板，可使用上述命令。空白新对话可能只显示上次的命令列表，请先进入已有会话。
 
 | 命令 | 查看内容 |
 | --- | --- |
 | `/dsmm-status brief` | 当前模式、角色、方案、所选模型和部署状态 |
 | `/dsmm-status roles` | 当前会话可调用的角色、类别及档位 |
-| `/dsmm-status routing` | 配置路由、最近实际请求与原生子代理路由开关 |
+| `/dsmm-status routing` | 角色配置路由、最近实际请求、原生子代理路由开关、主动委派策略及来源、路由方案及作用域 |
 | `/dsmm-status profiles` | 当前方案和可用的具名方案 |
 | `/dsmm-status agents` | 当前根会话的直属子代理；没有在线状态时显示未知 |
 

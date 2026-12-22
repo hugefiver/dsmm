@@ -7,8 +7,9 @@ import type { JsonPath } from "./structured.js";
 import type { ProfileDiagnostic, ProfileDiagnosticCode, ProfileDiagnosticLocation, ProfileErrorInfo } from "../profile-types.js";
 import { isProfileId } from "../profile-remote.js";
 import type { DsmmSubagentRoutingRemote } from "../subagent-routing-remote.js";
-import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES } from "../subagent-routing-types.js";
+import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, isSubagentEncouragementPolicy } from "../subagent-routing-types.js";
 import type {
+  SubagentEncouragementPolicy,
   SubagentRoutingCategory,
   SubagentRoutingDifficulty,
   SubagentRoutingDirectRouteEntry,
@@ -78,6 +79,7 @@ export interface SubagentRoutingActions {
   refresh(): Promise<void>;
   refreshSession(): Promise<void>;
   setSessionEnabled(enabled: boolean | null): Promise<void>;
+  setSessionPolicy(policy: SubagentEncouragementPolicy | null): Promise<void>;
   setSessionProfile(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void>;
   open(id: string): Promise<void>;
   create(): Promise<void>;
@@ -85,6 +87,7 @@ export interface SubagentRoutingActions {
   editId(id: string): void;
   editContent(content: string): void;
   editPath(path: JsonPath, value: unknown): void;
+  setEncouragementPolicy(value: SubagentEncouragementPolicy | undefined): void;
   setEncourageSubagent(value: boolean | undefined): void;
   addAlias(aliasId: string, provider?: string, model?: string, reasoningEffort?: string): boolean;
   editAlias(aliasId: string, provider: string, model: string): void;
@@ -188,6 +191,7 @@ export class SubagentRoutingController {
       refresh: () => this.refresh(),
       refreshSession: () => this.refreshSession(),
       setSessionEnabled: enabled => this.setSessionEnabled(enabled),
+      setSessionPolicy: policy => this.setSessionPolicy(policy),
       setSessionProfile: (scope, profileId) => this.setSessionProfile(scope, profileId),
       open: id => this.open(id),
       create: () => this.create(),
@@ -195,6 +199,7 @@ export class SubagentRoutingController {
       editId: id => this.editId(id),
       editContent: content => this.editContent(content),
       editPath: (path, value) => this.editPath(path, value),
+      setEncouragementPolicy: value => this.setEncouragementPolicy(value),
       setEncourageSubagent: value => this.setEncourageSubagent(value),
       addAlias: (aliasId, provider, model, reasoningEffort) => this.addAlias(aliasId, provider, model, reasoningEffort),
       editAlias: (aliasId, provider, model) => this.editAlias(aliasId, provider, model),
@@ -258,7 +263,7 @@ export class SubagentRoutingController {
 
   async refreshSession(): Promise<void> {
     const id = this.state.currentSessionId;
-    if (id === null || this.disposed) return;
+    if (id === null || this.disposed || this.state.sessionBusy === "update") return;
     const token = ++this.sessionEpoch;
     this.emit({ sessionBusy: "read", sessionIssue: null });
     try {
@@ -308,6 +313,10 @@ export class SubagentRoutingController {
 
   async setSessionEnabled(enabled: boolean | null): Promise<void> {
     await this.updateSession({ enabled });
+  }
+
+  async setSessionPolicy(policy: SubagentEncouragementPolicy | null): Promise<void> {
+    await this.updateSession({ encouragementPolicy: policy });
   }
 
   async setSessionProfile(scope: SubagentRoutingSessionProfileScope, profileId?: string | null): Promise<void> {
@@ -538,8 +547,23 @@ export class SubagentRoutingController {
     if (next !== null) this.editContent(next);
   }
 
+  setEncouragementPolicy(value: SubagentEncouragementPolicy | undefined): void {
+    const editor = this.state.editor;
+    if (editor === null) return;
+    if (value !== undefined && !isSubagentEncouragementPolicy(value)) return;
+    const clearedLegacy = editRoutingPath(editor.content, ["encourageSubagent"], undefined);
+    if (clearedLegacy === null) return;
+    const next = editRoutingPath(clearedLegacy, ["encouragementPolicy"], value);
+    if (next !== null) this.editContent(next);
+  }
+
   setEncourageSubagent(value: boolean | undefined): void {
-    this.editPath(["encourageSubagent"], value);
+    const editor = this.state.editor;
+    if (editor === null) return;
+    const clearedPolicy = editRoutingPath(editor.content, ["encouragementPolicy"], undefined);
+    if (clearedPolicy === null) return;
+    const next = editRoutingPath(clearedPolicy, ["encourageSubagent"], value);
+    if (next !== null) this.editContent(next);
   }
 
   addAlias(rawAliasId: string, provider = "", model = "", reasoningEffort?: string): boolean {

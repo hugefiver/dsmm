@@ -7,8 +7,7 @@ import { DsmmProfileError } from "./profiles.js";
 import { freezeSettings } from "./settings.js";
 import type { DsmmSettings } from "./settings.js";
 import { appendSubagentRoutingRecord, readSubagentRoutingRecord } from "./session-metadata.js";
-import { hasOpenTurn } from "./state.js";
-import { sessionEvents } from "./session-scope.js";
+import { isSubagentEncouragementPolicy, resolveEncouragementPolicy, type SubagentEncouragementPolicy } from "./subagent-routing-types.js";
 import { parseSubagentRoutingProfileDocument } from "./subagent-routing-profiles.js";
 import { SubagentRoutingProfileStore } from "./subagent-routing-store.js";
 import type { LoadedSubagentRoutingSelection } from "./subagent-routing-store.js";
@@ -33,6 +32,7 @@ export interface SubagentRoutingProfileAdmission {
 
 export interface SubagentRoutingAgentState {
   readonly enabledOverride: boolean | null;
+  readonly encouragementPolicyOverride: SubagentEncouragementPolicy | null;
   readonly profileScope: SubagentRoutingSessionProfileScope;
   readonly profileId: string | null;
   readonly admission: SubagentRoutingProfileAdmission;
@@ -80,8 +80,9 @@ function agentState(
   profileScope: SubagentRoutingSessionProfileScope,
   profileId: string | null,
   admission: SubagentRoutingProfileAdmission,
+  encouragementPolicyOverride: SubagentEncouragementPolicy | null = null,
 ): SubagentRoutingAgentState {
-  return { enabledOverride, profileScope, profileId, admission, revision: newRevision() };
+  return { enabledOverride, profileScope, profileId, admission, encouragementPolicyOverride, revision: newRevision() };
 }
 
 /** Owns non-role routing profiles and live per-session overrides. */
@@ -115,14 +116,16 @@ export class DsmmSubagentRoutingRuntime {
     this.globalState = agentState(null, "inherit", admission.selectedId, admission);
   }
 
-  private async routingFlags(): Promise<Pick<SubagentRoutingProfileSnapshot, "routingEnabled" | "orchestratorEnabled" | "encourageSubagent">> {
+  private async routingFlags(): Promise<Pick<SubagentRoutingProfileSnapshot, "routingEnabled" | "orchestratorEnabled" | "encourageSubagent" | "encouragementPolicy">> {
     if (this.options.getSettings === undefined) return {};
     try {
       const settings = await this.options.getSettings();
+      const encouragementPolicy = resolveEncouragementPolicy(settings.subagents.nativeModelRouting, null);
       return {
         routingEnabled: settings.subagents.nativeModelRouting.enabled,
         orchestratorEnabled: settings.subagents.nativeModelRouting.orchestratorEnabled,
-        encourageSubagent: settings.subagents.nativeModelRouting.encourageSubagent,
+        encouragementPolicy,
+        encourageSubagent: encouragementPolicy === "all",
       };
     } catch {
       return {};
@@ -152,18 +155,18 @@ export class DsmmSubagentRoutingRuntime {
   captureForAgent(agent: DshAgent, parent?: DshAgent): SubagentRoutingProfileAdmission {
     const existing = this.liveState.get(agent);
     if (existing !== undefined) return existing.admission;
-    const record = readSubagentRoutingRecord(agent.session);
+    const record = readSubagentRoutingRecord(agent.session, parent !== undefined);
     let state: SubagentRoutingAgentState;
     if (record === undefined && parent !== undefined) {
       this.captureForAgent(parent);
       const inherited = this.liveState.get(parent)!;
-      state = agentState(inherited.enabledOverride, inherited.profileScope, inherited.profileId, inherited.admission);
+      state = agentState(inherited.enabledOverride, inherited.profileScope, inherited.profileId, inherited.admission, inherited.encouragementPolicyOverride);
     } else if (record?.profileScope === "none") {
-      state = agentState(record.enabled, "none", null, EMPTY_ADMISSION);
+      state = agentState(record.enabled, "none", null, EMPTY_ADMISSION, record.encouragementPolicy);
     } else {
       state = record?.profileScope === "selected"
-        ? agentState(record.enabled, "selected", record.profileId, EMPTY_ADMISSION)
-        : agentState(record?.enabled ?? null, "inherit", this.current.selectedId, this.current);
+        ? agentState(record.enabled, "selected", record.profileId, EMPTY_ADMISSION, record.encouragementPolicy)
+        : agentState(record?.enabled ?? null, "inherit", this.current.selectedId, this.current, record?.encouragementPolicy);
       this.pendingHydration.add(state);
     }
     this.liveState.set(agent, state);
@@ -185,7 +188,7 @@ export class DsmmSubagentRoutingRuntime {
         catch { admission = freezeAdmission({ ...EMPTY_ADMISSION, selectedId: state.profileId }); }
       }
       const profileId = state.profileScope === "inherit" ? admission.selectedId : state.profileId;
-      const hydrated = agentState(state.enabledOverride, state.profileScope, profileId, admission);
+      const hydrated = agentState(state.enabledOverride, state.profileScope, profileId, admission, state.encouragementPolicyOverride);
       if (this.liveState.get(agent) === state) this.liveState.set(agent, hydrated);
       return hydrated;
     });
@@ -210,9 +213,9 @@ export class DsmmSubagentRoutingRuntime {
     const sessionId = agent.id ?? agent.session.id;
     if (sessionId === undefined) throw new DsmmProfileError("unavailable", "The native session identity is unavailable.", "sessionId");
     const state = this.sessionState(agent);
-    const busy = agent.status === "running" || hasOpenTurn(sessionEvents(agent.session));
-    const unavailableReason = busy ? "busy" : canModify ? undefined : "not-owned";
     const document = state.admission.document;
+    const inheritedEncouragementPolicy = resolveEncouragementPolicy(settings.subagents.nativeModelRouting, document);
+    const encouragementPolicy = state.encouragementPolicyOverride ?? inheritedEncouragementPolicy;
     return {
       sessionId,
       enabled: state.enabledOverride ?? settings.subagents.nativeModelRouting.enabled,
@@ -223,10 +226,13 @@ export class DsmmSubagentRoutingRuntime {
       appliedRevision: state.admission.appliedRevision,
       profileScope: state.profileScope,
       defaultProfileId: this.current.selectedId,
-      encourageSubagent: document?.encourageSubagent ?? settings.subagents.nativeModelRouting.encourageSubagent,
+      encouragementPolicy,
+      encouragementPolicyOverride: state.encouragementPolicyOverride,
+      inheritedEncouragementPolicy,
+      encourageSubagent: encouragementPolicy === "all",
       revision: state.revision,
-      canModify: unavailableReason === undefined,
-      ...(unavailableReason === undefined ? {} : { unavailableReason }),
+      canModify,
+      ...(canModify ? {} : { unavailableReason: "not-owned" as const }),
     };
   }
 
@@ -249,12 +255,14 @@ export class DsmmSubagentRoutingRuntime {
       if (request.profileScope !== undefined && !["inherit", "none", "selected"].includes(request.profileScope)) {
         throw new DsmmProfileError("validation", "Unsupported session profile scope.", "profileScope");
       }
-      const assertIdle = (): void => {
-        if (agent.status === "running" || hasOpenTurn(sessionEvents(agent.session))) {
-          throw new DsmmProfileError("busy", "Wait for the session to become idle.");
+      let encouragementPolicyOverride = before.encouragementPolicyOverride;
+      if (Object.hasOwn(request, "encouragementPolicy")) {
+        if (request.encouragementPolicy !== null && !isSubagentEncouragementPolicy(request.encouragementPolicy)) {
+          throw new DsmmProfileError("validation", "Unsupported delegation policy.", "encouragementPolicy");
         }
-      };
-      assertIdle();
+        if (request.expectedRevision === undefined) throw new DsmmProfileError("validation", "A policy update requires the current session revision.", "expectedRevision");
+        encouragementPolicyOverride = request.encouragementPolicy;
+      }
       const enabledOverride = Object.hasOwn(request, "enabled") ? request.enabled! : before.enabledOverride;
       const profileScope = request.profileScope
         ?? (Object.hasOwn(request, "profileId") ? (request.profileId === null ? "inherit" : "selected") : before.profileScope);
@@ -278,11 +286,10 @@ export class DsmmSubagentRoutingRuntime {
           admission = this.current;
         }
       }
-      assertIdle();
       this.assertCurrent();
       assertAuthority?.();
-      appendSubagentRoutingRecord(agent.session, { version: 1, enabled: enabledOverride, profileScope, profileId });
-      this.liveState.set(agent, agentState(enabledOverride, profileScope, profileId, admission));
+      appendSubagentRoutingRecord(agent.session, { version: 1, enabled: enabledOverride, profileScope, profileId, encouragementPolicy: encouragementPolicyOverride });
+      this.liveState.set(agent, agentState(enabledOverride, profileScope, profileId, admission, encouragementPolicyOverride));
       return this.describeSession(agent, settings);
     });
   }

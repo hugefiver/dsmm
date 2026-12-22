@@ -145,6 +145,21 @@ test("subagent routing structured JSONC helpers preserve comments across route e
   assert.equal(isAliasRouteEntry(parsedAliases.categories.quick.chain[0]), true);
   assert.deepEqual(parsedAliases.categories.quick.chain[0], { alias: "fast", reasoningEffort: "medium" });
   assert.deepEqual(parsedAliases.categories.quick.difficulties?.high, { alias: "fast" });
+
+  const withPolicy = `{
+  "version": 1,
+  "id": "policy-doc",
+  "encouragementPolicy": "starred-only",
+  "categories": { "quick": { "description": "Fast tasks", "chain": [] } }
+}\n`;
+  assert.equal(parseStructuredRoutingDocument(withPolicy)?.encouragementPolicy, "starred-only");
+  const invalidPolicy = `{
+  "version": 1,
+  "id": "policy-doc",
+  "encouragementPolicy": "bogus",
+  "categories": { "quick": { "description": "Fast tasks", "chain": [] } }
+}\n`;
+  assert.equal(parseStructuredRoutingDocument(invalidPolicy), null);
 });
 
 test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagent, and session overrides", async () => {
@@ -160,6 +175,7 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
     routingEnabled: true,
     orchestratorEnabled: true,
     encourageSubagent: false,
+    encouragementPolicy: "standard",
   };
   let sessionRevision = 1;
   let sessionState: SubagentRoutingSessionSnapshot = {
@@ -173,6 +189,9 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
     profileScope: "inherit",
     defaultProfileId: "my-routing",
     encourageSubagent: false,
+    encouragementPolicy: "standard",
+    encouragementPolicyOverride: null,
+    inheritedEncouragementPolicy: "standard",
     revision: `session-v${sessionRevision}`,
     canModify: true,
   };
@@ -213,6 +232,10 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
         : nextScope === "selected"
           ? (req.profileId ?? null)
           : sessionState.defaultProfileId;
+      const nextPolicyOverride = req.encouragementPolicy === undefined
+        ? sessionState.encouragementPolicyOverride
+        : req.encouragementPolicy;
+      const nextPolicy = nextPolicyOverride ?? sessionState.inheritedEncouragementPolicy;
       sessionState = {
         ...sessionState,
         sessionId,
@@ -220,6 +243,9 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
         enabled: nextEnabledOverride ?? sessionState.defaultEnabled,
         profileScope: nextScope,
         profileId: nextProfileId,
+        encouragementPolicyOverride: nextPolicyOverride,
+        encouragementPolicy: nextPolicy,
+        encourageSubagent: nextPolicy === "all",
         revision: `session-v${sessionRevision}`,
       };
       return ok(sessionState);
@@ -233,7 +259,22 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
 
   controller.create();
   controller.editId("my-routing");
+  // Legacy bool sets encourageSubagent and clears encouragementPolicy; new policy clears legacy bool; inherit clears both.
   controller.setEncourageSubagent(true);
+  assert.equal(parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!.encourageSubagent, true);
+  controller.setEncouragementPolicy("starred-only");
+  let policyDoc = parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!;
+  assert.equal(policyDoc.encouragementPolicy, "starred-only");
+  assert.equal(policyDoc.encourageSubagent, undefined);
+  controller.setEncourageSubagent(true);
+  policyDoc = parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!;
+  assert.equal(policyDoc.encourageSubagent, true);
+  assert.equal(policyDoc.encouragementPolicy, undefined);
+  controller.setEncouragementPolicy(undefined);
+  policyDoc = parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!;
+  assert.equal(policyDoc.encouragementPolicy, undefined);
+  assert.equal(policyDoc.encourageSubagent, undefined);
+  controller.setEncouragementPolicy("all");
   assert.equal(controller.addAlias("fast", "openai", "gpt-5-mini", "low"), true);
   assert.equal(controller.addAlias("fast", "openai", "dup"), false);
   assert.equal(controller.addAlias("INVALID!", "openai", "bad"), false);
@@ -247,7 +288,8 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   controller.setDifficultyMode("triage", "high", "alias");
   controller.editDifficultyAlias("triage", "high", "fast");
   const editedDoc = parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!;
-  assert.equal(editedDoc.encourageSubagent, true);
+  assert.equal(editedDoc.encouragementPolicy, "all");
+  assert.equal(editedDoc.encourageSubagent, undefined);
   assert.deepEqual(editedDoc.aliases?.fast, { provider: "openai", model: "gpt-5-nano", reasoningEffort: "medium" });
   assert.equal(editedDoc.categories.triage.starred, true);
   assert.deepEqual(editedDoc.categories.triage.chain[0], { alias: "fast" });
@@ -284,6 +326,12 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   await controller.setSessionEnabled(null);
   assert.equal(controller.store.getSnapshot().session?.enabledOverride, null);
   assert.equal(controller.store.getSnapshot().session?.enabled, true);
+  await controller.setSessionPolicy("starred-only");
+  assert.equal(controller.store.getSnapshot().session?.encouragementPolicy, "starred-only");
+  assert.equal(controller.store.getSnapshot().session?.encouragementPolicyOverride, "starred-only");
+  await controller.setSessionPolicy(null);
+  assert.equal(controller.store.getSnapshot().session?.encouragementPolicyOverride, null);
+  assert.equal(controller.store.getSnapshot().session?.encouragementPolicy, "standard");
 
   await controller.clearDefault();
   assert.equal(controller.store.getSnapshot().snapshot?.selectedId, null);
@@ -291,11 +339,19 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   await controller.remove("my-routing");
   assert.equal(controller.store.getSnapshot().snapshot?.profiles.length, 0);
 
-  // Render SubagentRoutingSection with aliases, starred category, and encourage status in EN and ZH
+  // Render SubagentRoutingSection with starred-only empty hint, then starred category, in EN and ZH
   controller.create();
   controller.addAlias("fast", "openai", "gpt-5-mini");
+  controller.setEncouragementPolicy("starred-only");
+  const noStarSnap: SubagentRoutingViewSnapshot = controller.store.getSnapshot();
+  const noStarTextEn = collectText(SubagentRoutingSection({
+    ...controller.actions,
+    useRouting: (select: (s: SubagentRoutingViewSnapshot) => unknown) => select(noStarSnap),
+    t: translateEn,
+  }));
+  assert.ok(noStarTextEn.includes(subagentRoutingEn.starredOnlyNoStarredHint));
+
   controller.toggleCategoryStarred("quick");
-  controller.setEncourageSubagent(true);
   const viewSnap: SubagentRoutingViewSnapshot = controller.store.getSnapshot();
   const textEn = collectText(SubagentRoutingSection({
     ...controller.actions,
@@ -305,6 +361,8 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   assert.ok(textEn.includes(subagentRoutingEn.title));
   assert.ok(textEn.includes(subagentRoutingEn.aliasesHeading));
   assert.ok(textEn.includes(subagentRoutingEn.categoryStarredTag));
+  assert.ok(textEn.includes(subagentRoutingEn.policyStarredOnly));
+  assert.equal(textEn.includes(subagentRoutingEn.starredOnlyNoStarredHint), false);
   assert.ok(textEn.includes("quick"));
   assert.ok(textEn.includes("fast"));
 
@@ -316,6 +374,7 @@ test("SubagentRoutingController manages CRUD, aliases, starred, encourageSubagen
   assert.ok(textZh.includes(subagentRoutingZh.title));
   assert.ok(textZh.includes(subagentRoutingZh.aliasesHeading));
   assert.ok(textZh.includes(subagentRoutingZh.categoryStarredTag));
+  assert.ok(textZh.includes(subagentRoutingZh.policyStarredOnly));
 
   controller.removeAlias("fast");
   assert.equal(parseStructuredRoutingDocument(controller.store.getSnapshot().editor!.content)!.aliases, undefined);
@@ -358,6 +417,9 @@ test("SubagentRoutingController fences stale session reads and blocks updates wh
     profileScope: "inherit",
     defaultProfileId: null,
     encourageSubagent: false,
+    encouragementPolicy: "standard",
+    encouragementPolicyOverride: null,
+    inheritedEncouragementPolicy: "standard",
     revision: "rev-1",
     canModify,
     ...(canModify ? {} : { unavailableReason: "busy" }),
@@ -399,6 +461,83 @@ test("SubagentRoutingController fences stale session reads and blocks updates wh
     await controller.refresh();
     assert.equal(controller.store.getSnapshot().editor?.id, "valid");
     assert.equal(controller.store.getSnapshot().issue?.code, "not-found");
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("SubagentRoutingController preserves in-flight session policy update across concurrent refreshSession and refresh", async () => {
+  const pendingUpdate = Promise.withResolvers<RemoteResult<SubagentRoutingSessionSnapshot>>();
+  let describeSessionCalls = 0;
+  let describeCalls = 0;
+  const baseSession: SubagentRoutingSessionSnapshot = {
+    sessionId: "ses-race",
+    enabled: true,
+    enabledOverride: null,
+    defaultEnabled: true,
+    profileId: "default",
+    appliedRevision: "1".repeat(64),
+    profileScope: "inherit",
+    defaultProfileId: "default",
+    encourageSubagent: false,
+    encouragementPolicy: "standard",
+    encouragementPolicyOverride: null,
+    inheritedEncouragementPolicy: "standard",
+    revision: "rev-1",
+    canModify: true,
+  };
+  const remote: DsmmSubagentRoutingRemote = {
+    describe: async () => {
+      describeCalls += 1;
+      return ok({
+        profiles: [],
+        selectedId: null,
+        appliedRevision: null,
+        selectionRevision: `sel-${describeCalls}`,
+        encouragementPolicy: "standard",
+      });
+    },
+    read: async (id) => ok({ id, content: "", revision: "1".repeat(64) }),
+    save: async (req) => ok({ id: req.id, content: req.content, revision: "1".repeat(64) }),
+    select: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
+    delete: async () => ok({ profiles: [], selectedId: null, appliedRevision: null, selectionRevision: "absent" }),
+    describeSession: async () => {
+      describeSessionCalls += 1;
+      return ok(baseSession);
+    },
+    updateSession: async () => pendingUpdate.promise,
+  };
+  const controller = new SubagentRoutingController(remote);
+  try {
+    controller.setSession("ses-race");
+    for (let i = 0; i < 20 && controller.store.getSnapshot().sessionBusy !== null; i++) await Promise.resolve();
+    assert.equal(describeSessionCalls, 1);
+    assert.equal(controller.store.getSnapshot().session?.revision, "rev-1");
+
+    const updateTask = controller.setSessionPolicy("starred-only");
+    assert.equal(controller.store.getSnapshot().sessionBusy, "update");
+
+    // Trigger concurrent refreshSession() and refresh() while updateSession is still in flight
+    await controller.refreshSession();
+    await controller.refresh();
+    assert.equal(describeSessionCalls, 1, "refreshSession must skip while an update is in flight");
+    assert.equal(describeCalls, 1, "refresh still updates the global snapshot");
+    assert.equal(controller.store.getSnapshot().snapshot?.selectionRevision, "sel-1");
+    assert.equal(controller.store.getSnapshot().sessionBusy, "update");
+
+    pendingUpdate.resolve(ok({
+      ...baseSession,
+      encouragementPolicy: "starred-only",
+      encouragementPolicyOverride: "starred-only",
+      revision: "rev-2",
+    }));
+    await updateTask;
+
+    const finalSnap = controller.store.getSnapshot();
+    assert.equal(finalSnap.sessionBusy, null);
+    assert.equal(finalSnap.session?.encouragementPolicy, "starred-only");
+    assert.equal(finalSnap.session?.encouragementPolicyOverride, "starred-only");
+    assert.equal(finalSnap.session?.revision, "rev-2");
   } finally {
     controller.dispose();
   }

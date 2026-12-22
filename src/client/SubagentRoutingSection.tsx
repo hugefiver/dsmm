@@ -10,8 +10,13 @@ import type {
   SubagentRoutingViewSnapshot,
 } from "./subagent-routing-controller.js";
 import { parseStructuredRoutingDocument, isAliasRouteEntry, isDirectRouteEntry } from "./subagent-routing-structured.js";
-import { SUBAGENT_ROUTING_DIFFICULTIES } from "../subagent-routing-types.js";
+import {
+  resolveEncouragementPolicy,
+  SUBAGENT_ENCOURAGEMENT_POLICIES,
+  SUBAGENT_ROUTING_DIFFICULTIES,
+} from "../subagent-routing-types.js";
 import type {
+  SubagentEncouragementPolicy,
   SubagentRoutingCategory,
   SubagentRoutingDifficulty,
   SubagentRoutingDirectRouteEntry,
@@ -197,6 +202,12 @@ function difficultyLabel(t: TFunc, level: SubagentRoutingDifficulty): string {
   if (level === "low") return t("difficultyLow");
   if (level === "medium") return t("difficultyMedium");
   return t("difficultyHigh");
+}
+
+function policyLabel(t: TFunc, policy: SubagentEncouragementPolicy): string {
+  if (policy === "all") return t("policyAll");
+  if (policy === "starred-only") return t("policyStarredOnly");
+  return t("policyStandard");
 }
 
 function CategoryCard(props: {
@@ -457,6 +468,21 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
   const aliases = doc?.aliases ?? {};
   const aliasEntries = Object.entries(aliases);
   const categoryEntries = doc ? Object.entries(doc.categories) : [];
+  const inheritedPolicy: SubagentEncouragementPolicy | undefined = snapshot !== null
+    && (snapshot.encouragementPolicy !== undefined || snapshot.encourageSubagent !== undefined)
+    ? resolveEncouragementPolicy(snapshot, null)
+    : undefined;
+  const explicitPolicy: SubagentEncouragementPolicy | undefined = doc === null
+    ? undefined
+    : doc.encouragementPolicy !== undefined
+      ? doc.encouragementPolicy
+      : doc.encourageSubagent !== undefined
+        ? (doc.encourageSubagent ? "all" : "standard")
+        : undefined;
+  const effectivePolicy: SubagentEncouragementPolicy = doc === null
+    ? (inheritedPolicy ?? "standard")
+    : resolveEncouragementPolicy(snapshot ?? {}, doc);
+  const hasStarredCategory = categoryEntries.some(([, category]) => category.starred === true);
 
   return (
     <section className="dsmm-profiles dsmm-named-profiles" aria-labelledby={`${prefix}-heading`}>
@@ -486,12 +512,10 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
             </span>
           </div>
         )}
-        {snapshot?.encourageSubagent !== undefined && (
+        {inheritedPolicy !== undefined && (
           <div className="dsmm-summary-row">
-            <span className="dsmm-summary-label">{t("encourageStatusLabel")}</span>
-            <span className="dsmm-summary-val">
-              {snapshot.encourageSubagent ? t("encourageStatusOn") : t("encourageStatusOff")}
-            </span>
+            <span className="dsmm-summary-label">{t("policyStatusLabel")}</span>
+            <span className="dsmm-summary-val">{policyLabel(t, inheritedPolicy)}</span>
           </div>
         )}
         <p className="dsmm-hint">{t("newSessionsHint")}</p>
@@ -651,26 +675,30 @@ export function SubagentRoutingSection(props: SubagentRoutingSectionProps) {
                   />
                 </div>
                 <div className="dsmm-field">
-                  <label htmlFor={`${prefix}-encourage`}>{t("encourageSubagentLabel")}</label>
+                  <label htmlFor={`${prefix}-policy`}>{t("policyLabel")}</label>
                   <select
-                    id={`${prefix}-encourage`}
+                    id={`${prefix}-policy`}
                     className="dsmm-input"
                     disabled={editorDisabled}
-                    value={doc.encourageSubagent === undefined ? "inherit" : doc.encourageSubagent ? "on" : "off"}
+                    value={explicitPolicy ?? "inherit"}
                     onChange={event => {
                       const val = event.currentTarget.value;
-                      props.setEncourageSubagent(val === "inherit" ? undefined : val === "on");
+                      props.setEncouragementPolicy(val === "inherit" ? undefined : val as SubagentEncouragementPolicy);
                     }}
                   >
                     <option value="inherit">
-                      {snapshot?.encourageSubagent === undefined
-                        ? t("encourageModeInherit")
-                        : t("encourageModeInheritWith", { status: snapshot.encourageSubagent ? t("encourageStatusOn") : t("encourageStatusOff") })}
+                      {inheritedPolicy === undefined
+                        ? t("policyModeInherit")
+                        : t("policyModeInheritWith", { policy: policyLabel(t, inheritedPolicy) })}
                     </option>
-                    <option value="on">{t("encourageModeOn")}</option>
-                    <option value="off">{t("encourageModeOff")}</option>
+                    {SUBAGENT_ENCOURAGEMENT_POLICIES.map(policy => (
+                      <option key={policy} value={policy}>{policyLabel(t, policy)}</option>
+                    ))}
                   </select>
-                  <p className="dsmm-hint">{t("encourageSubagentHint")}</p>
+                  <p className="dsmm-hint">{t("policyHint")}</p>
+                  {effectivePolicy === "starred-only" && !hasStarredCategory && (
+                    <p className="dsmm-hint" data-dsmm-starred-empty-hint="">{t("starredOnlyNoStarredHint")}</p>
+                  )}
                 </div>
               </>
             )}

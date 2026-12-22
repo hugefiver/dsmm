@@ -5,6 +5,7 @@ import { createSessionMenu } from "./session-menu.js";
 import type { SessionStatusServices } from "./session-status.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import { DSMM_LOCALES } from "./settings.js";
+import { SUBAGENT_ENCOURAGEMENT_POLICIES } from "./subagent-routing-types.js";
 import type { DeepworkModeController } from "./state.js";
 import type { DsmmProfileRuntime } from "./profile-runtime.js";
 import type { DsmmSubagentRoutingRuntime } from "./subagent-routing-runtime.js";
@@ -100,7 +101,8 @@ export function createDsmmTuiSettingsSection(namespace: string): TuiSettingsSect
       { ...select(["subagents", "toolTopology"], "Subagent tool topology", ["per-role", "parameterized"], { zh: "子 Agent 工具拓扑" }), group: "deployment" },
       { ...boolean(["subagents", "nativeModelRouting", "enabled"], "Native subagent routing", { zh: "原生子 Agent 模型路由" }), group: "deployment" },
       { ...boolean(["subagents", "nativeModelRouting", "orchestratorEnabled"], "Orchestrator native routing", { zh: "Orchestrator 原生路由" }), group: "deployment" },
-      { ...boolean(["subagents", "nativeModelRouting", "encourageSubagent"], "Encourage subagent delegation", { zh: "鼓励使用子 Agent" }), group: "deployment" }
+      { ...boolean(["subagents", "nativeModelRouting", "encourageSubagent"], "Encourage subagent delegation", { zh: "鼓励使用子 Agent" }), group: "deployment" },
+      { ...select(["subagents", "nativeModelRouting", "encouragementPolicy"], "Proactive delegation policy", SUBAGENT_ENCOURAGEMENT_POLICIES, { zh: "主动委派策略" }), group: "deployment" }
     ]
   };
 }

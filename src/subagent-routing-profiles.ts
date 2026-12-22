@@ -2,7 +2,7 @@ import { getNodeValue } from "jsonc-parser";
 import { DsmmProfileError, MAX_PROFILE_BYTES, MAX_PROFILE_COUNT, validateProfileId } from "./profiles.js";
 import { diagnostic, diagnosticLocation, fieldLocation, inspectJsonDocument } from "./profile-diagnostics.js";
 import type { ProfileDiagnostic, ProfileDiagnosticCode } from "./profile-diagnostics.js";
-import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
+import { DEFAULT_SUBAGENT_ROUTING_CATEGORIES, isSubagentEncouragementPolicy, SUBAGENT_ROUTING_DIFFICULTIES } from "./subagent-routing-types.js";
 import type { SubagentRoutingCategory, SubagentRoutingDifficulty, SubagentRoutingDifficultyOverride, SubagentRoutingDirectRouteEntry, SubagentRoutingProfileDocument, SubagentRoutingRouteEntry } from "./subagent-routing-types.js";
 
 export const MAX_ROUTING_CATEGORIES = 32;
@@ -189,7 +189,7 @@ function normalizeDifficultyOverride(
 
 export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: string): SubagentRoutingProfileDocument {
   const doc = assertRecord(raw, "document", []);
-  assertAllowedKeys(doc, ["version", "id", "label", "notes", "encourageSubagent", "aliases", "categories"], "document", []);
+  assertAllowedKeys(doc, ["version", "id", "label", "notes", "encourageSubagent", "encouragementPolicy", "aliases", "categories"], "document", []);
   if (doc.version !== 1) fail("unsupported-value", "version", ["version"], "version must be 1");
   try { validateProfileId(doc.id); } catch { fail("unsupported-value", "id", ["id"], "invalid profile ID"); }
   const id = doc.id as string;
@@ -206,6 +206,10 @@ export function normalizeSubagentRoutingDocument(raw: unknown, expectedId?: stri
   if (Object.hasOwn(doc, "encourageSubagent")) {
     if (typeof doc.encourageSubagent !== "boolean") fail("invalid-type", "document", ["encourageSubagent"], "encourageSubagent must be boolean");
     result.encourageSubagent = doc.encourageSubagent;
+  }
+  if (Object.hasOwn(doc, "encouragementPolicy")) {
+    if (!isSubagentEncouragementPolicy(doc.encouragementPolicy)) fail("unsupported-value", "document", ["encouragementPolicy"], "Invalid delegation policy");
+    result.encouragementPolicy = doc.encouragementPolicy;
   }
   const aliases: Record<string, SubagentRoutingDirectRouteEntry> = {};
   if (Object.hasOwn(doc, "aliases")) {
