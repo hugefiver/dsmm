@@ -447,6 +447,9 @@
       "session.actions": [
         { "id": "dsmm-menu", "label": { "zh": "会话操作", "en": "Session" }, "icon": "menu", "effect": { "type": "open", "page": "panel:dsmm-session" } }
       ],
+      "composer.actions": [
+        { "id": "dsmm-composer", "label": { "zh": "DSMM", "en": "DSMM" }, "icon": "workflow", "effect": { "type": "open", "page": "panel:dsmm-session" } }
+      ],
       "panels": [
         { "id": "dsmm-session", "title": "DSMM", "placement": ["chat.panel"], "presentation": "sheet" }
       ]

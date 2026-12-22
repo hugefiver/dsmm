@@ -159,10 +159,22 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
     await run("/dsmm on");
     assert.equal(await active(), true);
     assert.equal(await run("/dsmm brief"), await run("/dsmm-status brief"));
-    const { contributes } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dshGo;
-    const open = contributes["session.actions"][0].effect;
-    assert.equal(open.type, "open");
+    const { v, contributes } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dshGo;
+    assert.equal(v, 1);
+    const composer = contributes["composer.actions"];
+    assert.ok(Array.isArray(composer) && composer.length > 0 && composer.length <= 2);
+    const ids = [...contributes["session.actions"], ...composer, ...contributes.panels].map(item => item.id);
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(composer[0].id, "dsmm-composer");
+    assert.equal(composer[0].icon, "workflow");
+    for (const { label } of composer) {
+      for (const text of [label.zh, label.en]) assert.ok(text.trim() && text.length <= 10);
+    }
+    const open = composer[0].effect;
+    assert.deepEqual(open, { type: "open", page: "panel:dsmm-session" });
+    assert.deepEqual(contributes["session.actions"][0].effect, open);
     const target = contributes.panels.find((p: { id: string }) => `panel:${p.id}` === open.page);
+    assert.equal(target?.presentation, "sheet");
     const panels = new Map<string, Panel>();
     const mount = async () => {
       const fiber = f.ctx.plugin({ name: "go-panel-receiver", apply(ctx) {
