@@ -83,6 +83,22 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.18 --save-exact --ignore-scripts --r
 
 **子代理**：调用中可用 `/dsmm agents` 查看正在运行的直属子代理及任务描述。调用返回后，点卡片上的角色和状态展开或收起任务、档位、路由来源、初始模型和实际观测到的模型及推理强度。卡片内容默认收起，外层工具行由 Go 控制。点「详情」查看原始参数和返回结果。后台回执只代表已接收任务。
 
+### Remote 上切换当前会话方案（可选）
+
+在提供中转的主机上，将[会话命令补丁](patches/go-commands.yml)的两项合并到 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 顶层列表，重启宿主并重新连接。已有 `dsmm` 补丁时把 `dsmmGoCommands: true` 合入同一项。该适配器承接原生 `commands` 服务，供受信任的交互式 Owner 使用。宿主须可写、监听 `127.0.0.1`，且未启用外部信任。停用时一并移除该标记和禁用原生 `commands` 的补丁，然后重启。
+
+在空闲主会话中打开 `/dsmm` → **切换会话方案**，或直接发送命令。无需 Go Bridge，也无需启用下方的双层配置。未启用命令适配器时，仍可查看方案。
+
+| 命令 | 操作 |
+| --- | --- |
+| `/dsmm profiles` | 查看当前方案和可用 ID，只读 |
+| `/dsmm profile` | 打开选择菜单，跳过任一步即取消 |
+| `/dsmm profile focus` | 应用 ID 为 `focus` 的方案，保留当前模型 |
+| `/dsmm profile focus --model` | 同时尝试使用方案中当前角色的主模型 |
+| `/dsmm profile --reset` | 恢复部署基线，保留当前模型 |
+
+将 `focus` 换成已保存的方案 ID。如果 `modeName` 是 `dsmm`，用 `/dsmm-status profiles` 查看，用 `/dsmm-status menu profile focus` 等命令切换。切换只影响本会话，不改新会话的默认方案。方案提交后若选模未成功，方案仍然生效，可用 `/model` 查看或调整。断线后先用 `/dsmm-status brief` 确认当前状态。
+
 ### Remote 上的双层配置（可选，DSH 0.3.0-rc.4）
 
 默认的 Go 插件表单只读写当前 Profile 的覆盖项，不显示 DSMM 自己合并的全局值。要通过 `ds-harness-remote` 在同一页编辑两层，请在实际提供中转的主机上启用适配器：
@@ -101,6 +117,8 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.18 --save-exact --ignore-scripts --r
 ### 可选：给 Remote 添加快捷操作
 
 若主机允许 Go 通过 `workspaceFiles/read` 读取 `$DSH_HOME/dsh-go/ui.json`，可把以下快捷项合并到现有的 `composer.quickActions`，保留其他配置。命令名不带 `/`。
+
+启用会话命令适配器后，可将第一项的 `args` 改为 `menu profile`，直接打开方案选择菜单。
 
 ```json
 {

@@ -175,6 +175,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
   adapter?: RoutingFixtureAdapter;
   managedRuntime?: boolean;
   dsmmGoSettingsController?: boolean;
+  dsmmGoCommands?: boolean;
   nativePermissionSettings?: boolean;
   nativeControls?: boolean;
   deferPresets?: boolean;
@@ -313,7 +314,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
       });
     }
     for (const definition of options.fixtureTools ?? []) tools.register(definition);
-    ctx.provide("profileContext", { ...(permissionHost ? permissionHost.permissionHostProfile(profileDir, home, config, options.reopenProfile)
+    ctx.provide("profileContext", { ...(permissionHost ? permissionHost.permissionHostProfile(profileDir, home, config, options.reopenProfile, options.dsmmGoCommands)
       : { home, dir: profileDir, installAnchor: options.nativeControls ? require.resolve("@deepseek-ai/dsh-tool-subagent-control") : process.env.DSMM_TEST_DSH_ENTRY }),
       baseUrl: fixtureBaseUrl, startedBundles: options.headless ? ["@deepseek-ai/dsh-headless"] : [] });
     let loader: Context["loader"] | undefined;
@@ -415,12 +416,14 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
         ["userQuestions", "dsh-user-questions", "dsh-tool-ask-user"]
       ]) {
         if (service === "userQuestions" && options.withoutUserQuestions) continue;
+        if (service === "commands" && options.dsmmGoCommands) continue;
         if (ctx.get(service) !== undefined) continue;
         const module = await nativeFixturePlugin(`@deepseek-ai/${plugin}`, `@deepseek-ai/${peer}`);
         await ctx.plugin(module.default, {}).await();
       }
     }
     const dsmmEntryId = options.nativePermissionSettings || loader === undefined ? undefined : await loader.create({ name: "cordis:parity-dsmm", config,
+      ...(options.dsmmGoCommands ? { dsmmGoCommands: true } : {}),
       ...(options.dsmmGoSettingsController ? { dsmmGoSettingsController: true } : {}) });
     await loader?.await();
     const dsmmFiber = permissionHost ? await permissionHost.mountPermissionHostCore(ctx, core) : dsmmEntryId === undefined ? ctx.plugin({

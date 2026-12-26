@@ -21,7 +21,8 @@ export function registerDshGoMenu(ctx: Context, commands: DsmmTuiAdapterHandle, 
     const bridge = scope.get("dshGo") as GoBridge;
     const { modeName } = settings;
     const modeEnabled = settings.modules.deepwork.enabled && modeName !== "permission" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u.test(modeName);
-    const items = [...DSMM_STATUS_VIEWS, ...modeEnabled ? ["enable", "disable"] as const : [], "menu"] as const;
+    const profileCommands = Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoCommands") === true;
+    const items = [...DSMM_STATUS_VIEWS, ...profileCommands ? ["profile"] as const : [], ...modeEnabled ? ["enable", "disable"] as const : [], "menu"] as const;
     bridge.panel("dsmm-session", {
       view({ sessionId }, { locale, components }) {
         const zh = locale.startsWith("zh");
@@ -29,7 +30,7 @@ export function registerDshGoMenu(ctx: Context, commands: DsmmTuiAdapterHandle, 
           return { type: "text", text: zh ? "当前会话无法使用 DSMM 命令。" : "DSMM commands are unavailable in this session." };
         }
         if (components && (!components.includes("form") || !components.includes("select"))) {
-          return { type: "text", text: ["menu", ...DSMM_STATUS_VIEWS].map(name => `/${DSMM_STATUS_COMMAND} ${name}`).join("\n") };
+          return { type: "text", text: ["menu", ...profileCommands ? ["menu profile"] : [], ...DSMM_STATUS_VIEWS].map(name => `/${DSMM_STATUS_COMMAND} ${name}`).join("\n") };
         }
         return {
           v: 2, type: "form", submit: "run", submitLabel: zh ? "执行" : "Run",
@@ -48,6 +49,7 @@ export function registerDshGoMenu(ctx: Context, commands: DsmmTuiAdapterHandle, 
           // Only the App dispatches commands to the selected session. The bridge scope is not operator authority.
           if (action === "enable") return { type: "command", name: modeName };
           if (action === "disable") return { type: "command", name: modeName, args: "off" };
+          if (action === "profile") return { type: "command", name: DSMM_STATUS_COMMAND, args: "menu profile" };
           return { type: "command", name: DSMM_STATUS_COMMAND, args: action };
         }
       }

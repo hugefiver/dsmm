@@ -10,7 +10,8 @@ import { Peer, type PeerScope } from "@deepseek-ai/dsh-client-connection";
 import GoSettingsController from "../lib/go-settings-controller.js";
 import type { PermissionConfigEditor } from "../src/deployment-permission-rules.js";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
-import { nativeRoutingFixture } from "./native-routing-fixture.ts";
+import type { DshAgent } from "../src/dsh-types.ts";
+import { nativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
 interface Panel {
   view(scope: { sessionId?: string }, caps: { locale: string; components: string[] }): {
@@ -20,6 +21,22 @@ interface Panel {
     { type: string; name: string; args?: string } | undefined>;
 }
 
+async function relayCarrier(f: Awaited<ReturnType<typeof nativeRoutingFixture>>) {
+  const file = join(f.profileDir, "relay.mjs");
+  writeFileSync(file, `export function apply(ctx) {
+    ctx.inject(['settings', 'connection', 'typertGateway'], carrier => { carrier.provide('fixtureRelay', { carrier }); });
+  }`);
+  const hook = registerHooks({ resolve(id, context, next) {
+    return id === "ds-harness-remote" ? { url: pathToFileURL(file).href, shortCircuit: true } : next(id, context);
+  } });
+  try {
+    const id = await f.ctx.loader.create({ name: "ds-harness-remote" });
+    await f.ctx.loader.await();
+    await f.ctx.loader.resolve(id).fiber!.await();
+  } finally { hook.deregister(); }
+  return (f.ctx.get("fixtureRelay") as { carrier: typeof f.ctx }).carrier;
+}
+
 test("relay operators edit one DSMM layer per revision without changing native clients", async t => {
   const f = await nativeRoutingFixture({}, { controller: true, nativePermissionSettings: true });
   try {
@@ -27,20 +44,7 @@ test("relay operators edit one DSMM layer per revision without changing native c
     const web = { host: "127.0.0.1" };
     f.ctx.provide("webServer", web);
     await f.ctx.plugin(GoSettingsController).await();
-    // Mount a Loader entry with the carrier scope used by ds-harness-remote.
-    const file = join(f.profileDir, "relay.mjs");
-    writeFileSync(file, `export function apply(ctx) {
-      ctx.inject(['settings', 'connection', 'typertGateway'], carrier => { carrier.provide('fixtureRelay', { carrier }); });
-    }`);
-    const hook = registerHooks({ resolve(id, context, next) {
-      return id === "ds-harness-remote" ? { url: pathToFileURL(file).href, shortCircuit: true } : next(id, context);
-    } });
-    try {
-      const id = await f.ctx.loader.create({ name: "ds-harness-remote" });
-      await f.ctx.loader.await();
-      await f.ctx.loader.resolve(id).fiber!.await();
-    } finally { hook.deregister(); }
-    const { carrier } = f.ctx.get("fixtureRelay") as { carrier: typeof f.ctx };
+    const carrier = await relayCarrier(f);
     const peer = new Peer(carrier, { principal: { kind: "owner" } });
     const observer = new Peer(carrier, { principal: { kind: "owner" }, interactions: "none" });
     const ns = f.dsmmFiber.entry!.options.id;
@@ -114,6 +118,101 @@ test("relay operators edit one DSMM layer per revision without changing native c
   } finally { await f.dispose(); }
 });
 
+test("relay commands apply only to the receiving idle root and respect the model choice", async () => {
+  const f = await nativeRoutingFixture({ locale: "zh-Hans" }, { controller: true, dsmmGoCommands: true, nativePermissionSettings: true });
+  try {
+    const web = { host: "127.0.0.1" };
+    f.ctx.provide("webServer", web);
+    const carrier = await relayCarrier(f);
+    const peer = new Peer(carrier, { principal: { kind: "owner" } });
+    const runtime = f.ctx.get("dsmmProfileRuntime")!;
+    const root = await f.create({ agentPreset: "dsmm-orchestrator" }, { current: { provider: "fixture", model: "manual" }, assembled: undefined });
+    const other = await f.create({ agentPreset: "standard" });
+    const state = () => runtime.getSession(root as unknown as DshAgent);
+    // ds-harness-remote uses the Host's unary carrier with a connection-scoped Peer.
+    const gateway = f.ctx.typertGateway;
+    const dispatch = Reflect.get(gateway, "dispatchRpc").bind(gateway);
+    const run = async (line: string, source: PeerScope = peer, signal = new AbortController().signal) => {
+      const response = await dispatch("commands/execute", { args: { agentId: root.id, line, submittedAttachments: [] } }, signal, source);
+      if (!response.ok) throw response.error;
+      return response.value.result as { kind: string; text: string };
+    };
+    const save = (model: string, expectedRevision: string | null) => runtime.save({ id: "focus", expectedRevision,
+      content: JSON.stringify({ version: 1, id: "focus", settings: { roleRouting: { "dsmm-orchestrator": { primary: { provider: "fixture", model } } } } }) });
+    const saved = await save("target", null);
+    const before = await state();
+    const future = await runtime.describe();
+    assert.ok((await run("/dsmm profiles")).text.includes("focus"));
+    for (const source of [new Peer(carrier, { principal: { kind: "owner" }, interactions: "none" }), new Peer(f.ctx, { principal: { kind: "owner" } })]) {
+      assert.equal((await run("/dsmm profile focus", source)).kind, "error");
+    }
+    web.host = "0.0.0.0";
+    assert.equal((await run("/dsmm profile focus")).kind, "error");
+    web.host = "127.0.0.1";
+    for (const line of ["/dsmm profile absent", "/dsmm profile focus extra", "/dsmm profile --reset --model"]) assert.equal((await run(line)).kind, "error");
+    for (const interrupt of ["cancel", "disconnect"]) {
+      const client = new Peer(carrier, { principal: { kind: "owner" } });
+      const abort = new AbortController();
+      const entered = Promise.withResolvers<void>(), resume = Promise.withResolvers<void>();
+      const stop = root.ctx.on("user-questions/request", async ({ questions }) => {
+        entered.resolve();
+        await resume.promise;
+        return { answers: [{ id: questions[0].id, selected: ["focus"] }] };
+      }, { prepend: true });
+      const pending = run("/dsmm profile", client, abort.signal);
+      await entered.promise;
+      const rejected = assert.rejects(pending);
+      if (interrupt === "cancel") abort.abort();
+      else await client.dispose();
+      resume.resolve();
+      await rejected;
+      stop();
+      assert.equal((await state()).admissionEpoch, before.admissionEpoch);
+    }
+    const answers = ["切换会话方案", "focus", "", "not-offered", "focus", "使用方案模型"];
+    const remove = root.ctx.on("user-questions/request", async ({ questions }) => {
+      const selected = answers.shift();
+      return { answers: [{ id: questions[0].id, selected: selected ? [selected] : [] }] };
+    }, { prepend: true });
+    await run("/dsmm");
+    await run("/dsmm profile");
+    assert.equal((await state()).admissionEpoch, before.admissionEpoch);
+    const applied = await run("/dsmm profile focus");
+    assert.equal(applied.kind, "success", applied.text);
+    assert.equal((await state()).selection.selectedId, "focus");
+    assert.equal(root.model.current()?.model, "manual");
+    assert.equal((await run("/dsmm-status menu profile --reset")).kind, "success");
+    assert.equal((await state()).scope, "deployment-baseline");
+    const selected = await run("/dsmm profile");
+    assert.equal(selected.kind, "success", selected.text);
+    assert.equal(answers.length, 0);
+    assert.equal(root.model.current()?.model, "target", selected.text);
+    remove();
+    assert.equal((await runtime.describe()).selectionRevision, future.selectionRevision);
+    assert.equal((await runtime.getSession(other as unknown as DshAgent)).scope, "global-default");
+    const active = await state();
+    const stale = root.ctx.on("user-questions/request", async ({ questions }) => {
+      if (questions[0].id === "dsmm-profile") await save("new-target", saved.revision);
+      return { answers: [{ id: questions[0].id, selected: [questions[0].options![0].label] }] };
+    }, { prepend: true });
+    assert.equal((await run("/dsmm profile")).kind, "error");
+    stale();
+    assert.equal((await state()).admissionEpoch, active.admissionEpoch);
+    assert.equal(f.adapter.calls.length, 0);
+    const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+    f.adapter.beforeStream = () => { entered.resolve(); return finish.promise; };
+    const turn = runFixtureTurn(root);
+    await entered.promise;
+    try { assert.equal((await run("/dsmm profile --reset")).kind, "error"); }
+    finally { finish.resolve(); await turn; }
+    assert.equal((await state()).admissionEpoch, active.admissionEpoch);
+    assert.equal(f.adapter.calls.at(-1)?.model, "target");
+    const changed = await run("/dsmm profile focus --model");
+    assert.equal(changed.kind, "success", changed.text);
+    assert.equal(root.model.current()?.model, "new-target");
+  } finally { await f.dispose(); }
+});
+
 test("the Go settings controller is mounted by the marked DSMM root entry", async () => {
   const f = await nativeRoutingFixture({}, { dsmmGoSettingsController: true });
   try {
@@ -123,7 +222,7 @@ test("the Go settings controller is mounted by the marked DSMM root entry", asyn
 });
 
 test("Go session sheet dispatches scoped native commands and leaves the no-bridge path available", { timeout: 20000 }, async () => {
-  const f = await nativeRoutingFixture({ modeName: "focus", locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true });
+  const f = await nativeRoutingFixture({ modeName: "focus", locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true, dsmmGoCommands: true });
   try {
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
     const other = await f.create({ agentPreset: "dsmm-orchestrator" });
@@ -209,6 +308,8 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
     const submit = (action: string, sessionId = root.id, signal = new AbortController().signal) =>
       panel.actions[view.submit]({ sessionId }, { signal, value: { values: { [select.bind]: action } } });
     assert.equal(submit("/permission full"), undefined);
+    assert.ok(select.options.some(item => item.value === "profile"));
+    assert.deepEqual(submit("profile"), { type: "command", name: "dsmm-status", args: "menu profile" });
     const menu = submit("menu");
     assert.ok(menu);
     assert.equal(await run(`/${menu.name} ${menu.args}`), await run("/dsmm brief"));
@@ -257,6 +358,7 @@ test("menu keeps an existing /dsmm mode alias and rejects a late choice after a 
       return response.result;
     };
     assert.equal((await run("/dsmm")).kind, "success");
+    assert.equal((await run("/dsmm-status menu profile --reset")).kind, "error");
     const prompted = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
     root.ctx.on("user-questions/request", async request => {
       prompted.resolve();

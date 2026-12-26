@@ -1,0 +1,7 @@
+# Enable session profile commands on the serving Host. Remove both rows to revert.
+- id: commands
+  name: '@deepseek-ai/dsh-commands'
+  disabled: true
+- id: dsmm
+  name: '@dsmm/dsmm'
+  dsmmGoCommands: true

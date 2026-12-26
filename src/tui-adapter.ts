@@ -215,10 +215,16 @@ class DsmmTuiAdapter implements DsmmTuiAdapterHandle {
       const query = createDsmmStatusCommandDefinition(controller, getSettings, status);
       const startup = getSettings();
       const lifetime = new AbortController();
-      const menu = status && createSessionMenu(controller, getSettings, status, lifetime.signal);
+      const menu = status && createSessionMenu(controller, getSettings, status, lifetime.signal, this.options.profiles);
       disposers.push(() => lifetime.abort());
       disposers.push(requireDisposer(commands.register(menu ? { ...query,
-        handler: invocation => invocation.rawInput.trim() === "menu" ? menu.handler({ ...invocation, rawInput: "" }) : query.handler(invocation)
+        input: { hint: `${query.input?.hint} | menu [profile …]` },
+        handler: invocation => {
+          const input = invocation.rawInput.trim();
+          if (input === "menu") return menu.handler({ ...invocation, rawInput: "" });
+          if (/^menu\s+profile(?:\s|$)/u.test(input)) return menu.handler({ ...invocation, rawInput: input.slice(4).trim() });
+          return query.handler(invocation);
+        }
       } : query)));
       if (startup.modules.deepwork.enabled) {
         disposers.push(requireDisposer(commands.register(createDeepworkCommandDefinition(controller, getSettings))));

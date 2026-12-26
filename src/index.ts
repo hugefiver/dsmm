@@ -4,6 +4,7 @@ import type {} from "@deepseek-ai/dsh-api-gateway";
 import type { DshAgent, DshContext } from "./dsh-types.js";
 import { registerDsmmTuiAdapter } from "./tui-adapter.js";
 import { registerDshGoMenu } from "./dsh-go.js";
+import { installGoCommands } from "./go-commands.js";
 import { hasShellGuardConstraint, registerSafetyGuards } from "./guards.js";
 import { registerDeepworkPrompt } from "./mode.js";
 import { registerAgentSkills } from "./preset-skills.js";
@@ -130,6 +131,7 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   ctx.provide("dsmmProfileRuntime", profiles);
   ctx.provide("dsmmSubagentRoutingRuntime", subagentRouting);
   ctx.provide("dsmmDeploymentConfig", deployment);
+  if (Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoCommands") === true) await installGoCommands(ctx);
   if (Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoSettingsController") === true) {
     const { default: GoSettingsController } = await import("./go-settings-controller.js");
     await ctx.plugin(GoSettingsController).await();

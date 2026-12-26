@@ -1,6 +1,10 @@
 import type { Agent } from "@deepseek-ai/dsh-agent";
 import { DSMM_STATUS_VIEWS, handleDeepworkCommand, type DsmmCommandDefinition } from "./commands.js";
 import { nativeAgentContext } from "./native-scope.js";
+import { sessionOperator } from "./go-commands.js";
+import type { DsmmProfileRuntime } from "./profile-runtime.js";
+import { latestModelSelectionSeq } from "./role-routing.js";
+import { applySessionProfile } from "./session-profile-command.js";
 import { querySessionStatus, type SessionStatusServices } from "./session-status.js";
 import type { DsmmSettingsGetter } from "./settings.js";
 import type { DeepworkModeController } from "./state.js";
@@ -10,6 +14,7 @@ export const SESSION_ACTIONS = {
   roles: ["可用角色", "Available roles"],
   routing: ["模型路由", "Model routing"],
   profiles: ["查看方案", "View profiles"],
+  profile: ["切换会话方案", "Switch session profile"],
   agents: ["子代理状态", "Subagent status"],
   enable: ["开启 Deepwork", "Enable Deepwork"],
   disable: ["关闭 Deepwork", "Disable Deepwork"],
@@ -22,9 +27,9 @@ const configHelp = [
 ];
 
 export function createSessionMenu(controller: DeepworkModeController, getSettings: DsmmSettingsGetter,
-  services: SessionStatusServices, lifetime: AbortSignal): DsmmCommandDefinition {
+  services: SessionStatusServices, lifetime: AbortSignal, profiles: DsmmProfileRuntime): DsmmCommandDefinition {
   const startup = getSettings();
-  const hint = `[on|off|${DSMM_STATUS_VIEWS.join("|")}|config]`;
+  const hint = `[on|off|${DSMM_STATUS_VIEWS.join("|")}|config|profile [<id> [--model]|--reset]]`;
   return {
     name: "dsmm",
     description: "DSMM command menu (fallback; Desktop/Web uses composer toolbar) · 会话命令菜单（文本兜底，桌面/网页端优先使用输入框工具栏下拉菜单）",
@@ -41,9 +46,13 @@ export function createSessionMenu(controller: DeepworkModeController, getSetting
         const { settings } = admission;
         zh = settings.locale?.startsWith("zh");
         const language = zh ? 0 : 1;
+        const [verb, ...args] = input.split(/\s+/u);
+        const operator = !input || input === "config" || verb === "profile" ? sessionOperator(native, signal) : undefined;
+        const cursor = operator ? latestModelSelectionSeq(agent) : -1;
         const allowed = startup.modules.deepwork.enabled && settings.modules.deepwork.enabled;
         const mode = controller.describe(agent, settings.defaultActive);
-        const help = startup.modeName === "dsmm" ? `/dsmm-status ${DSMM_STATUS_VIEWS.join("|")} · /dsmm · /dsmm off` : `/dsmm ${hint}`;
+        const prefix = startup.modeName === "dsmm" ? "/dsmm-status menu" : "/dsmm";
+        const help = startup.modeName === "dsmm" ? `/dsmm-status ${DSMM_STATUS_VIEWS.join("|")} · ${prefix} profile · /dsmm · /dsmm off` : `/dsmm ${hint}`;
         const current = () => {
           lifetime.throwIfAborted();
           signal?.throwIfAborted();
@@ -51,32 +60,40 @@ export function createSessionMenu(controller: DeepworkModeController, getSetting
             throw new Error("Session changed");
           }
         };
-        let action = input === "on" ? "enable" : input === "off" ? "disable" : input;
+        const request = signal ? AbortSignal.any([lifetime, signal]) : lifetime;
+        const ask = async (id: string, question: string, labels: string[], detail?: string) => {
+          const questions = nativeAgentContext(agent).get("userQuestions", false);
+          if (!questions) return undefined;
+          const wait = AbortSignal.any([request, AbortSignal.timeout(25_000)]);
+          const result = await questions.ask({ agent: native, signal: wait, questions: [{ id, header: "DSMM", question,
+            options: labels.map(label => ({ label })), ...(detail ? { detail } : {}) }] }).catch(() => undefined);
+          current();
+          if (!result || wait.aborted) return undefined;
+          const [answer] = result.answers;
+          return result.answers.length === 1 && answer?.id === id && answer.selected.length === 1 && !answer.custom
+            && labels.includes(answer.selected[0]) ? answer.selected[0] : null;
+        };
+        let action = input === "on" ? "enable" : input === "off" ? "disable" : verb === "profile" ? verb : input;
         if (input === "" || input === "config") {
           const actions: (keyof typeof SESSION_ACTIONS)[] = input === "" ? [...DSMM_STATUS_VIEWS, "config"] : ["brief", "routing", "profiles"];
+          if (operator) actions.splice(actions.indexOf("profiles") + 1, 0, "profile");
           if (allowed) actions.unshift(mode.active ? "disable" : "enable");
-          const questions = nativeAgentContext(agent).get("userQuestions", false);
-          const fallback = { kind: "success", text: input === "config" ? `${configHelp[language]}\n${help}` : help } as const;
-          if (!questions) return fallback;
-          const wait = AbortSignal.any([lifetime, AbortSignal.timeout(25_000), ...signal ? [signal] : []]);
-          const options = actions.map(key => ({ label: SESSION_ACTIONS[key][language] }));
-          const result = await questions.ask({ agent: native, signal: wait, questions: [{ id: "dsmm", header: "DSMM",
-            question: zh
-              ? "选择当前会话的操作（桌面/网页端可直接使用输入框工具栏的 DSMM 下拉菜单）"
-              : "Choose a session action (on Desktop/Web, use the DSMM dropdown in the composer toolbar)",
-            options,
-            ...(input === "config" ? { detail: configHelp[language] } : {}) }] }).catch(() => undefined);
-          current();
-          if (!result || wait.aborted) return fallback;
-          const [answer] = result.answers;
-          const selected = actions.find(key => SESSION_ACTIONS[key][language] === answer?.selected[0]);
-          if (result.answers.length !== 1 || answer?.id !== "dsmm" || answer.selected.length !== 1 || answer.custom || !selected) {
-            return { kind: "success", text: zh ? "已取消。" : "Cancelled." };
-          }
+          const answer = await ask("dsmm", zh ? "选择当前会话的操作" : "Choose a session action",
+            actions.map(key => SESSION_ACTIONS[key][language]), input === "config" ? configHelp[language] : undefined);
+          if (answer === undefined) return { kind: "success", text: input === "config" ? `${configHelp[language]}\n${help}` : help };
+          const selected = actions.find(key => SESSION_ACTIONS[key][language] === answer);
+          if (!selected) return { kind: "success", text: zh ? "已取消。" : "Cancelled." };
           action = selected;
         }
+        if (action === "profile") {
+          if (!operator) return { kind: "error", text: zh ? "请在服务端启用 DSMM 会话命令适配器，并使用交互式操作员连接。" : "Enable the DSMM session command adapter on the Host and use an interactive operator connection." };
+          return await applySessionProfile({ agent, profiles, args, prefix, zh: !!zh, cursor, signal: request, operator, current, ask,
+            assertApplied(epoch) {
+              request.throwIfAborted(); operator();
+              if (services.assert(native).epoch !== epoch || native.status !== "idle") throw new Error("Session changed");
+            } });
+        }
         if (action === "config") {
-          // The command does not carry the authenticated settings peer. Keep shared writes in the editor.
           return { kind: "success", text: configHelp[language] };
         }
         if (allowed && (action === "enable" || action === "disable")) {

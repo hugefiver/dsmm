@@ -102,7 +102,7 @@ async function bounded(promise, label, ms = 15_000) {
   finally { clearTimeout(timer); }
 }
 
-async function profileFixture(t, { defaultActive = true, limits, managedSettings = false, requestAdmission = false } = {}) {
+async function profileFixture(t, { defaultActive = true, limits, managedSettings = false, requestAdmission = false, goCommands = false } = {}) {
   const name = `native-runtime-${randomUUID()}`;
   const dir = join(env.DSH_HOME, "profiles", name);
   await mkdir(join(dir, "node_modules", "@dsmm"), { recursive: true });
@@ -128,6 +128,7 @@ async function profileFixture(t, { defaultActive = true, limits, managedSettings
     { id: "session-title-llm", disabled: true },
     { id: "agent-preset-registry", disabled: false },
     { id: "dsmm", config },
+    ...goCommands ? boot.loadOverlayPatches("dsmm-go", join(packageRoot, "patches", "go-commands.yml")) : [],
     ...(limits ? [{ id: "subagent", config: limits }] : []),
   ];
   await writeFile(join(dir, "cordis.patch.yml"), JSON.stringify(patches));
@@ -226,6 +227,21 @@ test("stock runtime with native storage completes the first DW response and chil
   assert.ok(requests[0].tools.some(tool => tool.name === "dsmm_reviewer"));
   await delegate(parent);
   assert.ok(adapter.calls.some(call => call.model === "reviewer" && call.purpose === undefined));
+});
+
+test("Go command patch keeps native discovery and switches a completed session without a bridge", { timeout: 45_000 }, async t => {
+  const f = await profileFixture(t, { goCommands: true });
+  const { ctx, create, adapter } = await f.open();
+  const agent = await create(true);
+  const invoke = (method, args) => ctx.typertGateway.invoke({ namespace: "commands", method, args: { ...args, agentId: agent.id }, peer: ctx.connection.browserPeer });
+  const catalog = await invoke("list", {});
+  for (const name of ["dsmm", "compact"]) assert.ok(catalog.some(row => row.name === name), name);
+  await turn(agent);
+  await ctx.dsmmProfileRuntime.save({ id: "mobile", expectedRevision: null, content: JSON.stringify({ version: 1, id: "mobile", settings: { defaultActive: false } }) });
+  const { result } = await invoke("execute", { line: "/dsmm profile mobile", submittedAttachments: [] });
+  assert.equal(result.kind, "success", result.text);
+  assert.equal((await ctx.dsmmProfileRuntime.getSession(agent)).selection.selectedId, "mobile");
+  assert.equal(loopCalls(adapter, agent).length, 1);
 });
 
 test("ordinary native child completes with Deepwork off", { timeout: 45_000 }, async t => {
