@@ -132,16 +132,34 @@ async function profileFixture(t, { defaultActive = true, limits, managedSettings
   ];
   await writeFile(join(dir, "cordis.patch.yml"), JSON.stringify(patches));
   const handles = new Set();
+  const listeners = [];
   let ctx;
   const close = async () => {
     try { for (const handle of [...handles].reverse()) await handle.dispose(); }
-    finally { handles.clear(); if (ctx) { const current = ctx; ctx = undefined; await bounded(current.fiber.dispose(), "profile dispose"); } }
+    finally {
+      handles.clear();
+      try { if (ctx) await bounded(ctx.fiber.dispose(), "profile dispose"); }
+      finally {
+        ctx = undefined;
+        for (const [event, listener] of listeners.splice(0)) process.off(event, listener);
+      }
+    }
   };
   t.after(close);
   const open = async () => {
-    // Official package/profile launch: no prepare callback or builtin replacement.
-    ({ ctx } = await bounded(runProfile({ profile: name, patchFiles: [], args: [],
-      environment: boot.loadLayeredEnv("native-runtime-acceptance", dir) }), "official runProfile"));
+    // runProfile installs process-wide CLI handlers that outlive its Cordis context.
+    const events = ["SIGINT", "SIGTERM", "unhandledRejection", "uncaughtException"];
+    const before = new Map(events.map(event => [event, new Set(process.rawListeners(event))]));
+    try {
+      ({ ctx } = await bounded(runProfile({ profile: name, patchFiles: [], args: [],
+        environment: boot.loadLayeredEnv("native-runtime-acceptance", dir) }), "official runProfile"));
+    } finally {
+      for (const [event, existing] of before) {
+        for (const listener of process.rawListeners(event)) {
+          if (!existing.has(listener)) listeners.push([event, listener]);
+        }
+      }
+    }
     const unhealthy = [...ctx.loader.entries()].filter(entry => !entry.disabled && entry.options.name && entry.fiber?.state !== 2);
     assert.deepEqual(unhealthy.map(entry => ({ id: entry.options.id, name: entry.options.name, state: entry.fiber?.state })), []);
     for (const registration of ctx.registry.values()) for (const fiber of registration.fibers) {

@@ -24,6 +24,12 @@ export const loadNative = name => import(pathToFileURL(native.resolve(name)).hre
 const installAnchor = native.resolve("@deepseek-ai/dsh/package.json");
 export const nativeCli = join(dirname(installAnchor), "lib", "bin.js");
 
+export function cliEnvironment(f) {
+  const env = Object.fromEntries(["PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
+  if (process.env.DSMM_TEST_HOST_MODULES) env.NODE_PATH = process.env.DSMM_TEST_HOST_MODULES;
+  return { ...env, DSH_HOME: f.home, DSH_AGENTS_HOME: join(f.root, "agents"), DSH_TELEMETRY_DISABLED: "1", DSMM_ROOT_FICTIONAL: "fictional-cli-key" };
+}
+
 /** All services and admissions are production modules; only the remote HTTP peer is local. */
 export async function nativeRootLlmFixture(t, config = {}, controls = {}) {
   await mkdir(join(tmpdir(), "opencode"), { recursive: true });
@@ -77,6 +83,8 @@ export async function nativeRootLlmFixture(t, config = {}, controls = {}) {
   if (controls.compiled) {
     await cp(fileURLToPath(new URL("../lib/", import.meta.url)), join(packageDir, "lib"), { recursive: true });
     const anchors = [nativeEntry, ...["@deepseek-ai/dsh-base/package.json", "@deepseek-ai/dsh-sdk-minimal/package.json", "@deepseek-ai/dsh-llm-pi-ai/package.json"].map(name => native.resolve(name))];
+    // findPackageJSON uses ESM resolution, which ignores NODE_PATH.
+    if (process.env.DSMM_TEST_HOST_MODULES) anchors.push(process.env.DSMM_TEST_HOST_MODULES);
     for (const name of Object.keys({ ...manifest.dependencies, ...manifest.peerDependencies })) {
       let packageRoot;
       for (const anchor of anchors) {

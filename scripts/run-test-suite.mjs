@@ -1,7 +1,7 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { delimiter, join, resolve, sep } from "node:path";
 import { integrationSuites, moduleSuites, smokeFiles } from "../test/suites.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -96,7 +96,26 @@ if (mode === "--list") {
   fail("Choose --smoke, --module, --integration, --diagnostic-all, or --list.");
 }
 
+// pnpm's CLI shim adds the installation's hoisted peers to NODE_PATH. Direct
+// Node test workers miss the shim, and the real CLI path may be in a shared store.
+function hostTestEnvironment() {
+  const entry = process.env.DSMM_TEST_DSH_ENTRY;
+  if (!entry) return process.env;
+  const path = resolve(entry);
+  const index = path.lastIndexOf(`${sep}node_modules${sep}`);
+  if (index < 0) return process.env;
+  const modules = join(path.slice(0, index), "node_modules", ".pnpm", "node_modules");
+  if (!existsSync(modules)) return process.env;
+  return {
+    ...process.env,
+    DSMM_TEST_DSH_ENTRY: realpathSync.native(path),
+    DSMM_TEST_HOST_MODULES: modules,
+    NODE_PATH: [modules, process.env.NODE_PATH].filter(Boolean).join(delimiter),
+  };
+}
+
 if (process.exitCode === undefined && selected.length > 0) {
+  const env = hostTestEnvironment();
   const hostFiles = new Set([...integrationSuites["native-teams"], ...integrationSuites["profile-switching"],
     "native-subagent-routing.test.ts", "native-session-resume-refresh.test.ts", "native-modules.test.ts",
     "native-auto-resume.test.ts", "native-policy-capture.test.ts"]);
@@ -109,7 +128,7 @@ if (process.exitCode === undefined && selected.length > 0) {
     const result = spawnSync(process.execPath, [
       "--test", "--experimental-strip-types", "--import", loader, "--test-concurrency=1",
       ...files.map(file => `test/${file}`),
-    ], { cwd: root, stdio: "inherit" });
+    ], { cwd: root, stdio: "inherit", env });
     if (result.error !== undefined) throw result.error;
     if (result.status !== 0) process.exitCode = result.status ?? 1;
   }

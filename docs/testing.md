@@ -64,6 +64,8 @@ serially.
 
 For final Desktop/Web acceptance, build the current DSMM changes and exercise the affected behavior on DSH `0.3.0-rc.4`, the current [Desktop/Web target](roadmap.md#version-policy). Confirm the running Host version and report it with the result. If the Host is unavailable or a required case skips, report target acceptance as pending. Run the older-Host compatibility regression on RC1, RC2 and RC3 once for the move to RC4. For other Desktop/Web changes, run affected checks on the current target only. Terminal acceptance uses the separate TUI baseline below.
 
+For a pnpm installation, set `DSMM_TEST_DSH_ENTRY` to the linked CLI entry (`node_modules/@deepseek-ai/dsh/lib/bin.js`) before resolving symlinks. Run `pnpm run test:integration -- delivery` through the suite runner so its workers and isolated CLI processes can use the same installation's hoisted SDK and native bindings. The shared store path alone does not identify that installation.
+
 For the focused Host boundary suite, set `DSMM_TEST_DSH_ENTRY` to that installation's package entry and run `pnpm run test:integration -- host-boundaries`. Fixed-selection-only child and fault-injection cases explicitly skip
 when `agent.model.select` is unavailable. The resolver-free Fake-IP case skips on
 a resolver-capable Host; the existing address-policy/transport tests cover that

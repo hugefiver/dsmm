@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nativeRootLlmFixture, loadNative, nativeCli, nativeEntry } from "./native-root-llm-fixture.mjs";
+import { cliEnvironment, nativeRootLlmFixture, loadNative, nativeCli, nativeEntry } from "./native-root-llm-fixture.mjs";
 import { DsmmNativeLlmRuntime } from "../src/llm-runtime.ts";
 import { sessionEvents } from "../src/session-scope.ts";
 import { spawn } from "node:child_process";
@@ -517,8 +517,7 @@ test("original dsh CLI consumes the migrated ordinary package and sends a real e
   const f = await nativeRootLlmFixture(t, { rootModelPolicy: "configured", roleRouting: {
     "dsmm-orchestrator": { primary: { provider: "local", model: "root-model", ...raw, reasoningEffort: "cli-exact-unknown" } }
   } }, { cli: true, rootPreset: "dsmm-orchestrator" });
-  const env = Object.fromEntries(["PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
-  Object.assign(env, { DSH_HOME: f.home, DSH_AGENTS_HOME: join(f.root, "agents"), DSH_TELEMETRY_DISABLED: "1", DSMM_ROOT_FICTIONAL: "fictional-cli-key", DSMM_TEST_DSH_ENTRY: nativeEntry });
+  const env = { ...cliEnvironment(f), DSMM_TEST_DSH_ENTRY: nativeEntry };
   const args = ["--experimental-strip-types", "--import", new URL("./child-admission-source-loader.mjs", import.meta.url).href,
     nativeCli, "--profile", "native-root", "Complete this isolated native request"];
   const child = spawn(process.execPath, args, { env, cwd: f.workspace, stdio: ["ignore", "pipe", "pipe"], signal: t.signal, timeout: 45000 });
@@ -552,8 +551,7 @@ test("compiled ordinary CLI refreshes an outside-read restriction after the mode
   });
   fixture = f;
   await mkdir(join(f.root, "outside")); await writeFile(join(f.root, "outside", "secret.txt"), secret);
-  const env = Object.fromEntries(["PATH", "SystemRoot", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA"].flatMap(key => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
-  Object.assign(env, { DSH_HOME: f.home, DSH_AGENTS_HOME: join(f.root, "agents"), DSH_TELEMETRY_DISABLED: "1", DSMM_ROOT_FICTIONAL: "fictional-cli-key" });
+  const env = cliEnvironment(f);
   const child = spawn(process.execPath, [nativeCli, "--profile", "native-root", "Read the requested owned file, then finish"],
     { env, cwd: f.workspace, stdio: ["ignore", "pipe", "pipe"], signal: t.signal, timeout: 45000 });
   let stdout = "", stderr = "";
