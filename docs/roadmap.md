@@ -28,6 +28,7 @@ Published `0.3.0` retains its original rc.1 package, tag, assets and version-bou
 
 3. **External directories.** Evaluate revocable session grants through `ctx.sandboxPolicy.registerWritableRoot` for file tools. Verify revocation and adjacent-path refusal. On Windows, do not treat file-tool access as a PowerShell or terminal grant.
 4. **Permission settings.** Show the effective native permission preset and approval state. Apply explicitly authorized changes when the session is idle; viewing a setting never changes policy.
+5. **DSH Go session commands over Remote.** Extend `/dsmm` so an operator can choose a saved DSMM profile from a menu or by name without the Go Bridge. Keep `/dsmm profiles` read-only. Apply to an idle root session, optionally use the profile model, or restore the deployment baseline. Keep changing the future default separate from switching the current session. Reuse native operator authorization and existing profile operations; verify switching and cancellation over a relay connection.
 
 ## Current capabilities
 
