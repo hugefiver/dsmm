@@ -141,7 +141,7 @@ python3 pyinstxtractor.py ./target
 # Output: ./target_extracted/ with .pyc files
 
 # Decompile the .pyc files back to Python source
-decompyle3 ./target_extracted/main.pyc          # Python 3.7+
+decompyle3 ./target_extracted/main.pyc          # Python 3.7–3.8 bytecode
 uncompyle6 ./target_extracted/main.pyc          # older Python
 ```
 

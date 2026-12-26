@@ -157,11 +157,11 @@ By default, `asyncio.gather(t1, t2)` raises the first exception and cancels the 
 ```python
 async def main():
     task = asyncio.create_task(broken_coroutine())
-    # If task raises and we never await it, the exception is eaten at gc time
+    # Without an await, the failure may only be reported when the task is collected.
     await asyncio.sleep(10)
 ```
 
-To catch these, set `loop.set_exception_handler(...)` or upgrade to Python 3.12+ which warns louder by default.
+Await the task to observe its exception directly. Use `loop.set_exception_handler(...)` to log unhandled failures.
 
 ---
 

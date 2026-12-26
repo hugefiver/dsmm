@@ -7,12 +7,14 @@ This repository (`@dsmm/dsmm`) is licensed under the root [LICENSE](LICENSE) (`L
 ## 1. Senpi / pi-mono Prompt Calibrations (MIT)
 
 Applies to:
+- `prompts/source/deepwork/{gpt-compact,claude-opus-5-6}.md` and task tracking in `prompts/source/shared/working-principles.md`
+  - Adapted from `@code-yeongyu/senpi` `2026.12.25-6`, `packages/coding-agent/src/core/extensions/builtin/prompt-preset` (compact GPT: `e8a6e9d3b6`; Opus 5.6: `1a0755d774`, `00ab666532`; task updates: `28520f3146`)
 - `prompts/source/deepwork/gpt-6-3-astra.md`
   - Adapted from `@code-yeongyu/senpi` `2026.12.12`, commit `35b6f67742514ebb2458ceae651fca555100e83c` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
 - `prompts/source/deepwork/kimi-k3-1.md`
   - Adapted from `@code-yeongyu/senpi` `2026.11.3-3`, commit `29eedcbe7c0cdf1c89eac7c94d4093b485925303` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
 
-Local adaptation: additive, identity-neutral guidance under DSMM's role, host, authorization, delegation, and verification contracts.
+Local adaptation: identity-neutral guidance under DSMM's role, host, authorization, delegation, and verification contracts.
 
 ```text
 MIT License
@@ -150,6 +152,7 @@ Applies to `skills/coding-agent-sessions/`.
 - Relevant upstream history includes commits `dff394666c766a1e683e71f4d68a2f6b66986eea`, `f2a1d761b93c4e75e7a1aec20a0a97c51667f645`, `aaaba202bcf2cd8ed84020f9dda31ef7ab309cc2`, and `cb8d15136bb395af7368cc8ce2528f12ac277c5e`
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: retains the Python 3.11+ standard-library implementation (omitting upstream development-only files `pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) and adapts it with DSH resource/authority boundaries, `~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples.
+- DAP adapter arguments and runtime reference corrections in `skills/debugging/` adapt `code-yeongyu/oh-my-openagent` `6af94fd05c`.
 - `skills/frontend/references/perfection/state-and-flow.md`, `skills/frontend/references/design/dribbble.md`, and state/flow, visual-research, and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{README,_INDEX,clone-from-url,design-system-architecture,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df` rather than verbatim upstream copies.
 
 ```text

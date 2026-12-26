@@ -44,6 +44,7 @@ function shouldFailLaunchOnce() {
 
 function createEndpoint(input, output, deferInitialized) {
   let endpointBuffer = Buffer.alloc(0);
+  let pendingStart;
   const oversized = "x".repeat(40 * 1024);
 
   function frame(message) {
@@ -80,6 +81,7 @@ function createEndpoint(input, output, deferInitialized) {
       break;
     }
     case "configurationDone":
+      if (deferInitialized && !pendingStart) return response(request, {}, false, "start required");
       if (!configurationFailure && terminateAfterConfiguration) {
         const configured = { type: "response", seq: seq++, request_seq: request.seq, success: true, command: request.command, body: {} };
         const terminal = { type: "event", seq: seq++, event: "terminated", body: {} };
@@ -87,12 +89,23 @@ function createEndpoint(input, output, deferInitialized) {
         closeProtocol();
       } else {
         response(request, {}, !configurationFailure, configurationFailure ? "configuration failed" : undefined);
+        if (pendingStart && !configurationFailure) {
+          response(pendingStart);
+          if (pendingStart.command === "launch") event("stopped", { reason: "entry", threadId: 1 });
+        }
         if (!configurationFailure && closeProtocolAfterConfiguration) closeProtocol();
       }
       break;
+    case "attach":
     case "launch":
-      record(capturePath, JSON.stringify(request.arguments));
-      if (deferInitialized) event("initialized");
+      if (request.command === "launch") record(capturePath, JSON.stringify(request.arguments));
+      // TCP simulates debugpy: the start response depends on configurationDone.
+      if (deferInitialized) {
+        pendingStart = request;
+        event("initialized");
+        break;
+      }
+      if (request.command === "attach") return response(request);
       if (launchNoResponse) {
         if (env.DAP_FIXTURE_LAUNCH_PROCESS === "1") event("process", { name: "fixture" });
         if (env.DAP_FIXTURE_LAUNCH_STOP === "1") event("stopped", { reason: "entry", threadId: 1, allThreadsStopped: true });
@@ -107,7 +120,6 @@ function createEndpoint(input, output, deferInitialized) {
       response(request);
       event("stopped", { reason: "entry", threadId: 1, allThreadsStopped: true });
       break;
-    case "attach": response(request, { }); if (deferInitialized) event("initialized"); break;
     case "continue":
       response(request, { allThreadsContinued: true });
       if (!noStop) event("stopped", { reason: oversizedOutput ? oversized : "breakpoint", threadId: 1, allThreadsStopped: true });

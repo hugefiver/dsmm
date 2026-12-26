@@ -289,7 +289,7 @@ function connectTransport(write, read, cleanup) {
   read.on("close", failTransport);
 }
 function connectSocket(socket) { connectTransport(socket, socket, () => socket.destroy()); }
-async function startAdapter(spec) {
+async function startAdapter(spec, adapterArgs = []) {
   if (isTcpAdapterSpec(spec)) {
     const separator = spec.lastIndexOf(":");
     const socket = createConnection(Number(spec.slice(separator + 1)), spec.slice(0, separator));
@@ -305,7 +305,7 @@ async function startAdapter(spec) {
     // example, the fixture adapter). Bun also accepts .ts; native Node does not
     // rely on TypeScript execution here. Other specs are adapter executables.
     const isScript = /\.(mjs|cjs|js)$/.test(spec) || (Boolean(process.versions.bun) && /\.ts$/.test(spec));
-    const [cmd, argv] = isScript ? [process.execPath, [spec]] : [spec, []];
+    const [cmd, argv] = isScript ? [process.execPath, [spec, ...adapterArgs]] : [spec, adapterArgs];
     const child = spawn(cmd, argv, { stdio: ["pipe", "pipe", "inherit"] });
     try {
       await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
@@ -366,38 +366,27 @@ async function confirmLldbLaunch() {
   return processStarted || Boolean(currentStop);
 }
 
-async function launch(adapter, program, args) {
+// debugpy replies to launch/attach only after configurationDone. Other adapters reply first.
+async function finishSetup(start) {
+  await Promise.all([start, waitInitialized().then(() => request("configurationDone"))]);
+  throwIfSetupTerminated();
+}
+
+async function launch(adapter, adapterArgs, program, args) {
   await waitForCleanup();
   if (transport) return error("adapter-error", "session already exists");
   beginSetup();
   try {
-    await startAdapter(adapter);
+    await startAdapter(adapter, adapterArgs);
     throwIfSetupTerminated();
     const adapterID = adapterIdFor(adapter);
     await request("initialize", { clientID: "dsmm-dap", adapterID, linesStartAt1: true, columnsStartAt1: true, pathFormat: "path" });
     throwIfSetupTerminated();
-    // Send launch BEFORE awaiting `initialized`: debugpy's adapter defers/flushes the
-    // initialized event until further client activity, so waiting for it first
-    // deadlocks the handshake. DAP allows launch any time after the initialize
-    // response; `initialized` is only required before configurationDone.
-    // stopOnEntry yields an initial stopped event with a real threadId, so the client
-    // can set breakpoints and inspect from a valid stopped state before continuing.
-    // `console: "internalConsole"` is REQUIRED by debugpy (without it the launch never
-    // spawns the debug server -> "Server is not available"); lldb-dap ignores it.
-    // lldb-dap reports the launch response success unreliably (false even when the
-    // process started and stopped); the process/stopped EVENTS are the real signal,
-    // so a non-success launch response is tolerated, not fatal.
-    try {
-      await request("launch", { program, args, console: "internalConsole", justMyCode: false, stopOnEntry: true });
-      throwIfSetupTerminated();
-    } catch (cause) {
-      throwIfSetupTerminated();
+    const start = request("launch", { program, args, console: "internalConsole", justMyCode: false, stopOnEntry: true });
+    await finishSetup(start.catch(async cause => {
+      // lldb-dap can reject launch even when the process started.
       if (adapterID !== "lldb-dap" || cause?.message !== "adapter-error" || !await confirmLldbLaunch()) throw cause;
-    }
-    await waitInitialized();
-    throwIfSetupTerminated();
-    await request("configurationDone");
-    throwIfSetupTerminated();
+    }));
     // Best-effort: lldb-dap stops at entry, other adapters run to the first breakpoint.
     await waitForStop(false, 2000);
     throwIfSetupTerminated();
@@ -441,11 +430,18 @@ async function command(input) {
   const cmd = parts.shift();
   if (!cmd) return;
   if (cmd === "quit") { await cleanupSession(); process.exit(0); }
-  if (cmd === "launch") {
+  if (cmd === "launch" || cmd === "launch-with-args") {
     const adapter = parts.shift();
+    let adapterArgs = [];
+    if (cmd === "launch-with-args") {
+      const separator = parts.indexOf("--");
+      if (separator < 1) return error("invalid-args");
+      adapterArgs = parts.splice(0, separator);
+      parts.shift();
+    }
     const program = parts.shift();
     if (!adapter || !program) return error("invalid-args");
-    return launch(adapter, program, parts);
+    return launch(adapter, adapterArgs, program, parts);
   }
   if (cmd === "attach") {
     await waitForCleanup();
@@ -458,12 +454,7 @@ async function command(input) {
       throwIfSetupTerminated();
       await request("initialize", { clientID: "dsmm-dap", adapterID: "debugpy", linesStartAt1: true, columnsStartAt1: true, pathFormat: "path" });
       throwIfSetupTerminated();
-      await request("attach", { justMyCode: false });
-      throwIfSetupTerminated();
-      await waitInitialized();
-      throwIfSetupTerminated();
-      await request("configurationDone");
-      throwIfSetupTerminated();
+      await finishSetup(request("attach", { justMyCode: false }));
       line("READY: attach");
     } catch (cause) {
       await cleanupSession();

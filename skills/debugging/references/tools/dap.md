@@ -40,7 +40,8 @@ Do not install, download, or globally add an adapter to use this client. Supply 
 
 | Command | Effect |
 |---|---|
-| `launch <adapter> <program> [args...]` | Spawn an already-available stdio adapter executable or `.mjs`/`.cjs`/`.js` script, then launch the program; adapter and program are required |
+| `launch <adapter> <program> [args...]` | Pass all arguments after the program to it, including any literal `--`. |
+| `launch-with-args <adapter> <adapter-args...> -- <program> [args...]` | Start a stdio adapter with arguments. Only the first `--` separates the adapter arguments from the program. |
 | `attach <host:port>` | Connect to an already-listening adapter over TCP and attach |
 | `break <file>:<line>` / `rmbreak <file>:<line>` | Set or remove a source breakpoint |
 | `continue` / `step` / `next` / `stepin` / `stepout` / `pause` | Execution control; each prints a `STOP:` snapshot when the debuggee next stops |
@@ -66,12 +67,14 @@ Do not install, download, or globally add an adapter to use this client. Supply 
 
 ### Adapter behavior handled by the client
 
-- **debugpy** requires `console: "internalConsole"` in the launch request and can withhold `initialized` for unknown `adapterID` values. The client sends the recognized ID when the adapter path identifies debugpy and launches before awaiting the event.
+- **debugpy** can defer the `launch` or `attach` response until configuration is complete. The client sends `configurationDone` on `initialized` and waits for both responses before reporting readiness.
 - **lldb-dap** can report a false launch response after starting successfully, and can report `threadId: 0` at entry. The client treats process and stopped events as the signal.
 
 ---
 
-## Existing-adapter example
+## Existing-adapter examples
+
+With debugpy installed, use `launch-with-args python -m debugpy.adapter -- app.py`. With a standalone adapter, `launch adapter app.py -- --verbose` passes `--` and `--verbose` to `app.py`.
 
 With an existing project-local adapter script, quote any path that contains spaces:
 

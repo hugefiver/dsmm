@@ -46,13 +46,15 @@ test("ordinary presets select only neutral behavior for the actual model", () =>
   }
   const calibrations = new Set<string>();
   for (const models of [
-    ["gpt-6.1-sol", "gpt-6.2", "gpt-7-codex", "codex", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-astra-high",
+    ["gpt-6-astra", "gpt-6.2-astra", "gpt-6.2-astra-high", "gpt-6.2-sol"],
+    ["gpt-6.1-sol", "gpt-6.2", "gpt-7-codex", "codex",
       "gpt-6.3-sol", "gpt-6.3-luna", "gpt-6.3-terra", "gpt-6.3"],
     ["gpt-6.3-astra", "gpt-6.3-astra-fast", "openai/gpt-6.3-astra", "GPT-6.3 Astra", "gpt-6.4-astra", "gpt-7-astra",
       "astra-6.3", "6.3-astra", "gpt-6.3-astra-codex"],
     ["gemini-3.1-pro"], ["gemini4", "gemini-4.x", "gemini5.1", "gemini-10.x"],
     ["glm-5.2"], ["kimi-k2.7", "k3.0"], ["kimi-k3.1", "k3p1"], ["swe-2-fast", "swe-3", "swe-20"],
     ["grok-4", "grok4", "grok-4-gpt-6"], ["deepseek-v4-pro", "deepseek-flash"],
+    ["claude-opus-5.6", "opus5.6", "claude-opus-5-6"],
     ["claude", "opus4.7", "opus5", "claude-opus-5.5", "opus6.1.2", "claude-sonnet-4-6", "haiku5",
       "claude-fable-5-2", "mythos-5.2", "claude-fable-5-20", "claude-mythos-6", "claude-fable-5.1.9",
       "claude-fable-5.2foo", "mythos-7.x", "opus6.x"]]) {
@@ -73,6 +75,8 @@ test("real selected calibration layers expose no model or family identity", () =
   const forbiddenNotice = /<!--|MIT License|Copyright \(c\)/iu;
   for (const [roleId, model] of [
     ["dsmm-builder", "gpt-6.1-sol"],
+    ["dsmm-builder", "gpt-6.2-astra"],
+    ["dsmm-builder", "claude-opus-5-6"],
     ["dsmm-builder", "gpt-6.3-astra"],
     ["dsmm-builder", "gpt-6.3-astra-codex"],
     ["dsmm-builder", "gpt-5.5-codex"],

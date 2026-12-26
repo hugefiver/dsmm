@@ -26,12 +26,27 @@ function kimiVariant(version: readonly [number, number, number] | undefined) {
   return version !== undefined && (version[0] > 3 || version[0] === 3 && version[1] >= 1) ? "kimi-k3-1" : "kimi";
 }
 
+type PromptModel = NonNullable<ReturnType<typeof recognizeModelName>>;
+
+function gptCalibration({ gpt63AstraOrLater, series, version }: PromptModel) {
+  if (gpt63AstraOrLater) return "gpt-6-3-astra";
+  if (version?.[0] === 6) {
+    if (series === "astra" && version[1] === 0) return "gpt-compact";
+    if (version[1] === 2 && (series === "astra" || series === "sol")) return "gpt-compact";
+  }
+  return "gpt";
+}
+
+function isOpus56({ series, version }: PromptModel) {
+  return series === "opus" && version?.[0] === 5 && version[1] === 6;
+}
+
 function generalModelCalibration(model: string): string {
   const recognized = recognizeModelName(model, { promptAliases: true });
   switch (recognized?.identifier) {
     case "gpt":
     case "codex":
-      return asset(recognized.gpt63AstraOrLater ? "deepwork/gpt-6-3-astra.md" : "deepwork/gpt.md");
+      return asset(`deepwork/${gptCalibration(recognized)}.md`);
     case "gemini":
       return recognized.gemini4OrLater
         ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."
@@ -48,22 +63,29 @@ function generalModelCalibration(model: string): string {
       return "Read supplied and named context before acting, investigate missing facts, and turn analysis into the next action. Event updates add input rather than ending active work; finish with an independent, reader-first result (or, if you already sent the complete result via send_message, stop with at most one short confirmation line without repeating it).";
     case "swe":
       return recognized.swe2OrLater ? "Use the failing case or interface contract to choose the next change. When that choice is settled, carry it out and report what happened rather than promising to act." : "";
-    case "claude":
-      return "The latest user request supersedes earlier user instructions only where they conflict. Progress reports supply evidence, not new user instructions. Complete actionable work rather than ending with a plan or offer. Extend the owning implementation and exercise the changed surface; reuse checks that still cover it. If part is blocked, finish independent work and name the blocker.";
+    case "claude": {
+      const summary = "The latest user request supersedes earlier user instructions only where they conflict. Progress reports supply evidence, not new user instructions. Complete actionable work rather than ending with a plan or offer. Extend the owning implementation and exercise the changed surface; reuse checks that still cover it. If part is blocked, finish independent work and name the blocker.";
+      return isOpus56(recognized) ? `${summary}\n\n${asset("deepwork/claude-opus-5-6.md")}` : summary;
+    }
   }
   return "";
 }
 
 export function promptModelVariants(role: string | undefined, model: string): string[] {
   const recognized = recognizeModelName(model, { promptAliases: true });
-  const identifier = recognized?.identifier;
-  const gpt = identifier === "gpt" || identifier === "codex";
-  const gptVariant = recognized?.gpt63AstraOrLater ? "gpt-6-3-astra" : "gpt";
-  const additive = identifier === "claude" ? ["claude"] : identifier === "grok" ? ["grok"] : identifier === "deepseek" ? ["deepseek"]
-    : gpt ? [gptVariant] : identifier === "kimi" ? [kimiVariant(recognized!.version)] : recognized?.gemini4OrLater ? ["gemini-4"] : recognized?.swe2OrLater ? ["swe-2"] : [];
-  const base = role === "planner" ? "planner"
-    : recognized?.family === "codex" ? "codex" : gpt ? gptVariant : identifier === "gemini" ? "gemini" : identifier === "glm" ? "glm" : "default";
-  return [...new Set([base, ...additive])].filter((variant) => variant !== "default");
+  const variants = role === "planner" ? ["planner"] : [];
+  if (!recognized) return variants;
+  const { identifier, family } = recognized;
+  if (role !== "planner" && (family === "codex" || family === "gemini" || family === "glm")) variants.push(family);
+  if (identifier === "gpt" || identifier === "codex") variants.push(gptCalibration(recognized));
+  else if (identifier === "claude") {
+    variants.push("claude");
+    if (isOpus56(recognized)) variants.push("claude-opus-5-6");
+  } else if (identifier === "grok" || identifier === "deepseek") variants.push(identifier);
+  else if (identifier === "kimi") variants.push(kimiVariant(recognized.version));
+  else if (recognized.gemini4OrLater) variants.push("gemini-4");
+  else if (recognized.swe2OrLater) variants.push("swe-2");
+  return variants;
 }
 
 export function roleModelCalibration(role: SourceRoleContent | undefined, model: string): string {
@@ -76,7 +98,8 @@ export function roleModelCalibration(role: SourceRoleContent | undefined, model:
       : identifier === "gemini" || identifier === "glm" || identifier === "claude" ? identifier : "unknown";
     // Categories carry only their own family layer + additive model calibration,
     // not the base-agent Gemini/GLM/planner workflow variants.
-    return [category.calibrations.get(family), ...layers.filter((_layer, index) => ["gpt", "gpt-6-3-astra", "claude", "grok", "deepseek", "kimi", "kimi-k3-1", "gemini-4", "swe-2"].includes(variants[index]))].filter(Boolean).join("\n\n---\n\n");
+    const additives = layers.filter((_layer, index) => !["codex", "gemini", "glm", "planner"].includes(variants[index]));
+    return [category.calibrations.get(family), ...additives].filter(Boolean).join("\n\n---\n\n");
   }
   return layers.join("\n\n---\n\n");
 }

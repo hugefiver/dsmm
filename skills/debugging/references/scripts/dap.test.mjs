@@ -290,11 +290,14 @@ test("DAP failed transport retry succeeds after connect failure", { timeout: 15_
 
 test("DAP session overwrite rejection preserves launched adapter cleanup", { timeout: 15_000 }, async () => {
   const paths = createFixtureRoot();
-  const session = startSession({ DAP_FIXTURE_LIFECYCLE: paths.lifecyclePath });
+  const session = startSession({ DAP_FIXTURE_LIFECYCLE: paths.lifecyclePath, DAP_FIXTURE_CAPTURE: paths.capturePath });
   try {
     const ready = session.waitFor(/^READY: launch$/m);
-    session.command(`launch "${paths.adapter}" "C:\\workspace path\\program.py"`);
+    session.command(`launch "${paths.adapter}" app.py -- --verbose`);
     await ready;
+    const { program, args } = JSON.parse(readFileSync(paths.capturePath, "utf8"));
+    assert.equal(program, "app.py");
+    assert.deepEqual(args, ["--", "--verbose"]);
     const adapterPid = fixturePid(paths.lifecyclePath);
 
     const rejected = session.waitFor(/^ERR: adapter-error session already exists$/m);
@@ -518,9 +521,10 @@ test("DAP REPL keeps quoted Windows paths, invalid launch args, and table caps",
     await unclosedQuote;
 
     const ready = session.waitFor(/^READY: launch$/m);
-    session.command(`launch "${paths.adapter}" "C:\\workspace path\\program.py"`);
+    session.command(`launch-with-args "${process.execPath}" "${paths.adapter}" -- "C:\\workspace path\\program.py" --name "two words" -- tail`);
     await ready;
     const launchArguments = JSON.parse(readFileSync(paths.capturePath, "utf8").trim());
+    assert.deepEqual(launchArguments.args, ["--name", "two words", "--", "tail"]);
     assert.equal(launchArguments.program, "C:\\workspace path\\program.py");
 
     const breakpoint = session.waitFor(/^BREAK: C:\\workspace path\\program\.py:12$/m);

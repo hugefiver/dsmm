@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable, TypeAlias
 
@@ -95,8 +96,19 @@ def _dedupe(sessions: list[Session]) -> list[Session]:
     for session in sessions:
         key = (session.platform, session.id)
         current = found.get(key)
-        if current is None or _linkage_score(session) > _linkage_score(current):
+        if current is None:
             found[key] = session
+            continue
+        # The index can carry parent/agent metadata while only the transcript has the prompts.
+        winner, other = (session, current) if _linkage_score(session) > _linkage_score(current) else (current, session)
+        if not winner.user_messages and other.user_messages:
+            winner = replace(
+                winner,
+                first_user_message=other.user_messages[0],
+                last_user_message=other.user_messages[-1],
+                user_messages=other.user_messages,
+            )
+        found[key] = winner
     return list(found.values())
 
 

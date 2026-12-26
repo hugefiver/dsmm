@@ -93,8 +93,8 @@ Goroutine leaks and deadlocks are the most common Go bugs. `dlv`'s `goroutines` 
 
 ```
 (dlv) goroutines -t                    # with truncated stack
-(dlv) goroutines -s                    # sorted by stack
-(dlv) goroutines -with user            # filter user-spawned goroutines
+(dlv) goroutines -s                    # show each goroutine's start location
+(dlv) goroutines -group userloc        # group by user-code location
 ```
 
 Common patterns:
