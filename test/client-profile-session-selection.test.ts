@@ -487,8 +487,37 @@ test("busy, maintenance and CAS conflict refresh capabilities without retrying P
       f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.applySession(); await settle(f.controller);
       assert.equal(reads, 2); assert.equal(writes, 1); assert.equal(f.controller.store.getSnapshot().sessionIssue?.code, code);
       assert.equal(f.controller.store.getSnapshot().sessionUnconfirmed, false);
+      await f.controller.actions.refreshSession();
+      assert.equal(f.controller.store.getSnapshot().sessionIssue, null);
+      assert.equal(writes, 1);
     } finally { f.controller.dispose(); }
   });
+});
+
+test("a rejected profile switch clears on idle without applying the requested profile", async () => {
+  let busy = false, writes = 0;
+  const f = await fixture({
+    describeSession: async id => success(busy ? { ...selected(id, "q"), canApplyOverlay: false, applyOverlayUnavailableReason: "busy" } : selected(id, "q")),
+    selectSession: async () => {
+      writes++; busy = true;
+      return { ok: false, error: new RemoteError("dsmm-profiles/refused", "busy", { code: "busy", message: "busy" }) };
+    },
+  });
+  const source = sessionSource(f.id, false);
+  try {
+    f.controller.attachSessionSource(f.id, source); f.controller.setSession(f.id); await settle(f.controller);
+    f.controller.actions.chooseSessionProfile("p"); await f.controller.actions.applySession(); await settle(f.controller);
+    source.set({ ...source.getSnapshot(), running: true }); await settle(f.controller);
+    assert.equal(f.controller.store.getSnapshot().sessionIssue?.code, "busy");
+    busy = false;
+    source.set({ ...source.getSnapshot(), running: false }); await settle(f.controller);
+    const state = f.controller.store.getSnapshot();
+    assert.equal(state.sessionIssue, null);
+    assert.equal(state.session?.canApplyOverlay, true);
+    assert.equal(state.sessionChoice, "q");
+    assert.equal(state.sessionNotice, null);
+    assert.equal(writes, 1);
+  } finally { f.controller.dispose(); }
 });
 
 function unavailableSession(): RemoteResult<SessionProfileSnapshot> {

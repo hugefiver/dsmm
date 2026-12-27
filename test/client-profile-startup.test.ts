@@ -33,7 +33,7 @@ import type { SessionSnapshot, SessionEventWindow } from "@deepseek-ai/dsh-api-s
 import type { StandardSourceBinding } from "@deepseek-ai/dsh-client-ui-slots";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { createSession } from "./session-fixture.ts";
-import { LlmAttemptId, ToolCallId } from "@deepseek-ai/dsh-llm";
+import { createUserMessage, LlmAttemptId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { HostObservable } from "@deepseek-ai/dsh-client-ui-slots";
 import type { RoleCallObservationState } from "../src/client/role-call-observations.ts";
 import type { SessionProfileSnapshot, SessionProfileSelectRequest } from "../src/profile-types.js";
@@ -641,6 +641,48 @@ test("current native Session running transition rereads stale busy capability be
     await face.resetSession();
     assert.deepEqual(writes, [{ sessionId: id, id: null, expectedSelectionRevision: "absent", expectedAdmissionEpoch: "live-epoch" }]);
   } finally { await f.dispose(); }
+});
+
+test("a new Orchestrator session recovers from a first-turn mode refusal without switching sessions", { timeout: 20000 }, async t => {
+  const native = await nativeRoutingFixture({}, { headless: true, controller: true, nativePresets: true, nativePermissionSettings: true });
+  native.ctx.provide("webServer", { host: "127.0.0.1" });
+  const f = await fixture(false, undefined, native.ctx);
+  const { promise: started, resolve: entered } = Promise.withResolvers<void>();
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  t.signal.addEventListener("abort", () => release(), { once: true });
+  try {
+    const root = await native.create({ agentPreset: "dsmm-orchestrator" });
+    const id = root.id;
+    const session = createSnapshotStore<SessionSnapshot>({ sessionId: id, running: false, pendingSubmissions: [], subagent: null, removed: false,
+      openState: "open", openError: null, hasMore: false, loadingOlder: false, historyWasPartial: false, historyLoadStatus: "idle", promptError: null, blank: true, lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false });
+    const current = createSnapshotStore<StandardSourceBinding>({ key: id, hooks: {}, keyedHooks: {}, props: {} });
+    const binding = { sessionId: id, session };
+    f.client.provide("sessions", { binding: () => binding, list: createSnapshotStore({ ids: [id], byId: { [id]: {} } }) } as unknown as Context["sessions"]);
+    f.client.provide("uiSession", { adapter: { current } } as unknown as Context["uiSession"]);
+    f.declareSettings(); await f.entry.await(); await namespaceChild(f).await();
+    const face = profilesFace(f), state = face.hooks.profiles.getSnapshot;
+    const waitForRead = async () => {
+      for (let i = 0; i < 1000 && state().sessionBusy !== null; i++) await setImmediate();
+      assert.equal(state().sessionBusy, null);
+    };
+    await settled(face); await waitForRead();
+    assert.equal(state().session?.deepwork?.active, true);
+    assert.equal(state().sessionIssue, null);
+    native.adapter.beforeStream = async () => { entered(); await held; };
+    root.followup(createUserMessage({ content: [{ type: "text", text: "First turn" }], source: { kind: "user" } }));
+    await started;
+    // The Host is running before the client receives the running projection.
+    await face.setDeepwork(false); await waitForRead();
+    session.set({ ...session.getSnapshot(), running: true, blank: false }); await waitForRead();
+    assert.equal(state().sessionIssue?.code, "busy");
+    assert.equal(state().session?.toggleModeUnavailableReason, "busy");
+    release(); await root.whenIdle();
+    session.set({ ...session.getSnapshot(), running: false }); await waitForRead();
+    assert.equal(state().sessionIssue, null);
+    assert.equal(state().session?.canToggleMode, true);
+    assert.equal(state().session?.deepwork?.active, true);
+    assert.equal(f.calls.filter(call => call === "dsmmProfiles/selectMode").length, 1);
+  } finally { release(); await f.dispose(); await native.dispose(); }
 });
 
 test("production role-call source recovers through real added events independently of current session and Profiles", { timeout: 20000 }, async t => {

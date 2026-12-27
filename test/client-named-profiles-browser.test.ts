@@ -90,7 +90,7 @@ test("Session profile menu applies B and baseline through the controller and dis
     const revision = "stat-v1-100-200";
     const profiles = [{ id: "a", label: "A", revision }, { id: "b", label: "B", revision }];
     const selections: SessionProfileSelectRequest[] = [];
-    let selectedId: string | null = "a", capability = true, readFailure = false;
+    let selectedId: string | null = "a", capability = true, readFailure = false, refuseBusy = false;
     const session = (): SessionProfileSnapshot => {
       const selection = { selectedId, appliedRevision: selectedId === null ? null : revision, sourceRevision: selectedId === null ? undefined : revision, selectionRevision: revision };
       return { sessionId: "stopped-session", selection, admittedSelection: selection,
@@ -105,7 +105,9 @@ test("Session profile menu applies B and baseline through the controller and dis
         ? { ok: false, error: { code: "dsmm-profiles/refused", details: { code: "unavailable", message: "Unavailable" } } }
         : { ok: true, value: session() };
       assert.equal(input.method, "selectSession");
-      selections.push(input.request!); selectedId = input.request!.id;
+      selections.push(input.request!);
+      if (refuseBusy) return { ok: false, error: { code: "dsmm-profiles/refused", details: { code: "busy", message: "Busy" } } };
+      selectedId = input.request!.id;
       return { ok: true, value: session() };
     });
     await page.goto(server.origin);
@@ -164,6 +166,18 @@ test("Session profile menu applies B and baseline through the controller and dis
     await page.waitForFunction(() => window.__profilesController.store.getSnapshot().sessionIssue === null && window.__profilesController.store.getSnapshot().sessionBusy === null);
     await openProfilesSubmenu();
     assert.equal(await optionB.isEnabled(), true);
+    refuseBusy = true;
+    await optionB.click();
+    await page.waitForFunction(() => window.__profilesController.store.getSnapshot().sessionIssue?.code === "busy" && window.__profilesController.store.getSnapshot().sessionBusy === null);
+    await trigger.click();
+    await menu.getByText(en.headerPillWarn, { exact: true }).waitFor();
+    await menu.getByText(en.headerCompactRefresh, { exact: true }).click();
+    await page.waitForFunction(() => window.__profilesController.store.getSnapshot().sessionBusy === null && window.__profilesController.store.getSnapshot().busy === null);
+    await trigger.click();
+    assert.equal(await page.locator(".dsmm-profile-announcement").getAttribute("role"), "status");
+    await menu.getByText(en.headerPillOk, { exact: true }).waitFor();
+    assert.equal(selections.length, 3);
+    assert.equal(selectedId, null);
     assert.deepEqual(errors, []);
   } finally {
     if (browser) await browser.close();

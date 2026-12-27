@@ -264,7 +264,8 @@ export function SessionProfiles(props: SessionProfilesProps) {
   const fallback = session && sessionFallback(session, t);
   const activeWarnings = profileWarnings(session?.warnings);
   const diagnostic = state.sessionIssue === null || state.sessionReadinessPending ? null : menuIssue(state.sessionIssue);
-  const diagnosticText = diagnostic === null ? "" : t("headerIssueCode", { code: diagnostic.code }) + (diagnostic.field === undefined ? "" : ` ${t("headerIssueField", { field: diagnostic.field })}`);
+  const diagnosticText = diagnostic === null ? "" : (diagnostic.code === "busy" ? t("headerBusy") : t("headerIssueCode", { code: diagnostic.code }))
+    + (diagnostic.field === undefined ? "" : ` ${t("headerIssueField", { field: diagnostic.field })}`);
   const retryHint = t(state.sessionUnconfirmed ? "sessionUnconfirmedRefresh" : diagnostic?.code === "maintenance" || diagnostic?.code === "busy" ? "headerWaitRetryHint" : "headerRetryHint");
 
   const entries: MenuEntry[] = [{ type: "label", id: "@current", text: currentLabel }];

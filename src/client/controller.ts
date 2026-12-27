@@ -621,8 +621,14 @@ export class ProfilesController {
       if (live()) {
         if (availabilityEpoch === this.availabilityEpoch && this.agentAvailable !== false) this.availabilityReadSucceeded = true;
         this.endReadiness();
+        const { session: previous, sessionIssue: issue } = this.current;
+        const transient = issue?.code === "busy" || issue?.code === "maintenance";
+        // The immediate reread after a refusal must not erase feedback before the user sees it.
+        const recovered = transient && (previous?.applyOverlayUnavailableReason === issue.code || previous?.toggleModeUnavailableReason === issue.code)
+          && session.applyOverlayUnavailableReason !== issue.code && session.toggleModeUnavailableReason !== issue.code;
+        const clearIssue = issue === this.sessionReadIssue || recovered || !preserveFeedback && (transient || issue?.code === "conflict");
         this.publish({ session, sessionChoice: (session.admittedSelection ?? session.selection).selectedId, sessionUnconfirmed: this.pendingSessionSelections.has(id),
-          ...(this.current.sessionIssue === this.sessionReadIssue || !preserveFeedback && this.current.sessionIssue?.code === "conflict" ? { sessionIssue: null } : {}) });
+          sessionIssue: clearIssue ? null : issue });
         this.sessionReadIssue = null;
       }
     } catch (error) { if (live()) {
