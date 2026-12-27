@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Agent, AgentOptions } from "@deepseek-ai/dsh-agent";
-import { parentAgentOptionsForDelegation, SubagentError } from "@deepseek-ai/dsh-subagent";
+import { SubagentError } from "@deepseek-ai/dsh-subagent";
 import { ReasoningEffortId } from "@deepseek-ai/dsh-llm";
 import type { DshAgent, DshLlmRuntime } from "./dsh-types.js";
 import type { DsmmRoleId } from "./roles.js";
@@ -54,8 +54,8 @@ export async function resolveRoleInvocation(parent: Agent, target: DsmmRoleId, s
   const level = options.level ?? "normal";
   if (!["normal", "low", "high", "max"].includes(level)) throw new SubagentError("Unsupported DSMM invocation level", "UNSUPPORTED_CAPABILITY");
   if (options.route !== undefined && !settings.subagents.allowRouteOverride) throw new SubagentError("DSMM invocation route override is not admitted", "UNAUTHORIZED");
-  const inherited = parentAgentOptionsForDelegation(parent);
-  if (inherited.provider === undefined || inherited.model === undefined) throw new Error("DSMM role delegation requires an inherited provider/model");
+  const inherited = parent.model.current();
+  if (inherited === undefined) throw new Error("DSMM role delegation requires an inherited provider/model");
   let route: DsmmModelRoute = { provider: inherited.provider, model: inherited.model, ...(inherited.reasoningEffort === undefined ? {} : { reasoningEffort: inherited.reasoningEffort }) };
   let source: DsmmRouteSource = "inherited";
   let effortSource: "native" | "dsmm-config" = "native";

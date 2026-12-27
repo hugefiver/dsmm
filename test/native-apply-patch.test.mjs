@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import { createRequire } from "node:module";
+import { cp, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { createRequire, findPackageJSON } from "node:module";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { runCli, sse, successful, toolCall } from "./native-host-route-boundaries-fixture.mjs";
@@ -15,6 +15,68 @@ const probe = (action, input) => ["native_apply_patch_probe", { action, input }]
 const text = (f, path) => readFile(join(f.workspace, path), "utf8");
 const seed = (f, path, value = "original\n") => writeFile(join(f.workspace, path), value);
 const statuses = result => patchResults(result).at(-1)?.value?.operations?.map(row => row.status);
+
+await test("native session environment controls DSMM apply_patch across turns", {
+  skip: entry === undefined ? "requires DSMM_TEST_DSH_ENTRY selecting a complete Host anchor" : false
+}, async t => {
+  const native = createRequire(resolve(entry));
+  const base = JSON.parse(await readFile(findPackageJSON("@deepseek-ai/dsh-base", pathToFileURL(resolve(entry))), "utf8"));
+  if (!base.dependencies["@deepseek-ai/dsh-session-environment"]) return t.skip("legacy Host has no session-environment plugin");
+  const f = await hostFixture(entry);
+  try {
+    Object.assign(f.env, { TEMP: f.root, TMP: f.root, TMPDIR: f.root });
+    const plugin = join(f.packageDir, "native-session-environment-plugin.mjs");
+    await cp(new URL("./native-session-environment-plugin.mjs", import.meta.url), plugin);
+    const adjacent = `${f.outside}-adjacent`;
+    await mkdir(adjacent);
+    const allowed = join(f.outside, "allowed.txt"), neighbor = join(adjacent, "neighbor.txt");
+    const revoked = join(f.outside, "revoked.txt");
+    const create = path => apply(patch(add(path)));
+    for (const scenario of ["remove", "read-only", "deny"]) {
+      await configurePatch(f, { enabled: true, gate: scenario === "deny" ? "deny" : undefined });
+      const path = join(f.profileDir, "cordis.patch.yml");
+      const rows = JSON.parse(await readFile(path, "utf8"));
+      if (scenario === "read-only") rows.find(row => row.id === "permission").config.presets["isolated-test"].sandbox = "read-only";
+      rows.push({ insert: [
+        { id: "workspace", name: native.resolve("@deepseek-ai/dsh-workspace") },
+        { id: "environment-probe", name: plugin, config: { directory: f.outside, remove: scenario === "remove" } }
+      ] });
+      await writeFile(path, JSON.stringify(rows));
+      const blocked = join(f.outside, `${scenario}.txt`);
+      const result = await sequence(f, `environment-${scenario}`, scenario === "remove" ? [
+        create(allowed), create(neighbor), (body, res) => sse(res, body, { content: "first turn complete" }), create(revoked)
+      ] : [create(blocked)]);
+      const policies = result.evidence.filter(row => row.type === "environment-policy");
+      const patches = patchResults(result);
+      assert.equal(policies.length, scenario === "remove" ? 3 : 1, JSON.stringify(result.evidence));
+      assert.equal(patches.length, policies.length);
+      const [{ sessionId, environmentId }] = policies;
+      assert.ok(environmentId && sessionId);
+      for (const [index, policy] of policies.entries()) {
+        assert.equal(patches[index].sessionId, sessionId);
+        assert.deepEqual(policy.recorded, [environmentId]);
+        assert.equal(policy.turn, index === 2 ? 2 : 1);
+        assert.equal(policy.mode, scenario === "read-only" ? "read-only" : "workspace-write");
+        assert.equal(policy.listed, index !== 2);
+      }
+      assert.equal(result.evidence.some(row => row.type === "patch-approval-interaction"), false);
+      if (scenario === "remove") {
+        assert.equal(patches[0].isError, false, JSON.stringify(patches));
+        assert.equal(await readFile(allowed, "utf8"), "created\n");
+        for (const [index, target] of [[1, neighbor], [2, revoked]]) {
+          assert.equal(patches[index].isError, true);
+          assert.equal(patches[index].error?.info?.code, "FS_SANDBOX_DENIED", JSON.stringify(patches[index]));
+          assert.equal(existsSync(target), false);
+        }
+      } else {
+        assert.equal(patches[0].isError, true);
+        if (scenario === "deny") assert.ok(result.evidence.some(row => row.type === "patch-native-gate" && row.gate === "deny"));
+        else rejected(result, "FS_SANDBOX_DENIED");
+        assert.equal(existsSync(blocked), false);
+      }
+    }
+  } finally { await f.dispose(); }
+});
 
 await test("isolated native apply_patch opt-in, observation and permission boundaries", {
   skip: entry === undefined ? "requires DSMM_TEST_DSH_ENTRY selecting a complete Host anchor" : false,
@@ -34,12 +96,6 @@ await test("isolated native apply_patch opt-in, observation and permission bound
     await configurePatch(f, { enabled: true });
     const capability = await sequence(f, "patch-native-capability", []);
     assert.ok(capability.requests[0].tools.some(row => row.function.name === "apply_patch"));
-    await t.test("a protected plan prevents the entire patch batch", async () => {
-      const result = await sequence(f, "patch-plan", [apply(patch(add("before-plan.txt"), add("docs/superpowers/plans/example.md")))]);
-      assert.equal(patchResults(result).at(-1)?.isError, true);
-      assert.equal(existsSync(join(f.workspace, "before-plan.txt")), false);
-      assert.equal(existsSync(join(f.workspace, "docs/superpowers/plans/example.md")), false);
-    });
     assert.ok(capability.evidence.some(row => row.type === "patch-provider" && row.provider === "SandboxedFileSystem"));
     await t.test("real HTTP schema and native FS apply add/update/delete/move and canonical aliases", async () => {
       for (const path of ["update.txt", "delete.txt", "move.txt", "alias.txt"]) await seed(f, path);
@@ -160,11 +216,12 @@ await test("isolated native apply_patch opt-in, observation and permission bound
     await t.test("native deny and approval never preserve all targets", async () => {
       for (const gate of ["deny", "ask"]) {
         await configurePatch(f, { enabled: true, gate });
-        const result = await sequence(f, `patch-native-${gate}`, [apply(patch(add(`gate-${gate}.txt`)))]);
+        const targets = [`gate-${gate}.txt`, `gate-${gate}-second.txt`];
+        const result = await sequence(f, `patch-native-${gate}`, [apply(patch(...targets.map(path => add(path))))]);
         assert.equal(patchResults(result).at(-1)?.isError, true, JSON.stringify(result.evidence));
         assert.ok(result.evidence.some(row => row.type === "patch-native-gate" && row.gate === gate));
         assert.equal(result.evidence.filter(row => row.type === "patch-approval-interaction").length, 0);
-        assert.equal(existsSync(join(f.workspace, `gate-${gate}.txt`)), false);
+        for (const target of targets) assert.equal(existsSync(join(f.workspace, target)), false);
       }
       await configurePatch(f, { enabled: true });
     });

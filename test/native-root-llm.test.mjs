@@ -220,6 +220,28 @@ test("current registered config retires an enhanced generation without changing 
   assert.equal(f.bodies.length, 0);
 });
 
+test("a raw 429 retry cannot move to a replacement endpoint under the same provider name", async t => {
+  const f = await nativeRootLlmFixture(t, { defaultActive: true }, { respond(_body, res) {
+    res.writeHead(429, { "content-type": "application/json", "retry-after": "0" });
+    res.end(JSON.stringify({ error: { message: "rate limited", type: "rate_limit_error" } }));
+  } });
+  const agent = await f.create("dsmm-orchestrator", { provider: "local", model: "root-model", raw_probe: true });
+  let replaced = false;
+  const replaceBeforeResend = async (frame, next) => {
+    const action = await next();
+    if (frame.agent === agent && action?.kind === "retry" && !replaced) {
+      await f.setProvider({ baseURL: `${f.provider.baseURL}/replacement` });
+      replaced = true;
+    }
+    return action;
+  };
+  for (const event of ["agent/request-error", "agent/request-finish"]) f.ctx.on(event, replaceBeforeResend, { global: true, prepend: true });
+  await f.run(agent);
+  assert.equal(replaced, true);
+  assert.equal(f.bodies[0].body.raw_probe, true);
+  assert.equal(f.bodies.length, 1);
+});
+
 test("ordinary managed SettingsForms edits retain native provider ownership and retire raw generations", async t => {
   const f = await nativeRootLlmFixture(t, { defaultActive: false });
   const generation = f.ctx.get("dsmmLlmRoutes").generation("local");

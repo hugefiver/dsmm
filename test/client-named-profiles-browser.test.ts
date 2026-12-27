@@ -111,6 +111,12 @@ test("Session profile menu applies B and baseline through the controller and dis
     await page.goto(server.origin);
     const trigger = page.locator(".dsmm-profile-trigger"), menu = page.locator(".dsmm-profile-menu");
     await page.waitForFunction(() => window.__profilesController?.store.getSnapshot().sessionBusy === null && window.__profilesController.store.getSnapshot().snapshot !== null);
+    const closeMenu = async () => {
+      await page.keyboard.press("Escape");
+      // Native Escape returns from an active submenu before dismissing its parent.
+      if (await trigger.getAttribute("aria-expanded") === "true") await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+    };
     const openProfilesSubmenu = async () => {
       await trigger.click();
       const profilesTrigger = menu.getByText(en.headerSubmenuProfiles, { exact: true });
@@ -138,14 +144,14 @@ test("Session profile menu applies B and baseline through the controller and dis
     assert.equal(await page.evaluate(() => window.__profilesController.store.getSnapshot().snapshot?.selectedId), "a");
     await trigger.click();
     await menu.getByText(en.headerCurrentProfile.replace("{profile}", en.sessionBaseline), { exact: true }).waitFor();
-    await page.keyboard.press("Escape");
+    await closeMenu();
     capability = false;
     await page.evaluate(() => window.__profilesController.actions.refreshSession());
     await openProfilesSubmenu();
     await page.getByText(en.headerRuntimeUnavailable, { exact: true }).waitFor();
     assert.equal(await optionB.isEnabled(), false);
     assert.equal(await page.locator(".dsmm-profile-announcement").getAttribute("role"), "status");
-    await page.keyboard.press("Escape");
+    await closeMenu();
     readFailure = true;
     await page.evaluate(() => window.__profilesController.actions.refreshSession());
     await openProfilesSubmenu();

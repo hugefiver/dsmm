@@ -43,6 +43,12 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
     return config.customParameters !== undefined || config.stop !== undefined && !this.supportsNativeStop(config.provider);
   }
 
+  private ownsProfile(scope: Context, provider: string): boolean {
+    const row = this.native.listConfigurableProviders().find(item => item.provider === provider);
+    return row !== undefined && row.settingsNs === scope.fiber.entry?.options.id
+      && row.settingsPath.length === 2 && row.settingsPath[0] === "providers" && row.settingsPath[1] === provider;
+  }
+
   register(scope: Context, providers: readonly string[], adapter: LlmAdapter, handle: RegistrationHandle): RegistrationHandle {
     const record: Registration = { scope, adapter, life: new AbortController(), generations: new Map(), providers: [...providers] };
     const retire = (): void => {
@@ -58,10 +64,18 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
     scope.on("loader/volatile-update", retire, { prepend: true });
     scope.on("loader/partial-dispose", entry => { if (entry === scope.fiber.entry) retire(); }, { prepend: true, global: true });
     scope.on("credentials/reference-updated", retire, { prepend: true, global: true });
+    // A later provider row can replace a dictionary profile without replacing the adapter.
+    scope.on("llm/adapters-updated", () => {
+      for (const [provider, generation] of record.generations) {
+        if (this.ownsProfile(scope, provider)) continue;
+        record.generations.delete(provider);
+        generation.retire.abort(new LlmError("Provider profile superseded", "INVALID_PREPARED_CALL"));
+      }
+    }, { prepend: true, global: true });
     const wrapped: RegistrationHandle = Object.assign(() => { remove(); handle(); }, {
       replace: (next: string[]) => {
         // Native validation is atomic: a rejected replacement leaves the old routes registered.
-        retire(); handle.replace(next);
+        handle.replace(next); retire();
         for (const provider of record.providers) if (this.registrations.get(provider) === record) this.registrations.delete(provider);
         record.providers = [...next];
         for (const provider of next) this.registrations.set(provider, record);
@@ -80,19 +94,20 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
       || !("get" in config.providers) || typeof config.providers.get !== "function") throw LlmError.fromFailure({ message: "Pi-AI live configuration is unavailable", code: "DSMM_PROVIDER_NOT_READY" });
     const ref = config.providers as ProviderConfig;
     const current = ref.get()[provider];
-    if (current === undefined) throw LlmError.fromFailure({ message: "Pi-AI no longer declares this route", code: "DSMM_PROVIDER_NOT_READY" });
-    const profile = structuredClone(current);
     const cached = record.generations.get(provider);
     if (cached !== undefined) {
       try { cached.value.assertCurrent(); return cached.value; }
       catch { cached.retire.abort(); record.generations.delete(provider); }
     }
+    if (current === undefined || !this.ownsProfile(scope, provider)) throw LlmError.fromFailure({ message: "Raw requests require the effective Pi-AI dictionary profile", code: "DSMM_PROVIDER_NOT_READY" });
     const retire = new AbortController();
     const credentials = scope.get("credentials");
     const signal = AbortSignal.any([record.life.signal, retire.signal]);
     const assertCurrent = (): void => {
       signal.throwIfAborted();
-       if (this.registrations.get(provider) !== record || providerConfig(scope) !== config
+      const mounted = scope.fiber.entry?.fiber;
+      if (this.registrations.get(provider) !== record || !mounted || original(mounted.ctx.fiber) !== original(scope.fiber)
+        || providerConfig(scope) !== config
         || (credentials === undefined ? scope.get("credentials") !== undefined : scope.get("credentials") === undefined || original(scope.get("credentials")!) !== original(credentials))) {
         retire.abort(new LlmError("Provider configuration or owner changed", "INVALID_PREPARED_CALL"));
         signal.throwIfAborted();
@@ -100,7 +115,7 @@ export class LivePiAiOwner implements DsmmLlmRouteResolver {
     };
     assertCurrent();
     const owner = createDsmmPiAiProviderOwner(scope, {
-      config: { providers: { [provider]: structuredClone(profile) as NonNullable<Options["providers"]>[string] } },
+      config: { providers: { [provider]: structuredClone(current) as NonNullable<Options["providers"]>[string] } },
       settingsNamespace: scope.fiber.entry!.options.id,
       auth: { credentials: new InMemoryCredentialStore(), authContext: {
         env: async () => { throw new LlmError("Raw requests require named credentials", "MISSING_CREDENTIAL"); }, fileExists: async () => false,

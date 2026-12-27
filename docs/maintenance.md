@@ -8,7 +8,7 @@ not read a parent or sibling repository.
 
 Use Node.js 24 for CI/release and pnpm 11.9.0. The package requires Node.js
 `^24.22.3 || >=26.13.1` at runtime. Supported Host versions are listed in
-[compatibility](compatibility.md). Use DSH `0.3.0-rc.4` for the project SDK and
+[compatibility](compatibility.md). Use DSH `0.4.0-rc.1` for the project SDK and
 Desktop/Web acceptance, and the separate [TUI baseline](tui.md) for terminal
 acceptance. Change the npm name `@dsmm/dsmm`, package version, or DSH dependency
 line only within explicitly authorized release or compatibility work.

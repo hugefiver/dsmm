@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentEvents } from "@deepseek-ai/dsh-agent";
-import { LlmError, ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
+import { LlmAttemptId, LlmError, ReasoningEffortId, ToolCallId } from "@deepseek-ai/dsh-llm";
 import type { StreamChunk } from "@deepseek-ai/dsh-llm";
 import "@deepseek-ai/dsh-tools";
 import type { DshAgent, DshContext } from "../lib/dsh-types.js";
@@ -65,7 +65,7 @@ test("startup-lock owns finite RATE_LIMIT retries even when legacy recovery is d
   } } });
   try {
     let hostCalls = 0;
-    fixture.ctx.on("agent/request-error", async () => { hostCalls++; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); hostCalls++; return { kind: "retry" }; });
     fixture.adapter.beforeStream = async () => { throw rateFailure(); };
     const agent = await fixture.createAuxiliary("dsmm-reviewer");
     await runFixtureTurn(agent);
@@ -105,7 +105,7 @@ for (const strategy of ["startup-lock", "rate-limit-fallback"] as const) {
         rateLimit: { ...immediate, maxRetries: 3, switchAfterRateLimits: 1, maxSwitches: 2 } } } });
       try {
         let hostCalls = 0; let tools = 0;
-        fixture.ctx.on("agent/request-error", async () => { hostCalls++; return { kind: "retry" }; });
+        fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); hostCalls++; return { kind: "retry" }; });
         fixture.ctx.on("tools/pre-execute", async (execution, next) => { if (execution.agent?.session.header.origin === "subagent") tools++; return next(); });
         fixture.adapter.streamChunks = async function* (): AsyncIterable<StreamChunk> {
           if (output === "text") yield { type: "text-delta", index: 0, text: "accepted partial" };
@@ -283,7 +283,8 @@ test("absent correlated attempt evidence refuses the owned RATE_LIMIT branch wit
   try {
     const agent = await fixture.createAuxiliary("dsmm-reviewer"); await runFixtureTurn(agent);
     let hostCalls = 0;
-    const action = await agentEvents(fixture.ctx, agent).waterfall("agent/request-error", { turn: 1, step: 1, provider: "fixture", failure: rateFailure().failure,
+    const action = await agentEvents(fixture.ctx, agent).waterfall("agent/request-finish", { turn: 1, step: 1, attemptId: LlmAttemptId("absent"),
+      config: { provider: "fixture", model: primary.model }, reason: { kind: "error", failure: rateFailure().failure }, startTime: 1, endTime: 2,
       retryPolicy: { mode: "always", initialDelayMs: 0, maxDelayMs: 0, jitterRatio: 0 }, signal: new AbortController().signal }, async () => { hostCalls++; return { kind: "retry" }; });
     assert.equal(action, undefined); assert.equal(hostCalls, 0); assert.equal(fixture.adapter.calls.length, 1);
   } finally { await fixture.dispose(); }
@@ -330,20 +331,26 @@ test("abort while awaiting bounded Retry-After cancels pending native retry and 
   } finally { await fixture.dispose(); }
 });
 
-test("duplicate request-error delivery and mismatched native failure identity cannot consume another retry budget", async () => {
+test("duplicate request-finish delivery and mismatched native failure identity cannot consume another retry budget", async () => {
   const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary, fallbackRoutes: [backup], rateLimit: { ...immediate, maxRetries: 1 } } } });
   try {
     let duplicateRefusals = 0;
     const agent = await fixture.createAuxiliary("dsmm-reviewer");
     let replaying = false;
-    agent.ctx.on("agent/request-error", async (frame, next) => {
-      if (replaying) return next();
+    agent.ctx.on("agent/request-finish", async (frame, next) => {
+      if (replaying || frame.reason.kind !== "error") return next();
       replaying = true;
       const events = agentEvents(fixture.ctx, agent);
-      const mismatch = await events.waterfall("agent/request-error", { ...frame, provider: "wrong-provider" }, async () => assert.fail());
-      assert.equal(mismatch, undefined);
+      for (const mismatch of [
+        { config: { ...frame.config, provider: "wrong-provider" } },
+        { config: { ...frame.config, model: "wrong-model" } },
+        { attemptId: LlmAttemptId("wrong-attempt") },
+        { reason: { ...frame.reason, failure: { ...frame.reason.failure } } },
+      ]) {
+        assert.equal(await events.waterfall("agent/request-finish", { ...frame, ...mismatch }, async () => assert.fail()), undefined);
+      }
       const first = await next();
-      const duplicate = await events.waterfall("agent/request-error", frame, async () => assert.fail());
+      const duplicate = await events.waterfall("agent/request-finish", frame, async () => assert.fail());
       assert.equal(duplicate, undefined); duplicateRefusals++;
       replaying = false;
       return first;
@@ -351,6 +358,26 @@ test("duplicate request-error delivery and mismatched native failure identity ca
     fixture.adapter.beforeStream = async () => { throw rateFailure(); };
     await runFixtureTurn(agent);
     assert.equal(fixture.adapter.calls.length, 2); assert.equal(duplicateRefusals, 2);
+  } finally { await fixture.dispose(); }
+});
+
+test("native resend runs after the discarded attempt commits and before the next model call", async () => {
+  const fixture = await nativeRoutingFixture({ roleRouting: { "dsmm-reviewer": { primary } } });
+  try {
+    const agent = await fixture.createAuxiliary("dsmm-reviewer");
+    const order: string[] = [];
+    fixture.adapter.beforeStream = async () => { order.push("request"); };
+    fixture.ctx.on("agent/request-finish", async (frame, next) => {
+      if (frame.agent !== agent || frame.reason.kind !== "stop" || order.length !== 1) return next();
+      return { kind: "retry", beforeResend: async () => {
+        assert.equal(agent.session.snapshotEvents().at(-1)?.type, "assistant/attempt");
+        order.push("beforeResend");
+      } };
+    });
+    await runFixtureTurn(agent);
+    assert.deepEqual(order, ["request", "beforeResend", "request"]);
+    assert.deepEqual(headerRoutes(agent), [primary]);
+    assert.equal(agent.session.snapshotEvents().filter(event => event.type === "assistant/message").length, 1);
   } finally { await fixture.dispose(); }
 });
 
@@ -420,7 +447,7 @@ test("bounded server Retry-After delay spends the total budget and cannot be byp
     initialDelayMs: 0, maxDelayMs: 5, maxTotalDelayMs: 5, maxRetries: 10 } } } });
   try {
     let hostCalls = 0;
-    fixture.ctx.on("agent/request-error", async () => { hostCalls++; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); hostCalls++; return { kind: "retry" }; });
     fixture.adapter.beforeStream = async () => { throw new LlmError("bounded server minimum", "RATE_LIMIT", { status: 429, providerRetryAfterMs: 3 }); };
     const agent = await fixture.createAuxiliary("dsmm-reviewer"); await runFixtureTurn(agent);
     assert.equal(fixture.adapter.calls.length, 2); assert.equal(hostCalls, 0);

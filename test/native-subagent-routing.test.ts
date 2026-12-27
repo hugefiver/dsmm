@@ -430,10 +430,11 @@ test("Orchestrator gates native subagent by orchestratorEnabled, allows local co
           enabled: true,
           allowedModels: [{ provider: "fixture", model: "allowed-fast" }],
         }).await();
+        const capabilities = { agentOptions: true, depthLimit: true, agentPreset: false, outputSchema: false };
         ctx.subagents.registerProvider({
           name: "external-oneshot",
           inheritsParentContext: false,
-          capabilities: { agentOptions: true, depthLimit: true, agentPreset: false, outputSchema: false },
+          capabilities,
           async start() { throw new Error("should never start external provider"); },
         });
       },

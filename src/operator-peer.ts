@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { Context, symbols } from "@deepseek-ai/cordis";
 import type { HostConnectionHandle } from "@deepseek-ai/dsh-client-connection";
 import type { PeerScope } from "@deepseek-ai/dsh-typert-protocol";
@@ -23,7 +24,14 @@ function desktopOperator(connection: HostConnectionHandle, peer: PeerScope): boo
   if (creator.runtime?.name !== "host-authentication-desktop" || scopeOf(peer.ctx) !== peer) return false;
   const current = creator.ctx.get("connection");
   if (!current || (Reflect.get(current, symbols.original) ?? current) !== (Reflect.get(connection, symbols.original) ?? connection)) return false;
-  return true;
+  // Plugin names alone do not identify the Desktop verifier.
+  const sdk = createRequire(import.meta.resolve("@deepseek-ai/dsh-client-connection"));
+  try {
+    return creator.runtime.callback === sdk("@deepseek-ai/dsh-host-authentication-desktop").apply;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "MODULE_NOT_FOUND") return false;
+    throw error;
+  }
 }
 
 export function ownsOperatorPeer(ctx: Context, connection: HostConnectionHandle | undefined, peer: PeerScope | undefined): connection is HostConnectionHandle {

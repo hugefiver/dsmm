@@ -80,7 +80,7 @@ The native root model-selection API has a separate provider/model/effort contrac
 
 ## Native dynamic request headers
 
-On DSH `0.3.0-rc.1`, DSMM-owned standard and raw Pi-AI adapters preserve the native synchronous `llm-pi-ai/request-headers` hook. Borrowed raw adapters use the original provider registration scope; borrowed standard adapters keep their native hook without a duplicate invocation. Configuration and ownership checks use the effective configuration and the live provider registration. Configuration changes and retired registrations invalidate prepared raw calls.
+On supported DSH 0.3 and 0.4 Hosts, DSMM-owned standard and raw Pi-AI adapters preserve the native synchronous `llm-pi-ai/request-headers` hook. Borrowed raw adapters use the original provider registration scope; borrowed standard adapters keep their native hook without a duplicate invocation. A borrowed raw call requires the adapter's own dictionary entry to be the effective provider. A later provider row overriding that entry invalidates pending raw calls. Standard calls follow the native selection.
 
 Each inference dispatch receives fresh headers and native frozen request metadata (`provider`, `model`, `sessionId`, `purpose`, `baseURL`). Native attribution remains authoritative after the waterfall. A hook exception follows the native `REQUEST_HEADERS` error path before inference I/O; cancellation and adapter retirement still prevent submission. Model discovery does not acquire an inference-header hook.
 
@@ -106,7 +106,7 @@ Entries contain only currently admitted targets of the correct kind. Exact calle
 
 Child preparation and eligible configured-root preparation select the primary or first resolvable configured candidate in order without a sacrificial request. No admissible candidate produces a visible no-request refusal, not silent baseline routing. Explicit `fallbackRoutes:[]` disables inheritance of a fallback chain. Omitted role strategy/retry fields inherit `runtimePolicy`; `startup-lock` is the default.
 
-DSH 0.3.0-rc.1 fixes the provider, model and effort before each step. Both `startup-lock` and `rate-limit-fallback` permit only bounded same-route `RATE_LIMIT` retries with positive evidence that no output was accepted. Counters and locks aren't shared between roles or sessions; duplicate errors don't count twice, success resets consecutive counts, and exhausted chains don't wrap.
+Supported DSH 0.3 and 0.4 Hosts fix the provider, model and effort before each step. Both `startup-lock` and `rate-limit-fallback` permit only bounded same-route `RATE_LIMIT` retries with positive evidence that no output was accepted. Counters and locks aren't shared between roles or sessions; duplicate errors don't count twice, success resets consecutive counts, and exhausted chains don't wrap.
 
 Only provider absence established through the public registration directory, or adapter-proven `UNKNOWN_MODEL`, can advance a remaining startup candidate before accepted output/tool fragments. A generic `NO_ADAPTER` from preparation, middleware or an unready registered adapter is not absence proof. Transport, authorization, quota, payment, context and cancelled failures don't authorize model hopping. Partial text, reasoning or tool output forbids automatic retry, including same-route retry. Roots using `native` remain on their native route; eligible `configured` roots use the same bounded fallback rules as configured role routing. See [runtime recovery](runtime-recovery.md).
 

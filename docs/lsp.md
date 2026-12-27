@@ -43,6 +43,8 @@ Supported Host versions are listed in [compatibility](compatibility.md). DSH's o
 
 ### Windows Go diagnostics
 
+On DSH `0.4.0-rc.1`, the Windows bridge can pass `status` and still close the channel during diagnostics, definition, references and rename. Direct MCP diagnostics can also return no diagnostics for a type error that `gopls check` identifies. Check each operation separately. A read-only reviewer's refusal of rename and format is independent of language-server health.
+
 On DSH `0.3.0-rc.1`, the tested Windows bridge can report `ready` even when Go diagnostics are empty or symbol operations fail. A URI beginning with `file:////%3F/C:/` indicates that a Windows extended path reached the language server as part of the file URI. The same problem affects direct MCP calls without DSMM. Definition, cross-file references and rename are also affected.
 
 Run `gopls check` on a file with a known type error from the module's long-form directory path. If it reports the error but MCP does not, check the external bridge's file URI handling. An empty diagnostics result alone does not establish that the file is valid. The [Go integration test](../test/native-lsp.test.ts) checks the diagnostic and source locations independently of tool discovery and read-only enforcement.

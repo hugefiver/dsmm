@@ -4,7 +4,7 @@ DSMM 是 DeepSeek Harness（DSH）的插件。它让不同 Agent 分工处理任
 
 比如，让 Planner 拆解任务、Coding 写代码、Reviewer 检查结果，再由 Orchestrator 协调。各个角色可以用不同的模型，不必共用一套配置。
 
-安装 `@dsmm/dsmm@0.4.19` 前，请确认客户端版本。开发 SDK 和 Desktop/Web 验收使用 DSH `0.3.0-rc.4`。DSH `0.3.0-rc.5` 也支持原生插件启动及普通、DW 预设的 CLI 请求。RC1 至 RC3 仍兼容。声明的宿主范围是 `engines.dsh: >=0.3.0-rc.1`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。
+当前源码的开发 SDK 和 Desktop/Web 验收目标是 DSH `0.4.0-rc.1`，兼容 `0.3.0-rc.1` 至 `0.3.0-rc.5`。安装已发布版本前，请核对该版本声明的 `engines.dsh`。Desktop 使用自带运行时，独立命令行环境需要 Node.js `^24.22.3 || >=26.13.1`。详见[兼容性说明](docs/compatibility.md)。
 
 使用 PTC 且需要向子代理传递原生工具权限的部署，请参阅[可选 PTC 接入说明](docs/compatibility.md#ptc-delegation)。
 
@@ -75,7 +75,7 @@ dsh plugin --profile web add @dsmm/dsmm@0.4.19 --save-exact --ignore-scripts --r
 
 | 命令 | 查看内容 |
 | --- | --- |
-| `/dsmm-status brief` | 当前模式、角色、方案、所选模型和部署状态 |
+| `/dsmm-status brief` | 当前模式、角色、方案、模型、原生权限预设、常驻沙箱模式、审批策略和部署状态 |
 | `/dsmm-status roles` | 当前会话可调用的角色、类别及档位 |
 | `/dsmm-status routing` | 角色配置路由、最近实际请求、原生子代理路由开关、主动委派策略及来源、路由方案及作用域 |
 | `/dsmm-status profiles` | 当前方案和可用的具名方案 |
@@ -190,7 +190,7 @@ DSMM 包含两处相互独立的配置区域：
 - **Git 保护范围不是执行许可**：“所有写操作”和“仅高风险写操作”决定保护规则检查哪些 Git 操作；检查后是询问、禁止还是关闭保护，由对应设置决定。选择范围不代表自动执行或批准命令。
 - **子任务不继承临时授权**：子任务被拒绝的操作不会自动继承父任务已获得的单次审批。
 - **禁止审批时会直接拒绝**：如果原生会话的审批策略是 never，需要审批的操作会被拒绝，DSMM 不能替它放行。
-- **授权功能仍有限制**：目前没有按指定外部目录单独授予写权限、为子 Agent 开放审批，或跨会话记住临时授权的功能。
+- **额外目录**：DSH `0.4.0-rc.1` 可在原生工作区添加或移除目录。`workspace-write` 下，原生文件工具按当前会话的目录范围执行；移除后，下一回合不能再借此写入。Windows PowerShell 和终端不因此获得相同权限。只读角色和显式拒绝仍生效。详见[原生权限](docs/native-permissions.md#workspace-and-system-temp-modifications)。
 - **任务等待与取消**：角色调用默认等待执行完成。若需后台异步执行，须在启动前完成配置，正在前台同步等待的任务无法中途切入后台；取消任务请使用原生的中断操作。
 
 ---

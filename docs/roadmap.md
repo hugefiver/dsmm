@@ -2,7 +2,7 @@
 
 ## Version policy
 
-**Desktop/Web acceptance target and development SDK: DSH `0.3.0-rc.4`.** RC1, RC2 and RC3 remain compatible; the [declared Host range](compatibility.md) keeps `0.3.0-rc.1` as the minimum. Run the older-Host compatibility regression once per Desktop/Web target change. For other changes, use the current target for affected Desktop/Web checks.
+**Desktop/Web acceptance target and development SDK: DSH `0.4.0-rc.1`.** The [declared Host range](compatibility.md) includes the 0.4 prerelease and keeps DSH `0.3.0-rc.1` through `0.3.0-rc.5` compatible. Run the older-Host compatibility regression once per Desktop/Web target change. For other changes, use the current target for affected Desktop/Web checks.
 
 **TUI acceptance baseline: `@deepseek-harness-tui/dsh-tui` `0.21.3` with DSH `0.3.0-rc.2`.** The [upstream tracking check](testing.md#tui-and-host-tracking) selects a candidate for the latest TUI. Change the TUI baseline only after the exact pair satisfies the TUI's DSH peer ranges and passes integration testing. This promotion is separate from Desktop/Web target changes. DSMM does not update anyone's installed Host or TUI.
 
@@ -22,12 +22,15 @@ Published `0.3.0` retains its original rc.1 package, tag, assets and version-bou
 
 - **Session setup.** Keep the draft with its native blank session. Applying a Profile preserves the native model choice. The [first-request regression](../test/session-profile-runtime.test.ts) checks the selected Profile, text and image bytes on the original session.
 - **LSP.** Presets with only a scoped tool registry support LSP activation, withdrawal and reactivation. The [Windows Go checks](lsp.md#windows-go-diagnostics) distinguish a working language server from an external bridge that emits invalid file URIs. Read-only roles cannot rename or format.
-- **Windows HTTPS.** On `0.3.0-rc.1`, both native and DSMM-managed PowerShell reproduce the [Schannel failure](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel) under `workspace-write`. Node HTTPS succeeds with verification enabled. Both sandboxes reject writes to the adjacent test directory.
+- **Windows HTTPS.** On `0.4.0-rc.1`, Git HTTPS using Schannel succeeds outside the sandbox but [fails](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel) under both native and DSMM-managed `workspace-write` PowerShell. Both preserve workspace writes and deny sibling-directory writes.
 
-### Next stages
+### Stage 3 — Verified: native workspace directories for file tools
 
-3. **External directories.** Evaluate revocable session grants through `ctx.sandboxPolicy.registerWritableRoot` for file tools. Verify revocation and adjacent-path refusal. On Windows, do not treat file-tool access as a PowerShell or terminal grant.
-4. **Permission settings.** Show the effective native permission preset and approval state. Apply explicitly authorized changes when the session is idle; viewing a setting never changes policy.
+DSH `0.4.0-rc.1` manages additional writable roots from the Session environment. The [native patch test](../test/native-apply-patch.test.mjs) covers a second directory, adjacent-path refusal, revocation on the next turn, explicit deny and read-only roles. DSMM does not duplicate these grants or extend them to Windows PowerShell and terminals.
+
+### Stage 4 — Delivered: read-only permission status
+
+[`/dsmm-status brief`](settings-status.md) shows the native preset, standing sandbox mode and effective approval policy for the receiving Agent. Applying a permission change remains separate work: require explicit operator authorization, an idle session and native enforcement of the new policy.
 
 ## Current capabilities
 
@@ -51,7 +54,7 @@ On DSH 0.3.0, native multi-file patches follow the `edit` setting unless `tool-f
 
 | Capability | Current behavior | Requirement for broader support |
 | --- | --- | --- |
-| Cross-route in-step model fallback | The Host fixes the model selection per step. DSMM keeps same-route bounded retries; `rate-limit-fallback` switching degrades to a same-route retry with a one-time diagnostic. A preflight may select an available fallback route before the step begins. | A public re-selection boundary within the failing step (or per-attempt selection); see [compatibility](compatibility.md#dsh-030). |
+| Cross-route in-step model fallback | The Host fixes the model selection per step. DSMM keeps same-route bounded retries; `rate-limit-fallback` switching degrades to a same-route retry with a one-time diagnostic. A preflight may select an available fallback route before the step begins. | A public re-selection boundary within the failing step (or per-attempt selection); `beforeResend` does not supply one. See [compatibility](compatibility.md#dsh-040). |
 | Session overlay Apply | Completed or stopped roots can switch using current resident-tree activity, native maintenance and admission CAS, including on rc.3 without provider enumeration. Observed active work, queued input and pending approval/delegation prevent switching. | Switching during active work remains unsupported. Unknown external-provider activity is not a global switching gate. See [approval boundaries](deferred-native-approval-risk.md). |
 | Running-call background handoff | Deferred. Select waiting or native parent delivery before starting; existing background dispatch stays unchanged. | A supported same-activation native delivery handoff; see the deferred foreground delegation requirements below. |
 | Granular sandbox access switches | Deferred for later investigation, including system-certificate access for Windows Schannel. No new switch or backend is supplied for this capability. | A supported per-process enforcement mechanism, identified necessary resources, and isolated on/off verification; see [granular sandbox extensions](#deferred-granular-sandbox-access-switches). |
@@ -171,9 +174,9 @@ The extension must preserve the existing interception scope. Native reads that d
 - The target is configuration-derived elevation only in actual standing `workspace-write`, with no configured writes in `read-only` and no redundant approval in standing full access. Preserve native deny/never/cancellation, independent approval requirements and the finality of manual approval for the same call. This mode-boundary correction is not delivered; existing permission behavior remains unchanged.
 - Reassess when a supported public source-binding contract becomes available. Verify direct native loading, scoped policy/executor differences, aliases, loading order and asynchronous mode changes through actual approvals and executor policy before implementing. Do not infer authority from tool names, reason text or a controller's unrelated scope, patch Host packages, or upgrade DSH automatically.
 
-## Planned: external-path grants and native temporary-directory policy
+## External-path grants and native temporary-directory policy
 
-- Outside-workspace read policy and native external write/edit refusal already exist. Configurable exact-path/tree grants remain subject to enforcement shared by file tools and shell execution.
+- Native workspace directories expand the file provider's writable roots in `workspace-write`. Configurable exact-path/tree grants across tools still require enforcement shared by file tools and shell execution.
 - Temporary-directory access follows the full default allowance of the selected DSH mode and backend. DSMM does not narrow that allowance to a dedicated `temp/dsh` subtree. Preserve readonly and explicit deny rules; permission to use temporary storage does not authorize deleting unrelated temporary files.
 - Describe each backend's actual temporary-directory scope accurately. Windows child-process `TMP`/`TEMP` may point to a private session/workspace directory; native file-tool allowances and process confinement must not be presented as identical without evidence.
 - The current Host exposes `additionalWritableRoots` for native file effects, but Windows PowerShell, terminals and PTC retain workspace/private-temp access. File-tool and process enforcement are separate, and the Windows backend reports partial enforcement. Single-file and independent read/write grants remain separate capability gaps.
@@ -190,13 +193,13 @@ The extension must preserve the existing interception scope. Native reads that d
 
 ## Upstream follow-up: Windows Git Schannel
 
-- Track the sandbox/Schannel incompatibility reproduced with DSH `0.3.0-rc.1`. Details and the explicit per-command OpenSSL workaround are in [runtime limitations](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel).
+- Track the sandbox/Schannel incompatibility reproduced through DSH `0.4.0-rc.1`. Details and the explicit per-command OpenSSL workaround are in [runtime limitations](runtime-recovery.md#known-host-limitation-windows-sandbox-and-git-schannel).
 - On a candidate DSH update, verify Git HTTPS with Schannel through both native and DSMM-managed `workspace-write` execution, while retaining denial of unauthorized external writes. Do not disable certificate validation, silently change TLS backends or relax sandbox restrictions to obtain a passing result.
 
 ## Delivery priorities and Host dependencies
 
 - **Current-Host acceptance:** review uncovered settings UI states and fix concrete findings.
-- **Environment acceptance:** Linux RC5 acceptance with `gopls` covered definition, references, cross-file rename and refusal of rename/format for a read-only reviewer. Go diagnostics remain unverified on Linux. On Windows, direct `gopls` reports the expected type error, but the tested `ocmm-lsp` bridge returns no diagnostic. Recheck all four Go operations when the bridge handles Windows file URIs correctly.
+- **Environment acceptance:** Linux RC5 acceptance with `gopls` covered definition, references, cross-file rename and refusal of rename/format for a read-only reviewer. Go diagnostics remain unverified on Linux. On Windows, [direct `gopls` and the MCP bridge disagree](lsp.md#windows-go-diagnostics). Diagnostics, definition, references and cross-file rename remain open on DSH `0.4.0-rc.1`.
 - **Permission follow-up:** observe native registration/approval source-binding APIs before revisiting mode-bounded automatic authorization; preserve existing direct-native compatibility without replacement tools. Long-lived command/subcommand/path grants, model-proposed scopes and their management UI are also deferred pending simpler supported DSH contracts. Existing command configuration and command-rule memory remain distinct capabilities. Precise path enforcement remains a separate Host dependency.
 - **Await supported Host contracts:** exact external write/tree grants shared by file tools and shell; safe configuration changes during active execution; same-activation delivery transfer; non-disruptive plugin replacement; and a complete catalog-backed raw prepared-call seam. Existing catalog helpers and hot reload do not supply those stronger guarantees. Broader continuation also needs supported historical persona/composition handling.
 

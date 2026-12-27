@@ -122,6 +122,10 @@ export async function fixture(t, controls = {}) {
     host.on("agent/error", ({ error }) => errors.push(error));
     host.on("agent/request", async (_frame, next) => { const proposal = await next(); return controls.nativeConfig ?? proposal; }, { global: true });
     host.on("agent/request-error", (frame, next) => { failures.push(frame); return next(); }, { prepend: true, global: true });
+    host.on("agent/request-finish", (frame, next) => {
+      if (frame.reason.kind === "error" || frame.reason.kind === "aborted") failures.push({ ...frame, provider: frame.config.provider, failure: frame.reason.failure });
+      return next();
+    }, { prepend: true, global: true });
     host.on("llm/stream", (request, next) => { requests.push(request); return next(); }, { global: true });
     await host.plugin(bootApi.PluginPackages, { resolution });
     await startup.prepare(host);

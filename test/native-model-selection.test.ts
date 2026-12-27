@@ -111,7 +111,7 @@ for (const sameValue of [false, true]) test(`native ${sameValue ? "same-value re
     let failed!: () => void; const firstFailure = new Promise<void>((resolve) => { failed = resolve; });
     fixture.ctx.on("agent/assistant-stream", ({ frame }) => { if (frame.type === "end") failed(); });
     let hostCalls = 0;
-    fixture.ctx.on("agent/request-error", async () => { hostCalls++; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); hostCalls++; return { kind: "retry" }; });
     fixture.adapter.beforeStream = async () => { throw new LlmError("rate limit before user switch", "RATE_LIMIT", { status: 429 }); };
     const turn = runFixtureTurn(agent); await firstFailure;
     const runtime = (fixture.ctx as unknown as DshContext).get!<DsmmProfileRuntime>("dsmmProfileRuntime")!;

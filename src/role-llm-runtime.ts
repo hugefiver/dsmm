@@ -13,7 +13,7 @@ import { roleRouteLock } from "./role-routing.js";
 import { assertResidentRootCurrent } from "./resident-root.js";
 
 interface CoreLlmAdmission extends DsmmLlmAdmission {
-  prepare(proposal: DsmmLlmCallConfig): Promise<{ admission: DsmmLlmAdmission; config: DsmmLlmCallConfig; effortSource: DsmmEffortSource }>;
+  prepare(proposal: DsmmLlmCallConfig, assertProvider?: () => void): Promise<{ admission: DsmmLlmAdmission; config: DsmmLlmCallConfig; effortSource: DsmmEffortSource }>;
 }
 
 export interface DsmmCoreLlmOwner {
@@ -23,10 +23,10 @@ export interface DsmmCoreLlmOwner {
 
 /** Request preparations, route locks and invocation effort belong to the admitting Core's module instance. */
 export function bindCoreLlmAdmission(frame: DsmmLlmRequestFrame, admission: DsmmLlmAdmission): CoreLlmAdmission {
-  return Object.freeze({ ...admission, async prepare(proposal: DsmmLlmCallConfig) {
+  return Object.freeze({ ...admission, async prepare(proposal: DsmmLlmCallConfig, assertProvider?: () => void) {
     admission.assertCurrent(); frame.signal.throwIfAborted();
     const request = frame as unknown as AgentRequestFrame;
-    const routed = await prepareDsmmRequest(request, proposal, admission.assertCurrent);
+    const routed = await prepareDsmmRequest(request, proposal, () => { admission.assertCurrent(); assertProvider?.(); });
     admission.assertCurrent(); frame.signal.throwIfAborted();
     const routing = preparedRequestRouting(request);
     if (routing === undefined) throw new Error("DSMM request lost its routing capture");
@@ -68,7 +68,9 @@ export function createDsmmRoleLlmOwner(ctx: Context, providers: Pick<DsmmPiAiPro
       const original = ctx.get("dsmmProfileRuntime")!.admission(agent);
       if (original !== captured.admission) throw new Error("LLM policy does not own the exact admission");
       const policy = resolvedModelParameterPolicy(original);
-      const { admission, config, effortSource } = await captured.prepare(proposal);
+      // The routing decision outlives the stream while a retry is pending.
+      let generation: DsmmLlmGeneration | undefined;
+      const { admission, config, effortSource } = await captured.prepare(proposal, () => generation?.assertCurrent());
       admission.assertCurrent(); frame.signal.throwIfAborted();
       if (policy.mode !== "passthrough") {
         await ctx.get("llm")!.resolveCallConfig(config, frame.signal);
@@ -86,7 +88,7 @@ export function createDsmmRoleLlmOwner(ctx: Context, providers: Pick<DsmmPiAiPro
             && (error.code !== "UNSUPPORTED_REASONING_EFFORT" || effortSource === "native")) throw error;
         }
       }
-      const generation: DsmmLlmGeneration = providers.generation(config.provider);
+      generation = providers.generation(config.provider);
       admission.assertCurrent();
       return { kind: "dsmm", admission, config, generation, effortSource };
     },

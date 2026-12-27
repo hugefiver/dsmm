@@ -71,6 +71,13 @@ export async function querySessionStatus(view: typeof DSMM_STATUS_VIEWS[number],
         const { role, child } = services.policy.identity(agent);
         const level = capturedRoleInvocation(agent)?.effectiveLevel;
         const selected = agent.model?.current() ?? agent.options;
+        const ctx = agent.ctx && nativeAgentContext(agent);
+        const { session } = native;
+        const unknown = zh ? "未知" : "unknown";
+        const presets = ctx?.get("permissionPresets") as { current(session: Agent["session"]): string } | undefined;
+        const sandbox = ctx?.get("sandboxPolicy")?.resolve({ session }).mode;
+        const approval = ctx?.get("approval");
+        const policy = approval ? approval.overrideOf(session) ?? approval.config.policy ?? "ask" : unknown;
         lines = [
           `/${field(settings.modeName)}: ${onOff(controller.active(agent, settings.defaultActive))}`,
           `${zh ? "角色" : "Role"}: ${role ?? "—"}${level ? ` (${level})` : ""} · ${zh ? child ? "子代理" : "主代理" : child ? "child" : "root"}`,
@@ -79,6 +86,9 @@ export async function querySessionStatus(view: typeof DSMM_STATUS_VIEWS[number],
           `Deepwork ${zh ? "模块" : "module"}: ${onOff(settings.modules.deepwork.enabled)}`,
           `${zh ? "后台委派配置" : "Background policy"}: ${settings.subagents.forceBackground ? (zh ? "强制" : "forced") : onOff(settings.subagents.enableRunInBackground)}`,
           `${zh ? "权限控制配置" : "Permission controls (configured)"}: ${onOff(settings.permissionControl.enabled)}`,
+          `${zh ? "原生权限预设" : "Native permission preset"}: ${field(presets?.current(session) ?? unknown)}`,
+          `${zh ? "常驻沙箱模式" : "Standing sandbox mode"}: ${sandbox ?? unknown}`,
+          `${zh ? "审批策略" : "Approval policy"}: ${policy}`,
           `${zh ? "需重启" : "Restart required"}: ${onOff(!!admission.restartRequired?.length || !!admission.subagentRuntime?.restartRequired)}`
         ];
         break;

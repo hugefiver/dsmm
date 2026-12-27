@@ -1,6 +1,6 @@
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { AssistantStreamFrame } from "@deepseek-ai/dsh-agent";
-import type { AgentRequestFrame, DshLlmCallConfig, AgentRequestErrorFrame, DshAgent, DshAgentsRegistry, DshContext, DshEpochHeader, DshLlmFailure, DshLlmRuntime } from "./dsh-types.js";
+import type { AgentRequestFrame, DshLlmCallConfig, AgentRequestErrorFrame, AgentRequestFinishFrame, DshRequestFinishAction, DshAgent, DshAgentsRegistry, DshContext, DshEpochHeader, DshLlmFailure, DshLlmRuntime } from "./dsh-types.js";
 import { foldDurableRecoveryWork, isCurrentRecoveryStep } from "./recovery-policy.js";
 import { isDsmmRoleId } from "./roles.js";
 import type { DsmmRoleId } from "./roles.js";
@@ -80,7 +80,7 @@ function outputChunk(chunk: { type: string }): boolean {
 
 function positiveNoOutput(frame: Pick<AgentRequestErrorFrame, "agent" | "failure" | "turn" | "step" | "provider">, attempt: AttemptEvidence | undefined, consumed = false): attempt is AttemptEvidence {
   return attempt !== undefined && attempt.valid && !attempt.output && (!attempt.consumed || consumed)
-    && attempt.failure === frame.failure && attempt.turn === frame.turn && attempt.step === frame.step
+    && attempt.eventType === "assistant/attempt" && attempt.failure === frame.failure && attempt.turn === frame.turn && attempt.step === frame.step
     && attempt.route.provider === frame.provider;
 }
 
@@ -96,6 +96,7 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
   let active = true;
   let disposeRequest: unknown;
   let disposeRequestError: unknown;
+  let disposeRequestFinish: unknown;
   let disposeTurnStopping: unknown;
   let disposeAssistantStream: unknown;
   const live = (agent: DshAgent): boolean => {
@@ -106,12 +107,14 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
   const reset = (): void => {
     const request = disposeRequest;
     const requestError = disposeRequestError;
+    const requestFinish = disposeRequestFinish;
     const turnStopping = disposeTurnStopping;
     const assistantStream = disposeAssistantStream;
     active = false;
     for (const wait of waits) wait.abort();
     disposeRequest = undefined;
     disposeRequestError = undefined;
+    disposeRequestFinish = undefined;
     disposeTurnStopping = undefined;
     pendingByAgent = new WeakMap<DshAgent, PendingRecoveryRoute>();
     attemptsByAgent = new WeakMap<DshAgent, AttemptEvidence>();
@@ -119,6 +122,7 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
     installedContexts.delete(ctx);
     if (typeof assistantStream === "function") assistantStream();
     if (typeof turnStopping === "function") turnStopping();
+    if (typeof requestFinish === "function") requestFinish();
     if (typeof requestError === "function") requestError();
     if (typeof request === "function") request();
   };
@@ -220,21 +224,21 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
     };
     if (bindRequest) bindRequest(prepareRequest);
     else disposeRequest = ctx.on("agent/request", async (frame, next) => prepareRequest(frame, await next()), { prepend: true });
-    disposeRequestError = ctx.on("agent/request-error", async (frame, next) => {
+    const recover = async (frame: AgentRequestErrorFrame, next: () => Promise<DshRequestFinishAction>, finish?: AgentRequestFinishFrame): Promise<DshRequestFinishAction> => {
+      const unavailable = isUnavailableRouteFailure(frame.failure, true);
+      if (!isRateLimit(frame.failure) && !unavailable) return next();
       if (!active || !live(frame.agent) || frame.signal.aborted) return undefined;
       let settings;
       let role;
       try {
         attemptsByAgent.get(frame.agent)?.decision?.assertCurrent();
         settings = getSettings(frame.agent);
-        if (!settings.modules.deepwork.enabled) return await next();
-        role = resolveEffectiveDsmmRole(frame.agent, settings, controller.active(frame.agent, settings.defaultActive));
+        if (settings.modules.deepwork.enabled) role = resolveEffectiveDsmmRole(frame.agent, settings, controller.active(frame.agent, settings.defaultActive));
       } catch {
         const prior = attemptsByAgent.get(frame.agent);
-        return (isRateLimit(frame.failure) || isUnavailableRouteFailure(frame.failure, true)) && prior?.policy !== undefined ? undefined : await next();
+        return prior?.policy !== undefined ? undefined : next();
       }
-      const unavailable = isUnavailableRouteFailure(frame.failure, true);
-      if (role === undefined || (!isRateLimit(frame.failure) && !unavailable)) return await next();
+      if (role === undefined) return next();
       try {
         const policy = liveRolePolicyIdentity(frame.agent, settings, role, getSettings.admission?.(frame.agent).epoch);
         const lock = policy === undefined ? undefined : roleRouteLock(frame.agent, policy);
@@ -246,6 +250,8 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
         if (!active || frame.signal.aborted || lock === undefined || headerRoute === undefined
           || headerRoute.provider !== frame.provider || !sameModelRoute(headerRoute, lock.route) || headerRoute.reasoningEffort !== lock.route.reasoningEffort
           || attempt === undefined || attempt.policy !== policy || attempt.generation !== lock.generation
+          || finish !== undefined && (finish.attemptId !== attempt.id || finish.config.model !== attempt.header.config.model
+            || finish.config.reasoningEffort !== attempt.header.config.reasoningEffort)
           || latestNativeModelSelection(frame.agent)?.seq !== attempt.manualSelectionSeq
           || !isCurrentRecoveryStep(recoveryEvents(frame.agent), frame.turn, frame.step) || !positiveNoOutput(frame, attempt)) return undefined;
         const expectedGeneration = lock.generation;
@@ -344,6 +350,12 @@ export function registerRuntimeRecovery(ctx: DshContext, controller: DeepworkMod
         warnSafely(ctx, RECOVERY_WARNING);
         return undefined;
       }
+    };
+    disposeRequestError = ctx.on("agent/request-error", (frame, next) => recover(frame, next), { prepend: true });
+    disposeRequestFinish = ctx.on("agent/request-finish", (frame, next) => {
+      const { reason, config } = frame;
+      if (reason.kind !== "error" && reason.kind !== "aborted") return next();
+      return recover({ ...frame, provider: config.provider, failure: reason.failure }, next, frame);
     }, { prepend: true });
     disposeTurnStopping = ctx.on("agent/turn-stopping", async (frame) => {
       try {

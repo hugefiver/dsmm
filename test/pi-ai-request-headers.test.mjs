@@ -8,7 +8,7 @@ import { symbols } from "@deepseek-ai/cordis";
 
 const native = createRequire(process.env.DSMM_TEST_DSH_ENTRY);
 const version = JSON.parse(await readFile(native.resolve("@deepseek-ai/dsh-llm-pi-ai/package.json"), "utf8")).version;
-const dynamic = version.startsWith("0.2.2-") || version.startsWith("0.3.");
+const dynamic = version.startsWith("0.2.2-") || version.startsWith("0.3.") || version.startsWith("0.4.");
 
 test(`anchored ${version} request headers through owned and borrowed adapters`, { timeout: 30_000 }, async t => {
   const f = await headersFixture(t);
@@ -97,6 +97,35 @@ test(`anchored ${version} request headers through owned and borrowed adapters`, 
     assert.equal(count, dynamic ? 1 : 0); assert.equal(f.bodies.at(-1).headers["x-fixture-scoped"], dynamic ? "active" : undefined);
     await plugin.dispose(); await f.send("local", { stop: ["END"] }, { borrowed: true });
     assert.equal(count, dynamic ? 1 : 0); assert.equal(f.bodies.at(-1).headers["x-fixture-scoped"], undefined);
+  });
+
+  await t.test("a rejected registration replacement keeps the previous raw call usable", async () => {
+    const generation = f.live.generation("local"), signal = new AbortController().signal;
+    const prepared = await generation.prepareCall("local", "headers-model", signal);
+    const before = f.bodies.length;
+    assert.throws(() => f.nativeRegistration.registration.replace(["local", "local"]), { code: "DUPLICATE_ADAPTER" });
+    await drain(prepared.stream({ provider: "local", model: "headers-model", messages: f.messages, stop: ["END"], signal }));
+    assert.equal(f.bodies.length, before + 1);
+  });
+
+  await t.test("a later provider row supersedes the adapter dictionary for new and prepared raw calls", async () => {
+    const generation = f.live.generation("local"), signal = new AbortController().signal;
+    const prepared = await generation.prepareCall("local", "headers-model", signal);
+    const before = f.bodies.length;
+    const row = await f.ctx.loader.create({ name: "@deepseek-ai/dsh-llm-pi-ai/provider",
+      config: { ...f.profile, provider: "local", baseURL: `${f.baseURL}/override` } });
+    try {
+      await f.ctx.loader.await();
+      assert.equal(f.ctx.llm.listConfigurableProviders().find(entry => entry.provider === "local").settingsNs, row);
+      await assert.rejects(async () => drain(prepared.stream({ provider: "local", model: "headers-model", messages: f.messages, stop: ["END"], signal })));
+      await assert.rejects(f.send("local", { stop: ["END"] }, { borrowed: true }));
+      assert.equal(f.bodies.length, before);
+    } finally {
+      f.ctx.loader.remove(row);
+      await f.ctx.loader.await();
+    }
+    await f.send("local", { stop: ["END"] }, { borrowed: true });
+    assert.equal(f.bodies.length, before + 1);
   });
 
   await t.test("real Loader provider edits retire the captured profile without HTTP", async () => {

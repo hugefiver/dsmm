@@ -70,7 +70,7 @@ test("DSMM root RATE_LIMIT retries stay finite on the native model without silen
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     fixture.adapter.beforeStream = async () => { throw new LlmError("root native rate limit", "RATE_LIMIT", { status: 429 }); };
     let nativeFallthrough = 0;
-    fixture.ctx.on("agent/request-error", async () => { nativeFallthrough += 1; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); nativeFallthrough += 1; return { kind: "retry" }; });
     await runFixtureTurn(agent);
     assert.deepEqual(fixture.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [native, native, native]);
     assert.equal(nativeFallthrough, 0, "owned root retry exhaustion must not reach native always retry");
@@ -94,7 +94,7 @@ test("initial root UNKNOWN_MODEL never authorizes an automatic profile or global
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     fixture.adapter.beforeStream = async () => { throw new LlmError("root native model disappeared", "UNKNOWN_MODEL"); };
     let nativeFallthrough = 0;
-    fixture.ctx.on("agent/request-error", async () => { nativeFallthrough += 1; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); nativeFallthrough += 1; return { kind: "retry" }; });
     await runFixtureTurn(agent);
     assert.deepEqual(fixture.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [native]);
     assert.equal(nativeFallthrough, 0);
@@ -137,7 +137,7 @@ for (const output of ["text", "tool-fragment"] as const) test(`partial root ${ou
       throw new LlmError("partial root rate limit", "RATE_LIMIT", { status: 429 });
     };
     let nativeFallthrough = 0;
-    fixture.ctx.on("agent/request-error", async () => { nativeFallthrough += 1; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); nativeFallthrough += 1; return { kind: "retry" }; });
     await runFixtureTurn(agent);
     assert.equal(fixture.adapter.calls.length, 1); assert.equal(nativeFallthrough, 0);
     assert.equal(agent.session.snapshotEvents().some((event) => event.type === "tool/call" || event.type === "tool/result"), false);

@@ -15,6 +15,8 @@ import { AgentLoop } from "@deepseek-ai/dsh-agent-loop";
 import { LlmAdapter, LlmError, LlmRuntime, ReasoningEffortId, ToolCallId, createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
+import type { SessionHeaderMeta } from "@deepseek-ai/dsh-session";
+import type { SessionDataCreateOptions } from "@deepseek-ai/dsh-session-data";
 import { SessionStore } from "@deepseek-ai/dsh-session-store";
 import { PersistedSessionDataService } from "@deepseek-ai/dsh-session-data-persisted";
 import { SessionProjectionRegistry } from "@deepseek-ai/dsh-session-projection";
@@ -353,11 +355,13 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
       await agent.whenIdle();
     };
     const auxiliaryRuns = new Map<Agent, { finish(): Promise<void>; parent: Agent }>();
-    const create = async (meta: CreateAgentOptions["meta"] = {}, selection?: FixtureSelection, extra: Partial<CreateAgentOptions> = {}): Promise<Agent> => {
-      const handle = await agents.create({
+    const create = async (meta: SessionHeaderMeta = {}, selection?: FixtureSelection,
+      extra: Partial<CreateAgentOptions> & Pick<SessionDataCreateOptions, "seed" | "inheritedEventCount"> = {}): Promise<Agent> => {
+      const { seed, inheritedEventCount, ...startup } = extra;
+      const request = {
         sessionId: SessionId(`dsmm-routing-fixture-${++fixtureSequence}`),
         meta: { cwd: fixtureDir, ...meta }, agentOptions: selection?.current ?? { provider: "fixture", model: "native-default", reasoningEffort: ReasoningEffortId("low") },
-        ...extra,
+        ...startup,
         ...(options.nativePresets || selection ? { async setup(agentCtx: Context, agent: Agent) {
           if (options.nativePresets) await ctx.get("agentPresets")!.mount(agentCtx, meta?.agentPreset);
           if (selection) {
@@ -369,7 +373,12 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
           }
           return extra.setup?.(agentCtx, agent);
         } } : {})
-      });
+      };
+      const imported = { ...request, mode: "create" as const };
+      const handle = seed === undefined ? await agents.create(request) : await agents.createFromData(
+        await ctx.sessionData.create(request.sessionId, request.meta, { seed, inheritedEventCount, signal: request.signal }),
+        imported
+      );
       handles.push(handle);
       return handle.agent;
     };
@@ -403,6 +412,7 @@ export async function nativeRoutingFixture(config: DsmmPluginConfig = {}, option
           readAt(): never { throw new Error("No fixture job"); }
           wait(): never { throw new Error("No fixture job"); }
           kill(): never { throw new Error("No fixture job"); }
+          detach(): never { throw new Error("No fixture job"); }
           remove(): never { throw new Error("No fixture job"); }
           attachController() { return () => {}; }
         }

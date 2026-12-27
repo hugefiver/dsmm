@@ -236,7 +236,7 @@ test("first configured failure refuses retry when generation changes before reco
     const agent = await fixture.create({ agentPreset: "dsmm-orchestrator" }, selection());
     let requests = 0, fallthrough = 0;
     fixture.ctx.on("agent/request", async (_frame, next) => { requests++; return next(); });
-    fixture.ctx.on("agent/request-error", async () => { fallthrough++; return { kind: "retry" }; });
+    fixture.ctx.on("agent/request-finish", async ({ reason }, next) => { if (reason.kind !== "error") return next(); fallthrough++; return { kind: "retry" }; });
     adapter.rateLimitModels.add(primary.model);
     let invalidated = false;
     fixture.ctx.on("agent/assistant-stream", ({ agent: subject, frame }) => {

@@ -1,6 +1,6 @@
 # DSMM compatibility and upgrade boundaries
 
-DSMM 0.4.19 uses DSH `0.3.0-rc.4` for the development SDK and Desktop/Web acceptance. DSH `0.3.0-rc.5` also supports native bundle startup and CLI requests with ordinary and DW presets. RC1, RC2 and RC3 remain compatible; the declared `engines.dsh` range is `>=0.3.0-rc.1`. Node.js must satisfy `^24.22.3 || >=26.13.1`.
+The development SDK and Desktop/Web acceptance target is DSH `0.4.0-rc.1`. The same build supports DSH `0.3.0-rc.1` through `0.3.0-rc.5`. The source declares `engines.dsh: >=0.3.0-rc.1 || 0.4.0-rc.1` to include the new minor prerelease explicitly. Node.js must satisfy `^24.22.3 || >=26.13.1`.
 
 TUI has a separate baseline: `@deepseek-harness-tui/dsh-tui` `0.21.3` with DSH `0.3.0-rc.2`. See the [TUI guide](tui.md) for terminal acceptance and the [version policy](roadmap.md#version-policy) for target changes.
 
@@ -33,6 +33,14 @@ Save and future-default selection remain available under their own authority. Na
 Stores use separate CAS and atomic-write boundaries. Committed saves aren't rolled back in the response because observation/notification failed: report refresh-required or unsynchronized status. An unconfirmed native mutation requires authoritative reread before retry. Operator, connection and owner lifetime remain valid through precommit; client claims or loopback-looking URLs don't authorize writes.
 
 ## Execution and recovery
+
+### DSH 0.4.0
+
+DSMM uses `agent/request-finish` for request recovery. Native results outside DSMM's retry policy pass through with their resend callback. The Host still fixes selection per step; the callback cannot change the model. Older Hosts use `agent/request-error`.
+
+Delegation inherits the parent’s current native selection, including reasoning effort, unless an admitted route overrides it. Foreground results use the native output blocks and stop reason. Legacy structured results are preserved when supplied. The delivery destination is fixed at activation.
+
+The Host manages additional directories through the [Session environment](native-permissions.md#workspace-and-system-temp-modifications). `/dsmm-status brief` reports the receiving Agent’s native permission state without changing it. Desktop operator access requires the native authentication provider registered for the same connection.
 
 ### DSH 0.3.0
 

@@ -27,7 +27,7 @@ With the default deployment policy `rootModelPolicy: "native"`, root model and e
 
 ## Positive no-output proof and native execution
 
-Every automatic retry or switch needs correlated positive no-output evidence from native `agent/request-error` and `agent/assistant-stream`. Missing, stale, ambiguous or mismatched Agent, admission, request, turn/step or generation evidence refuses replay. Partial text, reasoning or tool-call fragments forbid automatic replay, including same-route retries. Already executed tools aren't rerun.
+Every automatic retry or switch needs positive no-output evidence from `agent/assistant-stream` correlated with `agent/request-finish` on DSH 0.4 or `agent/request-error` on DSH 0.3. The finish event must match the attempt ID, provider, model and effort. Missing, stale, ambiguous or mismatched Agent, admission, request, turn/step or generation evidence refuses replay. Partial text, reasoning or tool-call fragments forbid automatic replay, including same-route retries. Already executed tools aren't rerun.
 
 Only public registration-directory proof of provider absence or adapter-proven `UNKNOWN_MODEL` may advance startup candidates without accepted output. A generic `NO_ADAPTER` from middleware or an unready registered adapter isn't absence proof. Authorization, payment/quota, context, cancellation and ambiguous transport/server failures don't authorize hopping; error wording isn't proof.
 
@@ -71,7 +71,7 @@ On DSH `0.3.0-rc.1`, Windows `workspace-write` with the `windows-acl` backend ca
 | Write inside the test workspace | Allowed | Allowed | Allowed |
 | Write to a sibling outside the workspace | Allowed | Denied | Denied |
 
-On DSH `0.3.0-rc.4`, Git `ls-remote` with Schannel still exits 128 with `SEC_E_NO_CREDENTIALS` in both PowerShell paths. Both allow workspace writes and deny writes to a sibling directory.
+On DSH `0.4.0-rc.1`, Git `ls-remote` with Schannel and TLS verification enabled succeeds outside the sandbox and fails with `SEC_E_NO_CREDENTIALS` in both PowerShell paths. Both allow workspace writes and deny writes to a sibling directory.
 
 Both sandbox paths reported partial enforcement. The matching failures isolate the issue to the sandbox and Schannel interaction. They do not identify a missing certificate, a specific token restriction or a DSMM policy decision.
 

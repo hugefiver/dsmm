@@ -110,7 +110,8 @@ async function fixture(profile: DsmmPluginConfig = {}, initialEnabled?: boolean,
       const session = createSession(SessionId(`module-root-${++sequence}`));
       const agent: DshAgent = { id: session.id, session: session as unknown as DshAgent["session"], ctx: ctx as unknown as DshContext,
         status: "idle", runMaintenance: task => task(new AbortController().signal) };
-      await ctx.agents.register(agent as unknown as Agent);
+      ctx.effect(() => ctx.agents.enter(agent as unknown as Agent));
+      await ctx.agents.announce(agent as unknown as Agent, "startup");
       const candidate = await runtime.prepareRoot(agent, new AbortController().signal);
       runtime.publish(agent, candidate);
       return agent;

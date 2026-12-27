@@ -32,7 +32,7 @@ test("source role tools preserve selected profile strategies and correlate live 
         const live: AssistantStreamFrame[] = [];
         const remove = fixture.ctx.on("agent/assistant-stream", ({ agent, frame }: { agent: Agent; frame: AssistantStreamFrame }) => { if (agent === child) live.push(frame); }, { global: true });
         let downstream = 0;
-        const removeRetry = fixture.ctx.on("agent/request-error", async ({ agent }, next) => { if (agent !== child) return next(); downstream++; return { kind: "retry" }; });
+        const removeRetry = fixture.ctx.on("agent/request-finish", async ({ agent, reason }, next) => { if (agent !== child || reason.kind !== "error") return next(); downstream++; return { kind: "retry" }; });
         const calls = fixture.adapter.calls.length;
         fixture.adapter.streamChunks = async function* (options): AsyncIterable<StreamChunk> {
           if (options.model === primary) {

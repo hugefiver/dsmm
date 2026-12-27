@@ -430,7 +430,8 @@ test("native host-owned durable route change wins over primary and DSMM global f
     fixture.adapter.failModels.add(reviewer.model);
     const host = { provider: "fixture", model: "host-owned", reasoningEffort: ReasoningEffortId("high") };
     let retries = 0;
-    fixture.ctx.on("agent/request-error", async (frame, next) => {
+    fixture.ctx.on("agent/request-finish", async (frame, next) => {
+      if (frame.reason.kind !== "error") return next();
       await next();
       const previous = frame.agent.session.requestHeader();
       assert.ok(previous);
@@ -458,7 +459,8 @@ test("native host durable header change after admitted retry abandons pending DS
     let changed = false;
     const selection: ModelSelectionRef = { current: { provider: "fixture", model: "host-inherited", reasoningEffort: ReasoningEffortId("low") }, assembled: undefined };
     const agent = await fixture.createAuxiliary("dsmm-reviewer", selection);
-    agent.ctx.on("agent/request-error", async (frame, next) => {
+    agent.ctx.on("agent/request-finish", async (frame, next) => {
+      if (frame.reason.kind !== "error") return next();
       const decision = await next();
       assert.deepEqual(decision, { kind: "retry" }, "DSMM retry was already admitted before host durable selection");
       const previous = frame.agent.session.requestHeader();

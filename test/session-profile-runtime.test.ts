@@ -902,11 +902,11 @@ test("a foreign local preparation reaches current native admission after mainten
   let starting: Promise<SubagentActivation> | undefined, removeProvider: (() => void | Promise<void>) | undefined;
   try {
     const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" });
-    const provider: SubagentProvider = { name: "foreign-deferred", capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }, inheritsParentContext: false,
+    const provider: SubagentProvider = { name: "foreign-deferred", capabilities: { agentOptions: false, agentPreset: false, depthLimit: false }, inheritsParentContext: false,
       continuable: true };
     const create = f.agents.create.bind(f.agents);
     const preparation = mock.method(f.agents, "create", async (...args: Parameters<typeof create>) => {
-      if (args[0].meta?.parentSession === root.id) { entered.release(); await blocked.promise; }
+      if (args[0]?.meta?.parentSession === root.id) { entered.release(); await blocked.promise; }
       return create(...args);
     });
     removeProvider = f.subagents.registerProvider(provider);
@@ -943,7 +943,7 @@ test("opaque providers on an independent Agent registry do not restrict an admit
   try {
     const runtime = runtimeOf(f), root = await f.create({ agentPreset: "standard" }), native = service.ctx.get("subagents")!;
     assert.ok(identity(service.ctx.get("agents")!) !== identity(f.agents));
-    removeProvider = native.registerProvider({ name: "foreign-independent", capabilities: { agentOptions: false, agentPreset: false, outputSchema: false, depthLimit: false }, inheritsParentContext: false,
+    removeProvider = native.registerProvider({ name: "foreign-independent", capabilities: { agentOptions: false, agentPreset: false, depthLimit: false }, inheritsParentContext: false,
       async start() { starts++; throw new Error("An unrelated parent must not reach the provider"); } });
     await assert.rejects(native.startActivation({ provider: "foreign-independent", label: "Independent registry", delivery: "caller", signal: new AbortController().signal,
       parent: root, prompt: [] }), { code: "UNAUTHORIZED" });

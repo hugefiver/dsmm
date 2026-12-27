@@ -89,7 +89,7 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
         resolveApiKey: async (_provider, ref) => ref === "DSMM_W1_FICTIONAL" ? "fixture-only-not-a-secret" : undefined },
       async establish(scope, providers) {
         scope.tools.register({ name: "w1_echo", description: "Return the supplied text without external effects", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] },
-          output: { schema: { type: "string" }, render: value => [{ type: "text", text: value }] },
+          output: { schema: { type: "string" }, render: (_args, value) => [{ type: "text", text: value }] },
           async execute(args) { echoExecutions++; return args.text; } });
         return { async preflight(frame, proposal) {
           const runtime = scope.get("dsmmProfileRuntime");
@@ -184,7 +184,8 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     configured.followup(createUserMessage({ content: [{ type: "text", text: "exercise w1 tool" }], source: { kind: "user" } }));
     await configured.whenIdle();
     assert.equal(echoExecutions, 1);
-    assert.ok(bodies.slice(beforeTool).some(({ body }) => body.messages?.some(message => message.role === "tool" && message.tool_call_id === "w1-call")));
+    assert.ok(bodies.slice(beforeTool).some(({ body }) => body.messages?.some(message =>
+      message.role === "tool" && message.tool_call_id === "w1-call" && message.content === "w1 tool result")));
     assert.deepEqual(errors, []);
     assert.equal(await ctx.sessions.flush(configured.session), true);
     assert.equal((await ctx.llm.resolveModelInfo("apai", "gpt-6.1-sol")).reasoning, undefined);
@@ -257,6 +258,10 @@ test("standard cold MAIN constructs its configured official loop only after DSMM
     const requestFailures = [];
     const retries = resolveRoleRuntimePolicy(ctx.get("dsmmProfileRuntime").getSettings(resumed), "dsmm-orchestrator").rateLimit.maxRetries;
     ctx.on("agent/request-error", (frame, next) => { requestFailures.push(frame); return next(); }, { prepend: true, global: true });
+    ctx.on("agent/request-finish", (frame, next) => {
+      if (frame.reason.kind === "error" || frame.reason.kind === "aborted") requestFailures.push({ ...frame, failure: frame.reason.failure });
+      return next();
+    }, { prepend: true, global: true });
     resumed.followup(createUserMessage({ content: [{ type: "text", text: "exercise w1 rate limit" }], source: { kind: "user" } }));
     await resumed.whenIdle();
     assert.equal(bodies.length, beforeCancellation + retries + 1, JSON.stringify({ failures: requestFailures.map(frame => frame.failure), reason: resumed.session.snapshotEvents().findLast(event => event.type === "turn/end").data.reason }));

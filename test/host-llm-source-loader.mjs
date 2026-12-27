@@ -6,6 +6,7 @@ import { JsxEmit, ModuleKind, ScriptTarget, transpileModule } from "typescript";
 const native = createRequire(process.env.DSMM_TEST_DSH_ENTRY ?? import.meta.url);
 const adapter = pathToFileURL(native.resolve("@deepseek-ai/dsh-llm-pi-ai")).href;
 const source = new URL("../src/", import.meta.url).href;
+const tests = new URL("./", import.meta.url).href;
 const lib = new URL("../lib/", import.meta.url).href;
 registerHooks({
   resolve(specifier, context, next) {
@@ -24,7 +25,7 @@ registerHooks({
       }
     }
     if (process.env.DSMM_TEST_DSH_ENTRY !== undefined && specifier.startsWith("@deepseek-ai/")
-      && (context.parentURL?.startsWith(source) || context.parentURL?.includes("/dsmm/test/"))) {
+      && (context.parentURL?.startsWith(source) || context.parentURL?.startsWith(tests))) {
       return { url: pathToFileURL(native.resolve(specifier)).href, shortCircuit: true };
     }
     if (specifier.startsWith("@earendil-works/pi-ai")) return next(specifier, { ...context, parentURL: adapter });

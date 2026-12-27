@@ -393,10 +393,8 @@ test("opt-in native continuable role accepts a second message on the same child,
 test("alias capability checks also reject route options contributed by its admitted configuration", async () => {
   const f = await nativeRoutingFixture({ defaultActive: true, roleRouting: { "dsmm-reviewer": { primary: { provider: "fixture", model: "configured-review" } } } }, {
     spawn: false, nativePresets: true, managedRuntime: true, async beforeDsmm(ctx) {
-      ctx.subagents.registerProvider({ name: "spawn", inheritsParentContext: false,
-        capabilities: { depthLimit: true, agentPreset: true, agentOptions: false, outputSchema: false },
-        continuable: true
-      });
+      const capabilities = { depthLimit: true, agentPreset: true, agentOptions: false, outputSchema: false };
+      ctx.subagents.registerProvider({ name: "spawn", inheritsParentContext: false, capabilities, continuable: true });
     }
   });
   try {

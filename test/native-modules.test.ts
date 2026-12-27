@@ -62,6 +62,7 @@ test("real Loader module admission preserves busy captures, fences off work, and
       readAt(): never { throw new Error("No fixture job"); }
       wait(): never { throw new Error("No fixture job"); }
       kill(): never { throw new Error("No fixture job"); }
+      detach(): never { throw new Error("No fixture job"); }
       remove(): never { throw new Error("No fixture job"); }
       attachController() { return () => {}; }
     }

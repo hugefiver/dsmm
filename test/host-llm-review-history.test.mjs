@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { ProfileStore } from "../src/profile-store.ts";
+import { ProfileStore, sessionChoiceKey } from "../src/profile-store.ts";
 import { applyRoleProfile, fixture, startDoc } from "./host-llm-review-fixture.mjs";
 
 test("historical v1 identity restores the current selected profile without replaying retired parameters", async t => {
@@ -19,15 +18,16 @@ test("historical v1 identity restores the current selected profile without repla
     const historical = { version: 1, childSessionId: child.id, parentSessionId: f.agent.id, role: "dsmm-doc-search",
       profilePin: { id: "historical", revision: "a".repeat(64) }, invocation: { level: "normal", initialRoute: { ...primary, reasoningEffort: "retired" } },
       runtimePolicyCapture: { deepseekV4ProCalibration: "auto", deepseekV4ProDefaultReasoningEffort: "low" } };
-    const digest = value => createHash("sha256").update(value).digest("hex");
     const directory = join(store.stateDir, ".children", "v1");
-    const path = join(directory, `${digest(child.id)}.json`);
-    const historicalBytes = JSON.stringify({ version: 1, revision: digest(JSON.stringify(historical)), capture: historical });
+    const path = join(directory, `${sessionChoiceKey(child.id)}.json`);
+    const historicalBytes = JSON.stringify({ version: 1, revision: "legacy", capture: historical });
     await f.restart(async () => {
       await mkdir(directory, { recursive: true });
       await writeFile(path, historicalBytes, { flag: "wx" });
     });
-    assert.equal((await f.ctx.dsmmProfileRuntime.readChildIdentity(child.id, f.agent.id)).profileId, "historical");
+    assert.deepEqual(await f.ctx.dsmmProfileRuntime.readChildIdentity(child.id, f.agent.id), {
+      childSessionId: child.id, parentSessionId: f.agent.id, role: "dsmm-doc-search", profileId: "historical", level: "normal"
+    });
     const before = f.bodies.filter(body => body.model === primary.model).length;
     await f.ctx.subagents.sendMessage(f.agent, child.id, [{ type: "text", text: "Resume historical native behavior" }], { signal: new AbortController().signal });
     const cold = f.ctx.agents.get(child.id);

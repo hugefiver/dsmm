@@ -256,7 +256,7 @@ function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, reg
          pending.signal.throwIfAborted();
          if (result.stopReason !== "completed") throw new HarnessError(`Role activation ended: ${result.stopReason}`, "DSMM_INCOMPLETE");
          return { kind: "foreground", ...address, output: result.output as unknown as Extract<ToolExecutionResult, { isError: false }>["value"],
-           ...(result.structured === undefined ? {} : { structured: result.structured as unknown as Extract<ToolExecutionResult, { isError: false }>["value"] }), invocation: { ...pending.view() } };
+           ...("structured" in result && result.structured !== undefined ? { structured: result.structured as Extract<ToolExecutionResult, { isError: false }>["value"] } : {}), invocation: { ...pending.view() } };
        } finally {
          pending.signal.removeEventListener("abort", cancel);
          await pending.release();

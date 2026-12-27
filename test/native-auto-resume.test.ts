@@ -85,6 +85,9 @@ test("Host restart resumes an interrupted root once and leaves its child cold un
     assert.equal(resumed.session.snapshotEvents().filter(event => event.type === "assistant/message").length, 1);
     assert.deepEqual(second.adapter.calls.map(call => call.sessionId), [parent.id]);
     assert.equal(second.agents.get(child.id), undefined);
+    // Native settlement wakes the parent after the child itself becomes idle.
+    const settled = Promise.withResolvers<void>();
+    second.ctx.on("subagent/end", info => { if (info.id === child.id) settled.resolve(); }, { global: true });
     const message = "Continue the interrupted child task";
     await second.subagents.sendMessage(resumed, child.id, [{ type: "text", text: message }], { signal: t.signal });
     const continued = second.agents.get(child.id);
@@ -97,7 +100,10 @@ test("Host restart resumes an interrupted root once and leaves its child cold un
     const requests = second.adapter.calls.filter(call => call.sessionId === child.id);
     assert.equal(requests.length, 1);
     assert.ok(JSON.stringify(requests[0].messages).includes(message));
+    await settled.promise;
     await resumed.whenIdle();
+    assert.equal(sources(resumed).filter(kind => kind === "session-auto-resume").length, 1);
+    assert.equal(resumed.session.snapshotEvents().filter(event => event.type === "assistant/message").length, 2);
     await second.ctx.sessionPersistence.flush();
   } finally { await second.dispose(); }
 

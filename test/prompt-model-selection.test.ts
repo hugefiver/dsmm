@@ -132,7 +132,7 @@ test("roles compose the category family, base, planner and additive layers once 
     ["swe-2-fast", "unknown", swe2, swe2], ["auto-swe/2/high-gpt-6", "unknown", swe2, swe2],
     ["glm-5.2", "glm", glm, none], ["group/glm-5.3-1m", "glm", glm, none]
   ] as const) {
-    const expected: Record<(typeof LAYERED_ROLES)[number], string[]> = {
+    const expected: Record<(typeof LAYERED_ROLES)[number], readonly string[]> = {
       "dsmm-builder": base, "dsmm-orchestrator": base, "dsmm-planner": ["planner", ...additives],
       "dsmm-research": [`category:${family}`, ...additives]
     };

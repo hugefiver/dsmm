@@ -118,7 +118,16 @@ test("native status commands project only this root's callable targets, routing 
       assert.equal(response?.result.kind, "success", view);
       return response!.result.text!;
     };
-    assert.match(await query(root, "brief"), /dsmm-orchestrator/);
+    const checkPermissions = (text: string, preset: string, mode: string, policy: string) => {
+      const lines = text.split("\n");
+      assert.ok(lines.includes(`Native permission preset: ${preset}`));
+      assert.ok(lines.includes(`Standing sandbox mode: ${mode}`));
+      assert.ok(lines.includes(`Approval policy: ${policy}`));
+      assert.ok(!text.includes(f.profileDir));
+    };
+    const brief = await query(root, "brief");
+    assert.match(brief, /dsmm-orchestrator/);
+    checkPermissions(brief, "unknown", "unknown", "unknown");
     const roles = await query(root, "roles");
     assert.match(roles, /dsmm_category.*dsmm-quick \(normal, high\)/);
     assert.doesNotMatch(roles, /dsmm-orchestrator/);
@@ -136,6 +145,17 @@ test("native status commands project only this root's callable targets, routing 
     try {
       assert.ok((await query(root, "agents")).includes(child.id));
       assert.ok(!(await query(other, "agents")).includes(child.id));
+      f.ctx.provide("permissionPresets", { current: (session: Agent["session"]) => session === child.session ? "auto" : "custom" });
+      f.ctx.provide("sandboxPolicy", { resolve: ({ session }: { session: Agent["session"] }) => ({
+        mode: session === child.session ? "danger-full-access" : "workspace-write", workspaceRoot: f.profileDir
+      }) });
+      const config: { policy?: string } = {};
+      f.ctx.provide("approval", { config, overrideOf: (session: Agent["session"]) => session === child.session ? "never" : undefined });
+      checkPermissions(await query(root, "brief"), "custom", "workspace-write", "ask");
+      config.policy = "ask";
+      checkPermissions(await query(child, "brief"), "auto", "danger-full-access", "never");
+      config.policy = "never";
+      checkPermissions(await query(root, "brief"), "custom", "workspace-write", "never");
     } finally { await f.releaseAuxiliary(child); }
   } finally { await f.dispose(); }
 });

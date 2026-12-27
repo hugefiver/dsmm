@@ -132,6 +132,15 @@ export interface AgentRequestErrorFrame {
 
 export type DshRequestErrorAction = { kind: "retry" } | undefined;
 
+export interface AgentRequestFinishFrame extends AgentRequestFrame {
+  attemptId: string;
+  config: Readonly<DshLlmCallConfig>;
+  reason: import("@deepseek-ai/dsh-llm").FinishReason;
+  retryPolicy: unknown;
+}
+
+export type DshRequestFinishAction = { kind: "retry"; beforeResend?: () => Promise<void> } | undefined;
+
 export interface AgentTurnStoppingFrame {
   agent: DshAgent;
   turn: number;
@@ -292,6 +301,7 @@ export interface DshContext {
   effect?(callback: () => () => void): unknown;
   on?(event: "agent/request", listener: (frame: AgentRequestFrame, next: () => Promise<DshLlmCallConfig>) => Promise<DshLlmCallConfig>, options?: boolean | { prepend?: boolean; global?: boolean }): unknown;
   on?(event: "agent/request-error", listener: (frame: AgentRequestErrorFrame, next: () => Promise<DshRequestErrorAction>) => Promise<DshRequestErrorAction>, options?: boolean | { prepend?: boolean; global?: boolean }): unknown;
+  on?(event: "agent/request-finish", listener: (frame: AgentRequestFinishFrame, next: () => Promise<DshRequestFinishAction>) => Promise<DshRequestFinishAction>, options?: boolean | { prepend?: boolean; global?: boolean }): unknown;
   on?(event: "agent/turn-stopping", listener: (frame: AgentTurnStoppingFrame) => void | Promise<void>, options?: boolean | { prepend?: boolean; global?: boolean }): unknown;
   on?(event: "agent/pre-step", listener: (frame: PreStepFrame, next: () => Promise<PreStepDecision>) => Promise<PreStepDecision>, options?: unknown): unknown;
   on?(event: string, listener: DshEventListener, options?: unknown): unknown;

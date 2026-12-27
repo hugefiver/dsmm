@@ -47,8 +47,9 @@ export async function headersFixture(t) {
     constructor(scope) { super(scope); live = new LivePiAiOwner(scope, this); }
     registerAdapter(providers, adapter) {
       const handle = super.registerAdapter(providers, adapter);
-      registered = { scope: this.ctx, adapter };
-      return live.register(this.ctx, providers, adapter, handle);
+      const registration = live.register(this.ctx, providers, adapter, handle);
+      registered = { scope: this.ctx, adapter, registration };
+      return registration;
     }
   }
   await ctx.plugin(FixtureRuntime).await();

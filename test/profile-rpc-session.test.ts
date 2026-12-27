@@ -81,7 +81,8 @@ async function fixture(nativeConnection = true, globalConfig = false, baseline =
         if (maintenance || this.status === "running") throw new Error("maintenance is not available");
         maintenance = true; return task(new AbortController().signal).finally(() => { maintenance = false; });
       } };
-      await ctx.agents.register(agent as unknown as Agent);
+      ctx.effect(() => ctx.agents.enter(agent as unknown as Agent));
+      await ctx.agents.announce(agent as unknown as Agent, "startup");
       if (origin === undefined) runtime.publish(agent, await runtime.prepareRoot(agent, new AbortController().signal));
       return agent;
     };

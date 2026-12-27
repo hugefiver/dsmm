@@ -1,7 +1,8 @@
 import type { Context } from "@deepseek-ai/cordis";
-import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { Agent, RequestFinishAction, RequestFinishPayload } from "@deepseek-ai/dsh-agent";
 import type {
   AgentRequestErrorFrame,
+  AgentRequestFinishFrame,
   AgentTurnStoppingFrame,
   DshAgent,
   DshContext,
@@ -9,6 +10,7 @@ import type {
   DshGoalChangeEventData,
   DshLlmFailure,
   DshRequestErrorAction,
+  DshRequestFinishAction,
   DshRequestHeaderEventData,
   DshSession,
   DshSessionEvent,
@@ -18,6 +20,10 @@ import type {
 
 const nativeAgentCompatible: Agent extends DshAgent ? true : false = true;
 const nativeContextCompatible: Context extends DshContext ? true : false = true;
+const nativeFinishCompatible: RequestFinishPayload extends AgentRequestFinishFrame ? true : false = true;
+const nativeResendCompatible: DshRequestFinishAction extends RequestFinishAction ? true : false = true;
+void nativeFinishCompatible;
+void nativeResendCompatible;
 void nativeAgentCompatible;
 void nativeContextCompatible;
 

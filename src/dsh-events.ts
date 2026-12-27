@@ -1,4 +1,4 @@
-// Native rc.2 session-event augmentation; keep the emitted module for consumers.
+// Keep the emitted augmentation module for consumers.
 import type { DsmmRoleId } from "./roles.js";
 import type {} from "@deepseek-ai/dsh-session/types";
 
@@ -15,7 +15,7 @@ declare module "@deepseek-ai/dsh-session/types" {
   }
 }
 
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     "dsmm/subagent-routing-update": {
       readonly kind: "dsmm/subagent-routing-update";

@@ -237,7 +237,8 @@ async function fixture(deferUi = false, fixtureRpc?: FixtureRpc, nativeHost?: Co
 
 function namespaceChild(f: Awaited<ReturnType<typeof fixture>>, namespace: "dsmmProfiles" | "dsmmConfig" = "dsmmProfiles") {
   const fibers = [...f.client.registry.values()].flatMap((runtime) => [...runtime.fibers]);
-  const children = fibers.filter((fiber) => fiber.parent.fiber.uid === f.entry.uid && Object.hasOwn(fiber.inject, `remote.${namespace}`));
+  const children = fibers.filter((fiber) => fiber.parent.fiber.uid === f.entry.uid
+    && (Object.hasOwn(fiber.inject, `remote:${namespace}`) || Object.hasOwn(fiber.inject, `remote.${namespace}`)));
   assert.equal(children.length, 1, "the production entry must own exactly one native namespace injection");
   return children[0];
 }
@@ -452,7 +453,7 @@ test("native namespace withdrawal disposes its UI and remote re-arrival installs
     let notifications = 0;
     old.hooks.profiles.subscribe(() => notifications++);
     const namespace = [...f.client.registry.values()].flatMap((runtime) => [...runtime.fibers])
-      .find((fiber) => fiber.runtime?.name === "remote.dsmmProfiles");
+      .find((fiber) => fiber.runtime?.name === "remote:dsmmProfiles" || fiber.runtime?.name === "remote.dsmmProfiles");
     assert.ok(namespace);
     await namespace.dispose();
     await child.await();
@@ -516,7 +517,8 @@ test("dsmmConfig withdrawal isolates its native surface and remote return does n
     await Promise.all(Object.values(fibers).map(fiber => fiber.await()));
     const styles = surfaceStyles(f.styles), core = coreFace(f), profiles = profilesFace(f);
     await settled(profiles);
-    const provider = [...f.client.registry.values()].flatMap(runtime => [...runtime.fibers]).find(fiber => fiber.runtime?.name === "remote.dsmmConfig");
+    const provider = [...f.client.registry.values()].flatMap(runtime => [...runtime.fibers])
+      .find(fiber => fiber.runtime?.name === "remote:dsmmConfig" || fiber.runtime?.name === "remote.dsmmConfig");
     assert.ok(provider);
     await provider.dispose();
     await Promise.all(Object.values(fibers).map(fiber => fiber.await()));

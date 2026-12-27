@@ -1,6 +1,6 @@
 # 在 dsh-TUI 中使用 DSMM
 
-终端验收使用 `@deepseek-harness-tui/dsh-tui` `0.21.3` 搭配 DSH `0.3.0-rc.2`，与 Desktop/Web 的 DSH `0.3.0-rc.4` 验收目标分开。新组合必须满足 TUI 声明的所有 DSH peer 版本范围并通过联测，才能替换终端基准。见[版本政策](roadmap.md#version-policy)。
+终端验收使用 `@deepseek-harness-tui/dsh-tui` `0.21.3` 搭配 DSH `0.3.0-rc.2`，与 Desktop/Web 的 DSH `0.4.0-rc.1` 验收目标分开。新组合必须满足 TUI 声明的所有 DSH peer 版本范围并通过联测，才能替换终端基准。见[版本政策](roadmap.md#version-policy)。
 
 ## 加载位置
 

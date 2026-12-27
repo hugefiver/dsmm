@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type {
   AgentRequestErrorFrame,
+  AgentRequestFinishFrame,
   AgentRequestFrame,
   AgentTurnStoppingFrame,
   DshAgent,
@@ -11,6 +12,7 @@ import type {
   DshLlmCallConfig as NativeCallConfig,
   DshLlmFailure,
   DshRequestErrorAction,
+  DshRequestFinishAction,
   DshSessionEvent
 } from "../lib/dsh-types.js";
 import { registerRuntimeRecovery } from "../lib/runtime-recovery.js";
@@ -50,6 +52,7 @@ interface RecoveryHarness {
   readonly registrations: Registration[];
   createAgent(events?: DshSessionEvent[], header?: DshEpochHeader): MutableAgent;
   error(frame: AgentRequestErrorFrame, next?: () => Promise<DshRequestErrorAction>): Promise<DshRequestErrorAction>;
+  finish(frame: AgentRequestFinishFrame, next: () => Promise<DshRequestFinishAction>): Promise<DshRequestFinishAction>;
   request(frame: AgentRequestFrame, downstream: DshLlmCallConfig): Promise<DshLlmCallConfig>;
   turn(frame: AgentTurnStoppingFrame): Promise<void>;
   dispose(): void;
@@ -249,6 +252,10 @@ function runtimeRecoveryHarness(getSettings: () => DsmmSettings, onWarning?: (me
         : listeners[index](frame, () => invoke(index + 1));
       return invoke(0);
     },
+    async finish(frame, next) {
+      const [listener] = ordered("agent/request-finish");
+      return listener.listener(frame, next) as Promise<DshRequestFinishAction>;
+    },
     async request(frame, downstream) {
       const listeners = ordered("agent/request").map((registration) => registration.listener as RequestListener);
       const invoke = async (index: number): Promise<DshLlmCallConfig> => index >= listeners.length
@@ -302,6 +309,25 @@ test("downstream request-error rejection propagates unchanged without a warning 
   assert.deepEqual(harness.warnings, []);
   const downstream = config();
   assert.equal(await harness.request(requestFrame(agent.agent), downstream), downstream);
+});
+
+test("native finishes preserve resend callbacks and propagate downstream failures exactly once", async () => {
+  const settings = recoverySettings();
+  const harness = runtimeRecoveryHarness(() => settings);
+  const { agent } = harness.createAgent();
+  const sentinel = new Error("host failure");
+  const retry = { kind: "retry", beforeResend: async () => { throw sentinel; } } as const;
+  for (const reason of [{ kind: "stop" },
+    { kind: "error", failure: { code: "CONTEXT_WINDOW_EXCEEDED", message: "overflow" } },
+    { kind: "aborted", failure: { code: "ABORTED", message: "cancelled" } },
+    { kind: "error", failure: { code: "RATE_LIMIT", message: "limited" } }] as const) {
+    if (reason.kind === "error" && reason.failure.code === "RATE_LIMIT") settings.modules = { ...settings.modules, deepwork: { ...settings.modules.deepwork, enabled: false } };
+    const frame = { ...requestFrame(agent), config: config(), reason, attemptId: "a", retryPolicy: undefined };
+    let calls = 0;
+    assert.equal(await harness.finish(frame, async () => { calls++; return retry; }), retry);
+    await assert.rejects(harness.finish(frame, async () => { calls++; throw sentinel; }), error => error === sentinel);
+    assert.equal(calls, 2);
+  }
 });
 
 test("disabled, aborted, out-of-scope, nonretryable, missing-header, and provider mismatch failures preserve host decline", async () => {
@@ -644,7 +670,7 @@ test("a rejected steer consumes its attempt and logs only a sanitized turn warni
   }
 });
 
-test("registration is idempotent, cleanup disposes all four listeners, and replacement resets pending and continuation state", async () => {
+test("registration is idempotent, cleanup disposes all listeners, and replacement resets pending and continuation state", async () => {
   const harness = runtimeRecoveryHarness(() => recoverySettings());
   const settings = continuationSettings({ maxContinuations: 1 });
   harness.dispose();
@@ -654,6 +680,7 @@ test("registration is idempotent, cleanup disposes all four listeners, and repla
     ["agent/assistant-stream", { prepend: true }],
     ["agent/request", { prepend: true }],
     ["agent/request-error", { prepend: true }],
+    ["agent/request-finish", { prepend: true }],
     ["agent/turn-stopping", undefined]
   ]);
 
@@ -668,9 +695,9 @@ test("registration is idempotent, cleanup disposes all four listeners, and repla
 
   harness.dispose();
   assert.equal(harness.registrations.some((registration) => registration.active), false);
-  assert.deepEqual(harness.registrations.map((registration) => registration.disposeCount), [1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.ok(harness.registrations.every(registration => registration.disposeCount === 1));
   registerRuntimeRecovery(harness.context, new DeepworkModeController({}), () => settings);
-  assert.equal(harness.registrations.filter((registration) => registration.active).length, 4);
+  assert.equal(harness.registrations.filter((registration) => registration.active).length, 5);
   const base = config();
   assert.equal(await harness.request(requestFrame(agent.agent), base), base);
   await harness.turn(turnStoppingFrame(agent.agent));
@@ -680,7 +707,7 @@ test("registration is idempotent, cleanup disposes all four listeners, and repla
 });
 
 test("every listener and effect registration failure rolls back prior listeners and permits replacement", () => {
-  for (const failureBoundary of ["agent/assistant-stream", "agent/request", "agent/request-error", "agent/turn-stopping", "effect"] as const) {
+  for (const failureBoundary of ["agent/assistant-stream", "agent/request", "agent/request-error", "agent/request-finish", "agent/turn-stopping", "effect"] as const) {
     const registrations: Registration[] = [];
     const sentinel = new Error(`${failureBoundary} failed`);
     let fail = true;
@@ -708,6 +735,7 @@ test("every listener and effect registration failure rolls back prior listeners 
       ["agent/assistant-stream", { prepend: true }],
       ["agent/request", { prepend: true }],
       ["agent/request-error", { prepend: true }],
+      ["agent/request-finish", { prepend: true }],
       ["agent/turn-stopping", undefined]
     ], failureBoundary);
   }
