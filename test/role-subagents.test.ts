@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ToolCallId } from "@deepseek-ai/dsh-llm";
+import { renderPrompt } from "@deepseek-ai/dsh-system-prompt";
 import { executeFixtureTool, nativeRoutingFixture } from "./native-routing-fixture.ts";
 import type { DsmmProfileRuntime } from "../lib/profile-runtime.js";
 import type { DshAgent } from "../lib/dsh-types.js";
 
 test("headless dispatcher catalog is ready before assembly and retains role tools across idle Deepwork mode changes", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: true }, { headless: true });
+  const f = await nativeRoutingFixture({ defaultActive: true, roles: { "dsmm-cleanup-auditor": true } }, { headless: true });
   try {
     const agent = await f.create({ agentPreset: "dsmm-orchestrator" });
     const admittedAgent = agent as unknown as DshAgent;
@@ -17,11 +18,13 @@ test("headless dispatcher catalog is ready before assembly and retains role tool
     const runtime = f.ctx.get("dsmmProfileRuntime") as DsmmProfileRuntime;
     const before = await runtime.getSession(admittedAgent);
     await runtime.selectMode({ sessionId: agent.id, active: false, expectedAdmissionEpoch: before.admissionEpoch, expectedModeRevision: before.deepwork!.revision }, admittedAgent);
-    await f.ctx.systemPrompt.assemble({ scope: agent });
+    const hasAuditWorkflow = async () => renderPrompt(await f.ctx.systemPrompt.assemble({ scope: agent })).includes("<dsmm-cleanup-audit>");
+    assert.equal(await hasAuditWorkflow(), false);
+    assert.ok(tools.get("dsmm_cleanup_auditor", agent));
     assert.ok(tools.get("dsmm_reviewer", agent));
     const off = await runtime.getSession(admittedAgent);
     await runtime.selectMode({ sessionId: agent.id, active: true, expectedAdmissionEpoch: off.admissionEpoch, expectedModeRevision: off.deepwork!.revision }, admittedAgent);
-    await f.ctx.systemPrompt.assemble({ scope: agent });
+    assert.equal(await hasAuditWorkflow(), true);
     assert.ok(tools.get("dsmm_reviewer", agent));
   } finally { await f.dispose(); }
 });

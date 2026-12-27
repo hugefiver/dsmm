@@ -155,11 +155,13 @@ test("native preset child inventory is profile-invariant, selectable-only and re
         assert.ok(tools.get("dsmm_reviewer", root));
         assert.equal(tools.get("dsmm_builder", root), undefined);
         assert.equal(tools.get("dsmm_oracle", root), undefined);
+        assert.equal(tools.get("dsmm_cleanup_auditor", root), undefined);
       } else {
         const schema = schemas.find(row => row.name === "dsmm_role")!;
         const targets = (schema.parameters as { properties: { role: { enum: string[] } } }).properties.role.enum;
         assert.ok(targets.includes("dsmm-reviewer"));
         assert.equal(targets.includes("dsmm-builder") || targets.includes("dsmm-oracle"), false);
+        assert.equal(targets.includes("dsmm-cleanup-auditor"), false);
       }
       const name = toolTopology === "per-role" ? "dsmm_reviewer" : "dsmm_role";
       const result = await executeFixtureTool(tools, { agent: root, name, arguments: { description: "Registry route admission", prompt: "Return useful local output",
@@ -167,7 +169,7 @@ test("native preset child inventory is profile-invariant, selectable-only and re
       assert.equal(result.isError, false);
       assert.deepEqual(f.adapter.calls.map(({ provider, model, reasoningEffort }) => ({ provider, model, reasoningEffort })), [primary]);
       assert.deepEqual(headerRoutes(root), [], "child route admission does not modify the native root route");
-      for (const role of ["dsmm-builder", "dsmm-oracle"]) {
+      for (const role of ["dsmm-builder", "dsmm-oracle", "dsmm-cleanup-auditor"]) {
         await assert.rejects(f.subagents.startActivation({ provider: `dsmm-role-${role.slice(5)}`, label: "Disabled role", delivery: "caller", signal: new AbortController().signal,
           parent: root, prompt: [] }));
         const denied = await executeFixtureTool(tools, { agent: root, name: toolTopology === "per-role" ? role.replace(/-/gu, "_") : "dsmm_role",

@@ -299,6 +299,7 @@ export function registerHeadlessRoleTools(ctx: Context, controller: DeepworkMode
         const browserPrompt = typeof ctx.get("typertGateway")?.invoke === "function" && endpoint?.service === "subagents"
           && (endpoint.implementation ?? endpoint.method) === "prompt" && typeof runtime?.prompt === "function";
         const delegationGuidance = buildDsmmDelegationGuidance(settings, { scope: identity.child ? "child" : "root", tools: visible,
+          deepworkActive: controller.active(agent, settings.defaultActive),
           delegation: tools === undefined ? [] : admittedCallableRoleInventory(agent, settings, policy, tools),
           // Pin prompt-facing invocation metadata to the captured initial observation so later turns do not flip routeKind or effort and invalidate prompt cache.
           ...(captured === undefined ? {} : { invocation: { view: invocationView(captured, DSMM_ROLES.find(role => role.id === captured.target)!.name, "continuable", { childId: agent.id }), routeKind: "initial" } }),

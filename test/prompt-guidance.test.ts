@@ -46,24 +46,26 @@ for (const topology of ["per-role", "parameterized"] as const) test(`native prom
   const ctx = new Context();
   try {
     await installPrompt(ctx, true);
-    const settings = freezeSettings(resolveConfig({ subagents: { toolTopology: topology, allowRouteOverride: true }, roleRouting: {
+    const settings = freezeSettings(resolveConfig({ roles: { "dsmm-cleanup-auditor": true }, subagents: { toolTopology: topology, allowRouteOverride: true }, roleRouting: {
       "dsmm-reviewer": { levels: { low: { reasoningEffort: "low" }, max: { provider: "fixture", model: "review-max" } } },
       "dsmm-coding": { levels: { high: { provider: "fixture", model: "coding-high" } } }
     } }));
-    const inventory = callableRoleInventory(settings, ["dsmm-reviewer", "dsmm-planner", "dsmm-coding"]);
+    const inventory = callableRoleInventory(settings, ["dsmm-reviewer", "dsmm-planner", "dsmm-coding", "dsmm-cleanup-auditor"]);
     for (const entry of inventory) {
       // A missing native planner definition must not be reconstructed from catalog rows.
-      if (entry.name === "dsmm_planner") continue;
+      if (entry.name === "dsmm_planner" || entry.name === "dsmm_cleanup_auditor") continue;
       ctx.tools.register(defineTool({ name: entry.name, description: "Native schema fixture", parameters: {
         description: { type: "string", required: true }, prompt: { type: "string", required: true },
-        ...(entry.targetParameter === undefined ? {} : { [entry.targetParameter]: { type: "string" as const, enum: entry.targets.filter(id => id !== "dsmm-planner"), required: true as const } }),
+        ...(entry.targetParameter === undefined ? {} : { [entry.targetParameter]: { type: "string" as const, enum: entry.targets.filter(id => id !== "dsmm-planner" && id !== "dsmm-cleanup-auditor"), required: true as const } }),
         level: { type: "string", enum: ["normal", "low", "high", "max"] }, route: { type: "json" }, run_in_background: { type: "boolean" }
       }, output: { schema: { type: "json" }, render() { return []; } }, async execute() { return null; } }));
     }
-    const observation: DsmmPromptObservation = { scope: "root", delegation: inventory, tools: ctx.tools.getAll(),
+    const observation: DsmmPromptObservation = { scope: "root", deepworkActive: true, delegation: inventory, tools: ctx.tools.getAll(),
       roleAvailability: [available("dsmm-reviewer", true), available("dsmm-planner", true), available("dsmm-coding", false)] };
     ctx.systemPrompt.section({ name: "fixture:guidance", order: 49, interpolate: false, text: () => buildDsmmAgentGuidance(settings, observation) });
-    const projected = block(renderPrompt(await ctx.systemPrompt.assemble()), "dsmm-admitted-delegation") as Inventory;
+    const assembled = renderPrompt(await ctx.systemPrompt.assemble());
+    assert.equal(assembled.includes("<dsmm-cleanup-audit>"), false);
+    const projected = block(assembled, "dsmm-admitted-delegation") as Inventory;
     assert.equal(projected.topology, topology);
     assert.equal(projected.delegation.length, 1);
     assert.equal(projected.delegation[0].tool, topology === "per-role" ? "dsmm_reviewer" : "dsmm_role");

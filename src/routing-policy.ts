@@ -108,7 +108,9 @@ export function resolveRoleRuntimePolicy(settings: DsmmSettings, role?: DsmmRole
   if (existing !== undefined) return existing;
   const configured = role === undefined ? undefined : settings.roleRouting[role];
   const defaults = settings.runtimePolicy;
-  const primary = configured?.primary === undefined ? undefined : Object.freeze({ ...configured.primary });
+  const primaryRoute = configured?.primary ?? (role === "dsmm-cleanup-auditor" && settings.roles[role] && settings.roles["dsmm-oracle"]
+    ? settings.roleRouting["dsmm-oracle"]?.primary : undefined);
+  const primary = primaryRoute === undefined ? undefined : Object.freeze({ ...primaryRoute });
   const seen = new Set<string>(primary === undefined ? [] : [canonicalModelRouteJson(primary)]);
   const fallbacks: Readonly<DsmmModelRoute>[] = [];
   for (const route of configured?.fallbackRoutes ?? settings.runtimeRecovery.fallbackRoutes) {

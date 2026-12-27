@@ -125,14 +125,15 @@ test("mock LLM drives root → deep → coding → read and returns the child's 
 });
 
 test("native identity fences research, bounded builder and local coordinators across catalog, direct aliases, generic spawn and same-layer registration", async () => {
-  const f = await nativeRoutingFixture({ defaultActive: true, subagents: { maxDepth: 3 } });
+  const f = await nativeRoutingFixture({ defaultActive: true, roles: { "dsmm-cleanup-auditor": true }, subagents: { maxDepth: 3 } });
   try {
     const readable = join(f.profileDir, "readable.txt"); writeFileSync(readable, "readonly proof");
     const parent = await f.create({ agentPreset: "dsmm-orchestrator" });
     for (const [role, allowed, forbidden] of [
       ["research", [], ["code-search", "quick"]],
       ["deep", ["coding", "code-search"], ["planner", "reviewer", "normal-task", "complex"]],
-      ["builder", ["quick", "code-search"], ["planner", "coding", "builder"]],
+      ["builder", ["quick", "code-search"], ["planner", "coding", "builder", "cleanup-auditor"]],
+      ["cleanup-auditor", [], ["code-search", "quick", "reviewer"]],
       ["plan-critic", ["code-search", "doc-search", "media-reader"], ["research", "quick", "planner"]],
       ["reviewer", [], ["code-search", "doc-search", "media-reader", "research", "quick", "planner"]]
     ] as const) {
@@ -173,8 +174,8 @@ test("native identity fences research, bounded builder and local coordinators ac
           (error: unknown) => error instanceof Error && "code" in error && error.code === "UNAUTHORIZED");
         assert.deepEqual(f.agents.list(), liveAgents, "an unowned generic origin cannot publish a child from persona text");
         assert.equal(f.adapter.calls.length, requests, "rejected native identity cannot enter the LLM body");
-        if (role === "reviewer") {
-          assert.equal((await executeFixtureTool(tools, { name: "read", callId: ToolCallId("admitted-reviewer-read"), arguments: { file_path: readable }, agent: child, signal: new AbortController().signal })).isError, false);
+        if (role === "reviewer" || role === "cleanup-auditor") {
+          assert.equal((await executeFixtureTool(tools, { name: "read", callId: ToolCallId(`admitted-${role}-read`), arguments: { file_path: readable }, agent: child, signal: new AbortController().signal })).isError, false);
           for (const name of ["read", "write", "pwsh", "mcp__dsmm_lsp__rename"]) {
             let writes = 0;
             const remove = tools.register({ name, description: "mutation sentinel", parameters: {}, output: { schema: { type: "string" }, render: () => [] }, async execute() { writes++; return "written"; } });

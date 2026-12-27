@@ -1,0 +1,3 @@
+id: dsmm-cleanup-auditor
+name: 'DW Cleanup Auditor'
+description: 'Read-only audit of overdesign, redundant safeguards, temporary artifacts and stale status. Only for complex new features before delivery or explicit cleanup audits.'

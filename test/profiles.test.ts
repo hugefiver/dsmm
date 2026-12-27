@@ -249,6 +249,14 @@ test("levels use a strict effort/complete-route union; normal is not a configura
   assert.deepEqual(merged.roleRouting["dsmm-reviewer"]?.levels?.high, { reasoningEffort: "low" });
 });
 
+test("named profiles can narrow cleanup audit availability but cannot activate it above deployment", () => {
+  const role = "dsmm-cleanup-auditor";
+  const enabled = parseProfileDocument(content({ roles: { [role]: true } })).settings;
+  assert.throws(() => resolveProfileSettings({}, enabled), { reason: "deployment-ceiling", field: `settings.roles.${role}` });
+  assert.equal(resolveProfileSettings(enabled, {}).roles[role], true);
+  assert.equal(resolveProfileSettings(enabled, { roles: { [role]: false } }).roles[role], false);
+});
+
 test("locale allowlist has no default, alias or implicit normalization; override permission is deployment-only", () => {
   assert.equal(Object.hasOwn(resolveConfig(), "locale"), false);
   for (const locale of DSMM_LOCALES) assert.equal(resolveProfileSettings({ locale: "en" }, { locale }).locale, locale);

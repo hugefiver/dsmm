@@ -10,6 +10,8 @@ import type { SubagentProvider } from "@deepseek-ai/dsh-subagent";
 import * as Spawn from "@deepseek-ai/dsh-subagent-spawn-in-process";
 import { createDsmmStatusSnapshot, resolveConfig, resolveEffectiveDsmmRole } from "../lib/index.js";
 import type { DsmmPluginConfig } from "../lib/index.js";
+import { resolveProfileSettings } from "../lib/profiles.js";
+import { resolveRoleRuntimePolicy } from "../lib/settings.js";
 import type { DshAgent } from "../lib/dsh-types.js";
 import { executeFixtureTool, headerRoutes, nativeRoutingFixture as createNativeRoutingFixture, runFixtureTurn } from "./native-routing-fixture.ts";
 
@@ -112,6 +114,44 @@ test("native final request headers honor fixed role primary after host installMo
       assert.equal(fixture.adapter.calls.length, 1);
       assert.equal(fixture.adapter.calls[0].reasoningEffort, "max");
     } finally { await fixture.dispose(); }
+});
+
+test("cleanup auditor borrows only the active profile's Oracle primary without rewriting role settings", () => {
+  const role = "dsmm-cleanup-auditor";
+  const baseline: DsmmPluginConfig = { roles: { [role]: true }, roleRouting: {
+    "dsmm-oracle": { primary: oracle, strategy: "rate-limit-fallback", rateLimit: { maxRetries: 8 },
+      levels: { high: reviewer }, fallbackRoutes: [backup] }
+  } };
+  const overlay = { roleRouting: { "dsmm-oracle": { primary: reviewer } } };
+  const settings = resolveProfileSettings(baseline, overlay);
+  const policy = resolveRoleRuntimePolicy(settings, role);
+  assert.deepEqual(policy.primary, reviewer);
+  assert.equal(policy.strategy, settings.runtimePolicy.strategy);
+  assert.deepEqual(policy.rateLimit, settings.runtimePolicy.rateLimit);
+  assert.deepEqual(policy.fallbackRoutes, []);
+  assert.equal(settings.roleRouting[role], undefined);
+  assert.deepEqual(overlay.roleRouting, { "dsmm-oracle": { primary: reviewer } });
+  for (const disabled of [role, "dsmm-oracle"]) {
+    const narrowed = resolveProfileSettings(baseline, { roles: { [disabled]: false } });
+    assert.equal(resolveRoleRuntimePolicy(narrowed, role).primary, undefined);
+  }
+});
+
+test("native cleanup auditor requests prefer their own primary, then Oracle, then the parent", async () => {
+  const role = "dsmm-cleanup-auditor";
+  const inherited = { provider: "fixture", model: "host-inherited", reasoningEffort: ReasoningEffortId("high") };
+  for (const { roleRouting, expected } of [
+    { roleRouting: { [role]: { primary: reviewer }, "dsmm-oracle": { primary: oracle } }, expected: reviewer },
+    { roleRouting: { "dsmm-oracle": { primary: oracle } }, expected: oracle },
+    { roleRouting: {}, expected: inherited }
+  ]) {
+    const fixture = await nativeRoutingFixture({ roles: { [role]: true }, roleRouting });
+    try {
+      const child = await fixture.createAuxiliary(role, { current: inherited, assembled: undefined });
+      await runFixtureTurn(child);
+      assert.deepEqual(headerRoutes(child), [expected]);
+    } finally { await fixture.dispose(); }
+  }
 });
 
 test("native local failure fixture persists exact role fallback despite sticky host selection and later turns", async () => {

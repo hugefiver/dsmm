@@ -1,6 +1,7 @@
 import { findNodeAtLocation, parseTree } from "jsonc-parser";
 import type { Node, ParseError } from "jsonc-parser";
 import { DSMM_RATE_LIMIT_BOUNDS } from "./routing-policy.js";
+import { isDsmmRoleId } from "./role-ids.js";
 
 export const PROFILE_DIAGNOSTIC_REASONS = {
   "invalid-jsonc": "Use one valid document with supported JSON syntax.",
@@ -27,7 +28,6 @@ export interface ProfileDiagnostic {
 export const DEPRECATED_DSMM_FIELDS = ["deepseekV4ProMaxReasoningPresets", "deepseekFlashMaxReasoningPresets", "deepseekV4ProCalibration", "deepseekV4ProDefaultReasoningEffort", "deepseekFlashCalibration", "deepseekFlashDefaultReasoningEffort"] as const;
 type FieldShape = { [key: string]: FieldShape } | readonly [FieldShape] | "roles" | "role-routing" | "skills" | "subagent-routing-categories" | null;
 // Closed wire grammar: dynamic role/skill names are declared identifiers, not arbitrary object keys.
-const roleId = /^dsmm-(?:orchestrator|planner|plan-critic|builder|reviewer|oracle|oracle-2nd|creative|code-search|doc-search|clarifier|media-reader|frontend|hard-reasoning|research|quick|coding|normal-task|complex|deep|documenting|cross-cutting)$/u;
 const skillId = /^(?:brainstorming|writing-plans|requesting-code-review|receiving-code-review|subagent-driven-development|dispatching-parallel-agents|avoid-ai-slop|remove-ai-slops|debugging|frontend|git-master|ast-grep|coding-agent-sessions|init-deep|using-git-worktrees|report-fidelity)$/u;
 const routingCategoryId = /^[a-z0-9][a-z0-9_-]{0,31}$/u;
 const route: FieldShape = { provider: null, model: null, reasoningEffort: null };
@@ -53,9 +53,9 @@ const documentFields: FieldShape = { version: null, id: null, label: null, notes
 const rootFields: FieldShape = { ...configFields, ...documentFields as Record<string, FieldShape>, document: documentFields, content: null, expectedRevision: null, expectedSelectionRevision: null, expectedAdmissionEpoch: null, expectedModeRevision: null, sessionId: null, route };
 function childShape(shape: FieldShape | undefined, key: string | number): FieldShape | undefined {
   if (typeof key === "number") return Number.isSafeInteger(key) && key >= 0 && key <= 999999 && Array.isArray(shape) ? shape[0] : undefined;
-  if (shape === rootFields && roleId.test(key)) return null;
-  if (shape === "roles") return roleId.test(key) ? null : undefined;
-  if (shape === "role-routing") return roleId.test(key) ? roleRouting : undefined;
+  if (shape === rootFields && isDsmmRoleId(key)) return null;
+  if (shape === "roles") return isDsmmRoleId(key) ? null : undefined;
+  if (shape === "role-routing") return isDsmmRoleId(key) ? roleRouting : undefined;
   if (shape === "skills") return skillId.test(key) ? null : undefined;
   if (shape === "subagent-routing-categories") return routingCategoryId.test(key) ? subagentCategory : undefined;
   return shape !== null && typeof shape === "object" && !Array.isArray(shape) && Object.hasOwn(shape, key) ? (shape as Record<string, FieldShape>)[key] : undefined;

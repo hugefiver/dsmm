@@ -207,6 +207,7 @@ test("a restarted Host exposes the latest saved default through profile, session
     const session = await f.remote.dsmmProfiles.describeSession(root.id);
     const settings = await f.remote.dsmmConfig.describeSettings();
     assert.ok(global.ok && session.ok && settings.ok);
+    assert.equal(global.value.roles?.find(row => row.id === "dsmm-cleanup-auditor")?.enabled, false);
     for (const [service, method, value] of [["dsmmProfiles", "describe", global.value], ["dsmmProfiles", "describeSession", session.value],
       ["dsmmConfig", "describeSettings", settings.value]] as const) {
       const codec = TYPERT_REMOTE.descriptors.find(row => row.service === service && row.method === method)!.result;

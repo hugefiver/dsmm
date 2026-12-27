@@ -11,6 +11,7 @@ const EXPECTED_ROLE_IDS = [
   "dsmm-reviewer",
   "dsmm-oracle",
   "dsmm-oracle-2nd",
+  "dsmm-cleanup-auditor",
   "dsmm-creative",
   "dsmm-code-search",
   "dsmm-doc-search",
@@ -57,25 +58,26 @@ test("root eligibility follows explicit role mode without hiding enabled auxilia
     ["dsmm-reviewer", "subagent"],
     ["dsmm-oracle", "subagent"],
     ["dsmm-oracle-2nd", "subagent"],
+    ["dsmm-cleanup-auditor", "subagent"],
     ["dsmm-creative", "subagent"],
     ["dsmm-code-search", "subagent"],
     ["dsmm-doc-search", "subagent"],
     ["dsmm-clarifier", "subagent"],
     ["dsmm-media-reader", "subagent"],
-    ...EXPECTED_ROLE_IDS.slice(12).map((id) => [id, "subagent"])
+    ...EXPECTED_ROLE_IDS.slice(13).map((id) => [id, "subagent"])
   ]);
   assert.deepEqual(DSMM_ROLES.filter(isRootRole).map((role) => role.id), ["dsmm-orchestrator", "dsmm-planner", "dsmm-builder"]);
-  assert.equal(DSMM_ROLES.filter((role) => !isRootRole(role)).length, 19);
+  assert.equal(DSMM_ROLES.filter((role) => !isRootRole(role)).length, 20);
   assert.equal(DSMM_ROLES.find((role) => role.id === "dsmm-planner")?.access, "read-only");
-  assert.deepEqual(DSMM_ROLES.filter((role) => !role.enabledByDefault).map((role) => role.id), ["dsmm-cross-cutting"]);
-  assert.equal(DSMM_ROLES.filter((role) => role.kind === "role").length, 11);
+  assert.deepEqual(DSMM_ROLES.filter((role) => !role.enabledByDefault).map((role) => role.id), ["dsmm-cleanup-auditor", "dsmm-cross-cutting"]);
+  assert.equal(DSMM_ROLES.filter((role) => role.kind === "role").length, 12);
   assert.equal(DSMM_ROLES.filter((role) => role.kind === "category").length, 11);
 });
 
 test("Deepwork uses DW display names and personas without changing compatible role identities", () => {
   assert.deepEqual(DSMM_ROLES.map((role) => role.name), [
     "DW Orchestrator", "DW Planner", "DW Plan Critic", "DW Builder",
-    "DW Reviewer", "DW Oracle", "DW Oracle 2nd", "DW Creative",
+    "DW Reviewer", "DW Oracle", "DW Oracle 2nd", "DW Cleanup Auditor", "DW Creative",
     "DW Code Search", "DW Doc Search", "DW Clarifier", "DW Media Reader",
     "DW Frontend", "DW Hard Reasoning", "DW Research", "DW Quick",
     "DW Coding", "DW Normal Task", "DW Complex", "DW Deep",

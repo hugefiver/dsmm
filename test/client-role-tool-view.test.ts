@@ -290,6 +290,7 @@ test("native lazy argument reads update requested labels and preserve dispatched
     },
   } } as never, { source(sessionId: string) { assert.equal(sessionId, "root"); return sharedSource; } } as never);
   assert.ok(registrations.some(row => row.options.key === "dsmm_role"));
+  assert.ok(registrations.some(row => row.options.key === "dsmm_cleanup_auditor"));
   const registered = registrations.find(row => row.options.key === "dsmm_role")!;
   assert.equal(registered.component, module.exports.RoleToolView);
   assert.equal(registered.options.inject("root").hooks.roleCalls, sharedSource);

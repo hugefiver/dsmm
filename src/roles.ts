@@ -3,16 +3,9 @@ import type { DsmmSkillName } from "./skills.js";
 import { buildRolePersona, SOURCE_ROLE_CATALOG } from "./prompt-content.js";
 import type { DsmmRoleRouting } from "./settings.js";
 
-export const DSMM_ROLE_IDS = [
-  "dsmm-orchestrator", "dsmm-planner", "dsmm-plan-critic", "dsmm-builder",
-  "dsmm-reviewer", "dsmm-oracle", "dsmm-oracle-2nd", "dsmm-creative",
-  "dsmm-code-search", "dsmm-doc-search", "dsmm-clarifier", "dsmm-media-reader",
-  "dsmm-frontend", "dsmm-hard-reasoning", "dsmm-research", "dsmm-quick",
-  "dsmm-coding", "dsmm-normal-task", "dsmm-complex", "dsmm-deep",
-  "dsmm-documenting", "dsmm-cross-cutting"
-] as const;
+import type { DsmmRoleId } from "./role-ids.js";
+export { DSMM_ROLE_IDS, isDsmmRoleId, type DsmmRoleId } from "./role-ids.js";
 
-export type DsmmRoleId = (typeof DSMM_ROLE_IDS)[number];
 /** The one user-selectable composition; every other role is an internal delegation target. */
 export const DSMM_DISPATCHER_ROLE: DsmmRoleId = "dsmm-orchestrator";
 export type DsmmRoleMode = "primary" | "all" | "subagent";
@@ -44,10 +37,6 @@ export const DSMM_ROLES: readonly (DsmmRoleDefinition & Required<Pick<DsmmRoleDe
   persona: buildRolePersona(row)
 }));
 const defaultEnabledRoleIds = DSMM_ROLES.filter((role) => role.enabledByDefault).map((role) => role.id);
-
-export function isDsmmRoleId(value: unknown): value is DsmmRoleId {
-  return typeof value === "string" && (DSMM_ROLE_IDS as readonly string[]).includes(value);
-}
 
 export function roleProviderName(role: DsmmRoleId): string { return `dsmm-role-${role.slice("dsmm-".length)}`; }
 

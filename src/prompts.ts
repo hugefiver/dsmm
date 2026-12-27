@@ -116,6 +116,7 @@ export interface DeepworkPromptOptions {
 /** Host observations for this exact admitted Agent, not editor drafts or preset metadata. */
 export interface DsmmPromptObservation {
   scope: "root" | "child";
+  deepworkActive?: boolean;
   delegation: readonly DsmmCallableEntry[];
   /** Already policy-filtered native schemas, including controls that really are callable. */
   tools: readonly ToolSchema[];
@@ -193,6 +194,9 @@ ${JSON.stringify({ scope: observed.scope, topology: settings.subagents.toolTopol
 </dsmm-admitted-delegation>
 Only the listed callable entries and target enums are observed here. Role availability alone is not tool availability. Inspect their native schemas; do not invent suffix roles, fields or tools. Omitted level and normal retain the default route; low/high/max are selectable only for the listed configured target levels, not workflow rigor or a fixed reasoning effort. Each level is a complete provider/model selection or an effort-only override with exact native preflight. Route override is deployment opt-in and additionally requires an exposed route parameter: provider/model must be paired; changing models discards the previous effort; effort-only uses the selected model's exact supported effort. An explicit complete invocation route does not silently use role fallback. Resident reuse retains its captured role, level and route policy; cold activation resolves the selected profile's current role route under the original ceilings. Layout/level never enlarge target, read-only, inherited tool, ownership or depth authority. The ordinary root native model picker remains authoritative. Missing required planning/review capability returns to the stage owner, not a bypass.
 `];
+  if (observed.scope === "root" && observed.deepworkActive && delegation.some(entry => entry.targets.some(target => target.id === "dsmm-cleanup-auditor"))) {
+    sections.push(asset("shared/cleanup-audit.md"));
+  }
   if (observed.invocation !== undefined) sections.push(`<dsmm-observed-invocation>\n${JSON.stringify(projectInvocation(observed.invocation), null, 2)}\n</dsmm-observed-invocation>\nThe routeKind labels this observation: initial is preflighted start, not a claim about the current fallback route; actual is supplied by observed native request/status. Level is resource selection, never added permissions or a smaller verification obligation.`);
   sections.push(`<dsmm-child-lifecycle>
 <dsmm-child-lifecycle-state>\n${JSON.stringify(lifecycle, null, 2)}\n</dsmm-child-lifecycle-state>

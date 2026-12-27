@@ -2,7 +2,7 @@ import type { InvocationDescriptor, RemoteResult, TypertCodec, TypertRemoteContr
 import type { TypertContribution } from "@deepseek-ai/dsh-typert-registry";
 import type { DsmmRoleRuntimeState, ProfileErrorInfo, ProfileReadResult, ProfileSaveRequest, ProfileSelectRequest, ProfileSelectionState, ProfileSnapshot, SessionModeSelectRequest, SessionProfileSelectRequest, SessionProfileSnapshot } from "./profile-types.js";
 import { DSMM_RATE_LIMIT_BOUNDS, normalizeRateLimitOverrides, normalizeRateLimitPolicy, normalizeRoutingStrategy } from "./routing-policy.js";
-import type { DsmmRoleId } from "./roles.js";
+import { DSMM_ROLE_IDS, isDsmmRoleId, type DsmmRoleId } from "./role-ids.js";
 import type { DsmmModelRoute } from "./settings.js";
 import type { GlobalConfigSaveRequest, GlobalConfigSnapshot } from "./deployment-config.js";
 import type { DsmmModuleState } from "./modules.js";
@@ -60,7 +60,6 @@ declare module "@deepseek-ai/dsh-typert-protocol/types" {
 const errorCodes = new Set(["validation", "conflict", "not-found", "lock-timeout", "unsafe-path", "io", "activation", "corrupt-selection", "limit", "busy", "maintenance", "disposed", "not-owned", "unavailable", "cancelled"]);
 const idPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 const revisionPattern = /^[a-f0-9]{64}$/u;
-const rolePattern = /^dsmm-(?:orchestrator|planner|plan-critic|builder|reviewer|oracle|oracle-2nd|creative|code-search|doc-search|clarifier|media-reader|frontend|hard-reasoning|research|quick|coding|normal-task|complex|deep|documenting|cross-cutting)$/u;
 
 /** Shared wire grammar for native codec validation and local form feedback. */
 export function isProfileId(value: unknown): value is string {
@@ -119,8 +118,8 @@ function integer(value: unknown, field: string, maximum = Number.MAX_SAFE_INTEGE
   return value;
 }
 export function parseDsmmRoleId(value: unknown): DsmmRoleId {
-  if (typeof value !== "string" || !rolePattern.test(value)) fail("role");
-  return value as DsmmRoleId;
+  if (!isDsmmRoleId(value)) fail("role");
+  return value;
 }
 const role = parseDsmmRoleId;
 function object(value: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, unknown> {
@@ -175,7 +174,7 @@ export function parseRoleAvailability(value: unknown): DsmmRoleAvailabilityState
     ...optional(row, "namedEnabled", value => boolean(value, "namedEnabled")), ...(row.reason === undefined ? {} : { reason: row.reason as DsmmRoleAvailabilityState["reason"] }), ...(row.requiredReason === undefined ? {} : { requiredReason: row.requiredReason as DsmmRoleAvailabilityState["requiredReason"] }) };
 }
 function roleAvailabilityList(value: unknown): DsmmRoleAvailabilityState[] {
-  if (!Array.isArray(value) || value.length > 22) fail("roles");
+  if (!Array.isArray(value) || value.length > DSMM_ROLE_IDS.length) fail("roles");
   const result = value.map(parseRoleAvailability);
   if (new Set(result.map(role => role.id)).size !== result.length) fail("roles");
   return result;
@@ -210,7 +209,7 @@ function snapshot(value: unknown): ProfileSnapshot {
     ...optional(item, "selectionError", errorInfo),
     ...optional(item, "selectedWarnings", warnings),
     ...optional(item, "roles", (input) => {
-      if (!Array.isArray(input) || input.length > 22) fail("roles");
+      if (!Array.isArray(input) || input.length > DSMM_ROLE_IDS.length) fail("roles");
       const result = input.map((value) => {
         const row = object(value, ["id", "label", "enabled"], ["runtimePolicy", "availability"]);
         return { id: role(row.id), label: text(row.label, "label", 120), enabled: boolean(row.enabled, "enabled"), ...optional(row, "availability", parseRoleAvailability), ...optional(row, "runtimePolicy", (input) => {

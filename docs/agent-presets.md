@@ -4,7 +4,7 @@ The supported Host range is listed in [compatibility](compatibility.md). Native 
 
 ## Roles and composition
 
-The canonical inventory is 11 base roles and 11 categories. Base roles are orchestrator, builder, reviewer, oracle, oracle-2nd, doc-search, code-search, planner, clarifier, plan-critic and media-reader. Categories are frontend, creative, hard-reasoning, research, quick, coding, normal-task, complex, deep, documenting and cross-cutting. IDs are `dsmm-<source-name>`; `explore` is a code-search compatibility alias, not another role. Cross-cutting defaults disabled; other canonical items default enabled.
+The canonical inventory is 12 base roles and 11 categories. Base roles are orchestrator, builder, reviewer, oracle, oracle-2nd, cleanup-auditor, doc-search, code-search, planner, clarifier, plan-critic and media-reader. Categories are frontend, creative, hard-reasoning, research, quick, coding, normal-task, complex, deep, documenting and cross-cutting. IDs are `dsmm-<source-name>`; `explore` is a code-search compatibility alias, not another role. Cleanup Auditor and Cross-cutting default disabled; other canonical items default enabled.
 
 Only the Orchestrator (`dsmm-orchestrator`) is a selectable standing root, and it is the only composition DSMM registers with the native preset registry. Every other role is an internal delegation target: no role preset is registered for it, and a delegated child shares its parent's standing composition while the admitted invocation carries its role, identity and restrictions. `roles.*` controls delegation availability; disabling a role removes its callable tool and admission entirely. Native preset selection displays `DW …` labels under unchanged IDs. A role name is a responsibility, not a model choice or authority claim.
 
@@ -19,6 +19,14 @@ Root admission is not configurable per role: the dispatcher is the only standing
 
 Standing Orchestrator/Builder compositions include native planning, compaction/pruning, question and todo rows. Planner includes planning, compaction/pruning and questions, but no todo writer. Coding/frontend/deep/complex/cross-cutting include compaction/pruning, questions and todo; other auxiliary roles add none of those rows. Native spawn can retain parent services, so this isn't a promise to strip every inherited row from short children. Effective filters and execution fences still decide access. Native `/plan` doesn't upgrade Planner permissions, and `/compact` remains a human native command.
 
+### Cleanup audit
+
+During ordinary plan review, Plan Critic checks for overdesign, redundant gates and missing arrangements for task-owned temporary files and status updates. It recommends plan corrections using its existing blocker criteria. This check runs independently of the optional implementation audit and adds no review stage.
+
+Set `roles.dsmm-cleanup-auditor` to `true` at deployment startup. Named profiles may disable it but cannot exceed this ceiling. Configuring a model alone does not enable the role. The root Orchestrator calls `dsmm_cleanup_auditor` or `dsmm_role` with `role: "dsmm-cleanup-auditor"`, depending on topology.
+
+Active Deepwork directs the Orchestrator to dispatch the auditor before delivering a complex new feature or on explicit request for this kind of audit, not for routine work. The auditor identifies unnecessary complexity, duplicate safeguards, disposable task artifacts and stale status. It reports evidence and the smallest safe correction. The owner preserves necessary protections, cleans up confirmed task-owned files within its authority and reconciles existing status with the actual result. An identification-only request authorizes no changes. The audit is independent of the ordered Oracle reviews and requires no sign-off.
+
 ### Session goals
 
 On a Goal-capable Host, Orchestrator uses the native `/goal` command and `get_goal`, `create_goal` and `update_goal` tools. They use the same session goal; a second root has its own goal. Host-wide registrations are inherited. When the Host places Goal in the `standard` preset instead, a new Orchestrator root mounts its active native Goal modules with their deployment settings. Existing roots retain their admission. See [maintenance](maintenance.md#orchestrator-and-the-host-standard-preset) for declaration limits. A Host without Goal still creates Orchestrator normally. No child role declares Goal; a read-only child cannot change a goal during its turn.
@@ -27,9 +35,10 @@ On a Goal-capable Host, Orchestrator uses the native `/goal` command and `get_go
 
 | Admitted identity | Permitted logical children, intersected with native authority |
 | --- | --- |
-| Trusted root/stage-owner Orchestrator, or a delegated stage-owner Builder | Authorized workflow/execution roles; owns formal planning, criticism and acceptance |
+| Root Orchestrator | Authorized workflow/execution roles, including optional Cleanup Auditor; owns formal planning, criticism and acceptance |
 | quick, code-search, doc-search, research, media-reader | None; research remains a leaf |
-| Planner, clarifier, plan-critic, Reviewer/Oracle | Read-only code-search, doc-search, research, media-reader |
+| Planner, clarifier, plan-critic | Read-only code-search, doc-search, research, media-reader |
+| Reviewer, Oracle, Oracle 2nd, Cleanup Auditor | None; read-only leaves |
 | coding, normal-task, frontend, creative, hard-reasoning, documenting | Bounded utility leaves |
 | deep, complex, cross-cutting | Utility leaves and coding/frontend/hard-reasoning/creative/documenting specialists |
 | Native child Builder | Bounded utility leaves, not stage ownership |

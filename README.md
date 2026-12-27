@@ -57,6 +57,18 @@ Deepwork 是 DSMM 提供的角色委派与模型路由工作流模块。
 - **让新会话默认开启**：在预设方案配置中，将「默认 Deepwork 模式」（`defaultActive`）设置为启用。
 - **模块总开关限制**：如果在插件部署配置中关闭了 Deepwork 模块总开关，会话菜单中将无法开启该模式；若界面提示需要重启，需重启客户端生效。
 
+### 可选：清理审计
+
+**DW Cleanup Auditor** 默认关闭。在 DSMM 全局配置或当前原生 Profile 的部署配置中合入以下字段，按提示重启宿主后，新建 **DW Orchestrator** 会话。可用 `/dsmm-status roles` 确认角色已可调用。
+
+```json
+{ "roles": { "dsmm-cleanup-auditor": true } }
+```
+
+Deepwork 只在较复杂的新功能实现后、交付前，或你明确要求排查这类问题时调度审计员。它只读检查过度设计、重复安全门禁、遗留临时文件和过期状态。主代理负责在授权范围内清理本任务的临时产物、同步进度与验证结果。只要求识别问题时，仅返回发现。
+
+审计员优先使用自己的 `roleRouting.dsmm-cleanup-auditor.primary`，否则沿用已启用 Oracle 的主模型，再缺省则继承父模型。详见[角色与权限](docs/agent-presets.md#cleanup-audit)。
+
 ---
 
 ## 在 DSH Go 中使用

@@ -7,6 +7,7 @@ import type { ToolArgs } from "@deepseek-ai/dsh-client-ui-conversation/client";
 export const roleToolKeys = {
   dsmm_planner: "dsmm-planner", dsmm_plan_critic: "dsmm-plan-critic", dsmm_builder: "dsmm-builder",
   dsmm_reviewer: "dsmm-reviewer", dsmm_oracle: "dsmm-oracle", dsmm_oracle_2nd: "dsmm-oracle-2nd",
+  dsmm_cleanup_auditor: "dsmm-cleanup-auditor",
   dsmm_code_search: "dsmm-code-search", dsmm_doc_search: "dsmm-doc-search", dsmm_clarifier: "dsmm-clarifier",
   dsmm_media_reader: "dsmm-media-reader",
 } as const;

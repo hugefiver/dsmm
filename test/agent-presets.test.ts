@@ -35,7 +35,7 @@ test("static agent preset files exactly match role render helpers", () => {
 for (const toolTopology of ["per-role", "parameterized"] as const) {
   test(`native preset delegation schemas and delivery follow admitted ${toolTopology} topology, routes and role ceilings`, async () => {
     const primary = { provider: "fixture", model: "preset-review", reasoningEffort: "max" };
-    const f = await nativeRoutingFixture({ subagents: { toolTopology }, roles: { "dsmm-oracle": false },
+    const f = await nativeRoutingFixture({ subagents: { toolTopology }, roles: { "dsmm-oracle": false, "dsmm-cleanup-auditor": true },
       skills: { "writing-plans": false }, roleRouting: { "dsmm-reviewer": { primary } } }, {
       nativePresets: true, nativeFs: true, nativeJobs: true, async beforeDsmm(ctx) {
         const denied = async (): Promise<never> => { throw new Error("fixture forbids external web/shell/subprocess work"); };
@@ -102,6 +102,11 @@ for (const toolTopology of ["per-role", "parameterized"] as const) {
       assert.equal(f.subagents.getProvider("dsmm-role-oracle"), undefined);
       assert.equal(f.adapter.calls.length, 1);
       assert.deepEqual(f.agents.list(), [root]);
+      const audit = await executeFixtureTool(tools, { agent: root, name: toolTopology === "per-role" ? "dsmm_cleanup_auditor" : "dsmm_role",
+        arguments: { description: "Cleanup audit", prompt: "Identify redundant guards", ...(toolTopology === "parameterized" ? { role: "dsmm-cleanup-auditor" } : {}) },
+        callId: ToolCallId(`audit-${toolTopology}`), signal: new AbortController().signal });
+      assert.equal(audit.isError, false);
+      assert.equal((audit.meta as { role: string }).role, "dsmm-cleanup-auditor");
       const planner = await f.createAuxiliary("dsmm-planner", undefined, "one-shot", root);
       try {
         const plannerTools = f.ctx.get("agentPresets")!.serviceFor(planner, "tools") ?? planner.ctx.tools;
