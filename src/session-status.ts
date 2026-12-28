@@ -134,7 +134,9 @@ export async function querySessionStatus(view: typeof DSMM_STATUS_VIEWS[number],
           const live = nativeIsOwnedBy(agents, row.id, native) ? agents.get(row.id) : undefined;
           const state = !live ? (zh ? "未知" : "unknown") : live.status === "running" ? (zh ? "运行中" : "running") : (zh ? "空闲" : "inactive");
           const task = live?.status === "running" && row.label ? ` · ${field(row.label)}` : "";
-          return `${field(row.id)} · ${row.mode} · ${state}${task}`;
+          const observed = live && roleRouteComparison(live).liveRoute;
+          const route = observed?.status === "known" ? ` · ${zh ? "最近请求" : "Last observed request"}: ${model(observed.route)}` : "";
+          return `${field(row.id)} · ${row.mode} · ${state}${task}${route}`;
         });
         break;
       }

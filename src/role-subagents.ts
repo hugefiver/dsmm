@@ -249,7 +249,10 @@ function registerRoleTool(agent: DshAgent, ctx: Context, tools: ToolRuntime, reg
           }
           pending.signal.throwIfAborted();
           const address: Record<string, string> = activation.name === undefined ? {} : { name: activation.name };
-          if (requestedBackground) return { kind: "continuable", subagentId: activation.childId, ...address, messageId: activation.messageId ?? null, invocation: { ...pending.view() } };
+          if (requestedBackground) {
+            await pending.waitForRoute();
+            return { kind: "continuable", subagentId: activation.childId, ...address, messageId: activation.messageId ?? null, invocation: { ...pending.view() } };
+          }
          const result = await activation.result;
          if (result.stopReason !== "completed") incomplete.set(exec.token, result);
          if (cancellation) await cancellation;

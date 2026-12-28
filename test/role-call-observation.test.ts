@@ -182,6 +182,21 @@ test("real stream and success meta whitelist route fields while the observation 
   } finally { abort.abort(); await fixture.dispose(); }
 });
 
+test("a background receipt never waits indefinitely or reports a configured model as observed", { timeout: 10000 }, async () => {
+  const fixture = await nativeControlFixture({ locale: "en" }), held = gate();
+  try {
+    const root = await fixture.create();
+    fixture.ctx.on("agent/pre-step", async (frame, next) => {
+      if (frame.agent !== root) await held.promise;
+      return next();
+    }, { global: true, prepend: true });
+    const result = await execute(root, "slow-start", { background: true });
+    assert.equal(result.isError, false);
+    assert.equal(fixture.adapter.calls.length, 0);
+    assert.match(goCard(result.meta).details, /→ Not observed/u);
+  } finally { held.release(); await fixture.dispose(); }
+});
+
 test("native background role receipt logs the original invocation and full description", { timeout: 20000 }, async () => {
   const fixture = await nativeControlFixture({ locale: "en", subagents: { toolTopology: "parameterized" } }), held = gate();
   fixture.adapter.beforeStream = () => held.promise;
@@ -202,6 +217,8 @@ test("native background role receipt logs the original invocation and full descr
     assert.match(label, /^Reviewer: 审查🔎/u);
     assert.doesNotMatch(label, /dsmm-/u);
     assert.match(details, /Status: Background accepted/u);
+    assert.partialDeepStrictEqual(original, { routeComparison: { liveRoute: { status: "known", route: { model: fixture.adapter.calls[0].model } } } });
+    assert.ok(details.includes(`→ ${fixture.adapter.calls[0].model}`), details);
     assert.equal(invocation.label, description);
     assert.equal(invocation.delivery, "parent");
     assert.equal(invocation.stopReason, undefined);

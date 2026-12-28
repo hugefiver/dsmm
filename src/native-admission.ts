@@ -65,6 +65,7 @@ interface LoggedCall {
 }
 interface RoleCallRecord extends CallRecordBase {
   readonly kind: "role";
+  finishReceiptWait?: () => void;
   readonly logged?: LoggedCall;
   readonly invocation: ResolvedRoleInvocation;
   readonly role: Exclude<DsmmRoleId, "dsmm-orchestrator">;
@@ -533,6 +534,7 @@ export class NativeAdmission {
     if ((ROLE_CALL_STOP_REASONS as readonly string[]).includes(stopReason ?? "")) record.stopReason = stopReason as RoleCallStopReason;
     if (record.runId !== undefined && this.observedCallRuns.get(record.runId) === record) this.observedCallRuns.delete(record.runId);
     if (this.observedCallChildren.get(record.childId) === record) this.observedCallChildren.delete(record.childId);
+    if (record.kind === "role") record.finishReceiptWait?.();
     this.publishObservedCall(record);
   }
   private bindObservedChild(record: RoleCallRecord, child: Agent, admission: DsmmProfileAdmission): void {
@@ -552,6 +554,7 @@ export class NativeAdmission {
     if (record === undefined || child === undefined || child !== record.child || child.session !== session
       || record.parentAdmission !== this.get(record.parent) || record.childAdmission !== this.get(child) || record.phase === "settled") return;
     this.setObservedRoute(record, value);
+    if (record.kind === "role") record.finishReceiptWait?.();
     this.publishObservedCall(record);
   }
   private setObservedRoute(record: CallRecord, value: unknown): void {
@@ -860,7 +863,7 @@ export class NativeAdmission {
     this.executions.set(exec.agent, active);
   }
   async reserve(exec: Readonly<ToolExecution>, invocation: ResolvedRoleInvocation, provider: SubagentProvider, label: string,
-    delivery: RoleCallDelivery, maxDepth?: number): Promise<{ childId: SessionId; release(): Promise<void>; signal: AbortSignal; view(): DsmmInvocationView }> {
+    delivery: RoleCallDelivery, maxDepth?: number): Promise<{ childId: SessionId; release(): Promise<void>; signal: AbortSignal; view(): DsmmInvocationView; waitForRoute(): Promise<void> }> {
     const parent = exec.agent; if (!parent) throw new SubagentError("Calling Agent required", "UNAUTHORIZED");
     const parentAdmission = this.assert(parent), role = invocation.target;
     if (role === "dsmm-orchestrator") throw new SubagentError("Orchestrator is not a delegated role", "UNAUTHORIZED");
@@ -899,6 +902,23 @@ export class NativeAdmission {
       const revoke = () => { if (this.pending.get(childId) === pending) this.pending.delete(childId); };
       signal.addEventListener("abort", revoke, { once: true });
       return { childId, signal, view: () => this.observedInvocation(observation),
+        async waitForRoute() {
+          // Go snapshots the receipt once. Wait for the first child header, never for model output.
+          if (observation.phase === "settled" || observation.actualRoute.status === "known") return;
+          signal.throwIfAborted();
+          await new Promise<void>(resolve => {
+            const finish = () => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", finish);
+              delete observation.finishReceiptWait;
+              resolve();
+            };
+            const timer = setTimeout(finish, 1000);
+            observation.finishReceiptWait = finish;
+            signal.addEventListener("abort", finish, { once: true });
+          });
+          signal.throwIfAborted();
+        },
         release: async () => { revoke(); signal.removeEventListener("abort", revoke); await lease?.[Symbol.asyncDispose](); } };
     } catch (error) { await lease?.[Symbol.asyncDispose](); throw error; }
   }

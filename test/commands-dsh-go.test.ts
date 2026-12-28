@@ -427,6 +427,7 @@ test("native settings override localizes running tasks and preserves native tool
     }) as { result: { kind: string; text: string } };
     assert.equal(result.kind, "success");
     assert.match(result.text, /运行中.*Inspect the session/u);
+    assert.ok(result.text.includes(`fixture/${f.adapter.calls[0].model}`), result.text);
     assert.doesNotMatch(result.text, /Local fixture answer/u);
     held.resolve();
     const batch = await pending;
