@@ -1,6 +1,6 @@
 # DSMM compatibility and upgrade boundaries
 
-DSMM 0.4.21 uses DSH `0.4.0-rc.1` for development and Desktop/Web acceptance. The same build supports DSH `0.3.0-rc.1` through `0.3.0-rc.5`. The package declares `engines.dsh: >=0.3.0-rc.1 || 0.4.0-rc.1` to include the new minor prerelease explicitly. Node.js must satisfy `^24.22.3 || >=26.13.1`.
+DSMM 0.4.22 uses DSH `0.4.0-rc.1` for development and Desktop/Web acceptance. The same build supports DSH `0.3.0-rc.1` through `0.3.0-rc.5`. The package declares `engines.dsh: >=0.3.0-rc.1 || 0.4.0-rc.1` to include the new minor prerelease explicitly. Node.js must satisfy `^24.22.3 || >=26.13.1`.
 
 TUI has a separate baseline: `@deepseek-harness-tui/dsh-tui` `0.21.3` with DSH `0.3.0-rc.2`. See the [TUI guide](tui.md) for terminal acceptance and the [version policy](roadmap.md#version-policy) for target changes.
 
