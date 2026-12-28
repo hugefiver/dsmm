@@ -119,7 +119,7 @@ test("relay operators edit one DSMM layer per revision without changing native c
 });
 
 test("relay commands apply only to the receiving idle root and respect the model choice", async () => {
-  const f = await nativeRoutingFixture({ locale: "zh-Hans" }, { controller: true, dsmmGoCommands: true, nativePermissionSettings: true });
+  const f = await nativeRoutingFixture({ locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true });
   try {
     const web = { host: "127.0.0.1" };
     f.ctx.provide("webServer", web);
@@ -140,9 +140,13 @@ test("relay commands apply only to the receiving idle root and respect the model
     const save = (model: string, expectedRevision: string | null) => runtime.save({ id: "focus", expectedRevision,
       content: JSON.stringify({ version: 1, id: "focus", settings: { roleRouting: { "dsmm-orchestrator": { primary: { provider: "fixture", model } } } } }) });
     const saved = await save("target", null);
-    const before = await state();
     const future = await runtime.describe();
     assert.ok((await run("/dsmm profiles")).text.includes("focus"));
+    const reset = await run("/dsmm profile --reset");
+    assert.equal(reset.kind, "success", reset.text);
+    const before = await state();
+    const direct = await f.ctx.get("commands").execute(root, "/dsmm profile focus", [], new AbortController().signal);
+    assert.equal(direct.result.kind, "error");
     for (const source of [new Peer(carrier, { principal: { kind: "owner" }, interactions: "none" }), new Peer(f.ctx, { principal: { kind: "owner" } })]) {
       assert.equal((await run("/dsmm profile focus", source)).kind, "error");
     }
@@ -224,6 +228,7 @@ test("the Go settings controller is mounted by the marked DSMM root entry", asyn
 test("Go session sheet dispatches scoped native commands and leaves the no-bridge path available", { timeout: 20000 }, async () => {
   const f = await nativeRoutingFixture({ modeName: "focus", locale: "zh-Hans" }, { controller: true, nativePermissionSettings: true, dsmmGoCommands: true });
   try {
+    f.ctx.provide("webServer", { host: "127.0.0.1" });
     const root = await f.create({ agentPreset: "dsmm-orchestrator" });
     const other = await f.create({ agentPreset: "dsmm-orchestrator" });
     const run = async (line: string, agentId = root.id) => {
@@ -310,6 +315,7 @@ test("Go session sheet dispatches scoped native commands and leaves the no-bridg
     assert.equal(submit("/permission full"), undefined);
     assert.ok(select.options.some(item => item.value === "profile"));
     assert.deepEqual(submit("profile"), { type: "command", name: "dsmm-status", args: "menu profile" });
+    await run("/dsmm-status menu profile --reset");
     const menu = submit("menu");
     assert.ok(menu);
     assert.equal(await run(`/${menu.name} ${menu.args}`), await run("/dsmm brief"));

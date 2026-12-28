@@ -34,7 +34,7 @@ DSH `0.4.0-rc.1` manages additional writable roots from the Session environment.
 
 ## Current capabilities
 
-**DSH Go over Remote.** The [session command adapter](../patches/go-commands.yml) lets an interactive operator use `/dsmm profile` to switch an idle root by menu or ID, optionally select the profile model, or restore the deployment baseline without a Go Bridge. `/dsmm profiles` stays read-only. The future default is separate.
+**DSH Go over Remote.** The [native session commands](settings-status.md) let an interactive owner use `/dsmm profile` to switch an idle root by menu or ID, optionally select the profile model, or restore the deployment baseline without a Go Bridge or command patch. `/dsmm profiles` stays read-only. The future default is separate.
 
 Official AgentRegistry, SubagentRuntime and JSONL namespace plugins own execution and storage. DSMM supplies immutable admission, roles, routing and scoped policy without a custom execution owner, persistence companion or manual-runtime selector. Coding delegation consumes native activation results and cancellation. Native tree controls follow Host membership and ancestor authority; retained DSMM descendant-inspection interfaces remain read-only.
 

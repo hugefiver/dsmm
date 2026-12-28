@@ -131,7 +131,7 @@ export async function apply(input: DshContext, config: Config = {}, startupOptio
   ctx.provide("dsmmProfileRuntime", profiles);
   ctx.provide("dsmmSubagentRoutingRuntime", subagentRouting);
   ctx.provide("dsmmDeploymentConfig", deployment);
-  if (Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoCommands") === true) await installGoCommands(ctx);
+  await installGoCommands(ctx);
   if (Reflect.get(ctx.fiber.entry?.options ?? {}, "dsmmGoSettingsController") === true) {
     const { default: GoSettingsController } = await import("./go-settings-controller.js");
     await ctx.plugin(GoSettingsController).await();

@@ -1,4 +1,4 @@
-# Enable session profile commands on the serving Host. Remove both rows to revert.
+# Legacy profile only. New installations use native commands without this patch.
 - id: commands
   name: '@deepseek-ai/dsh-commands'
   disabled: true

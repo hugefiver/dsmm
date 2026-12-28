@@ -86,7 +86,7 @@ export function createSessionMenu(controller: DeepworkModeController, getSetting
           action = selected;
         }
         if (action === "profile") {
-          if (!operator) return { kind: "error", text: zh ? "请在服务端启用 DSMM 会话命令适配器，并使用交互式操作员连接。" : "Enable the DSMM session command adapter on the Host and use an interactive operator connection." };
+          if (!operator) return { kind: "error", text: zh ? "请使用交互式所有者连接，并确认主机可写且仅监听 127.0.0.1。" : "Use an interactive owner connection to a writable Host listening on 127.0.0.1 only." };
           return await applySessionProfile({ agent, profiles, args, prefix, zh: !!zh, cursor, signal: request, operator, current, ask,
             assertApplied(epoch) {
               request.throwIfAborted(); operator();
