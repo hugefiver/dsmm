@@ -1,8 +1,8 @@
 # DSMM compatibility and upgrade boundaries
 
-DSMM 0.4.22 uses DSH `0.4.0-rc.1` for development and Desktop/Web acceptance. The same build supports DSH `0.3.0-rc.1` through `0.3.0-rc.5`. The package declares `engines.dsh: >=0.3.0-rc.1 || 0.4.0-rc.1` to include the new minor prerelease explicitly. Node.js must satisfy `^24.22.3 || >=26.13.1`.
+The `engines` field in [package.json](../package.json) defines the DSH and Node.js installation ranges. Each DSH prerelease lower bound admits later release candidates with the same major, minor and patch numbers. Prereleases of a different version need their own range.
 
-TUI has a separate baseline: `@deepseek-harness-tui/dsh-tui` `0.21.3` with DSH `0.3.0-rc.2`. See the [TUI guide](tui.md) for terminal acceptance and the [version policy](roadmap.md#version-policy) for target changes.
+See the [version policy](roadmap.md#version-policy) for the exact Desktop/Web runtime target and the [TUI guide](tui.md) for independent terminal acceptance.
 
 Install DSMM into a DSH profile. The CLI's profile resolver supplies DSH, Cordis, Schemastery and Pi SDK modules from the running DSH installation. The release tarball declares no host SDK dependencies or peers, so package managers neither install them for DSMM nor keep the previous version's SDKs to satisfy DSMM peer references. A linked development checkout retains its host peer declarations.
 

@@ -6,12 +6,12 @@ not read a parent or sibling repository.
 
 ## Toolchain
 
-Use Node.js 24 for CI/release and pnpm 11.9.0. The package requires Node.js
-`^24.22.3 || >=26.13.1` at runtime. Supported Host versions are listed in
-[compatibility](compatibility.md). Use DSH `0.4.0-rc.1` for the project SDK and
-Desktop/Web acceptance, and the separate [TUI baseline](tui.md) for terminal
-acceptance. Change the npm name `@dsmm/dsmm`, package version, or DSH dependency
-line only within explicitly authorized release or compatibility work.
+Use [package.json](../package.json) for the package manager, runtime requirements
+and SDK pin. Follow the [Host version policy](roadmap.md#version-policy): validate
+on the target runtime only and, for a new adaptation, run one regression on the
+last runtime accepted in the previous adaptation. Terminal acceptance uses the
+separate [TUI baseline](tui.md). Change the npm name `@dsmm/dsmm`, package version,
+or DSH dependency line only within explicitly authorized release or compatibility work.
 
 Common checks:
 
