@@ -47,10 +47,12 @@ function generalModelCalibration(model: string): string {
     case "gpt":
     case "codex":
       return asset(`deepwork/${gptCalibration(recognized)}.md`);
-    case "gemini":
-      return recognized.gemini4OrLater
+    case "gemini": {
+      const summary = recognized.gemini4OrLater
         ? "When information is needed, give a short opener and make the first available calls in the same turn. Check date-sensitive claims; distinguish observation from inference, proposals from edits, and a build from exercised behavior. Retry transient technical errors only when the operation is safe and idempotent; diagnose other technical errors before changing approach. Do not work around an access refusal."
         : "Deliver the full requested result without adjacent cleanup or speculative additions. Keep explanations separate from changes the user asked you to make.";
+      return recognized.promptPreset ? `${summary}\n\n${asset(`deepwork/${recognized.promptPreset}.md`)}` : summary;
+    }
     case "glm":
       return "Use low-cost reads, searches, or runs in short act-inspect-verify cycles. Once the evidence answers the question, stop searching and lead with the conclusion. Ask only about unresolved user-owned choices.";
     case "kimi":
@@ -60,6 +62,7 @@ function generalModelCalibration(model: string): string {
     case "grok":
       return "Define observable completion and deliver every requested part in order without stubs or scope substitution. Consolidate repeated logic; for visual work, capture the current state, list defects, and fix only those defects.";
     case "deepseek":
+      if (recognized.promptPreset) return asset(`deepwork/${recognized.promptPreset}.md`);
       return "Read supplied and named context before acting, investigate missing facts, and turn analysis into the next action. Event updates add input rather than ending active work; finish with an independent, reader-first result (or, if you already sent the complete result via send_message, stop with at most one short confirmation line without repeating it).";
     case "swe":
       return recognized.swe2OrLater ? "Use the failing case or interface contract to choose the next change. When that choice is settled, carry it out and report what happened rather than promising to act." : "";
@@ -81,10 +84,12 @@ export function promptModelVariants(role: string | undefined, model: string): st
   else if (identifier === "claude") {
     variants.push("claude");
     if (isOpus56(recognized)) variants.push("claude-opus-5-6");
-  } else if (identifier === "grok" || identifier === "deepseek") variants.push(identifier);
+  } else if (identifier === "grok" || identifier === "deepseek") variants.push(recognized.promptPreset ?? identifier);
   else if (identifier === "kimi") variants.push(kimiVariant(recognized.version));
-  else if (recognized.gemini4OrLater) variants.push("gemini-4");
-  else if (recognized.swe2OrLater) variants.push("swe-2");
+  else if (recognized.gemini4OrLater) {
+    variants.push("gemini-4");
+    if (recognized.promptPreset) variants.push(recognized.promptPreset);
+  } else if (recognized.swe2OrLater) variants.push("swe-2");
   return variants;
 }
 

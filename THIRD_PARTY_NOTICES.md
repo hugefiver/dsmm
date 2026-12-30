@@ -7,6 +7,8 @@ This repository (`@dsmm/dsmm`) is licensed under the root [LICENSE](LICENSE) (`L
 ## 1. Senpi / pi-mono Prompt Calibrations (MIT)
 
 Applies to:
+- `prompts/source/deepwork/{gemini-4-neon,deepseek-v4-1-flash}.md`
+  - Adapted from `@code-yeongyu/senpi` `2026.12.29-5`, commit `25b6f4318d8dafcd8478cf5baa80d2bcbc6ebc28` (`packages/coding-agent/src/core/extensions/builtin/prompt-preset`)
 - `prompts/source/deepwork/{gpt-compact,claude-opus-5-6}.md` and task tracking in `prompts/source/shared/working-principles.md`
   - Adapted from `@code-yeongyu/senpi` `2026.12.25-6`, `packages/coding-agent/src/core/extensions/builtin/prompt-preset` (compact GPT: `e8a6e9d3b6`; Opus 5.6: `1a0755d774`, `00ab666532`; task updates: `28520f3146`)
 - `prompts/source/deepwork/gpt-6-3-astra.md`
@@ -153,6 +155,7 @@ Applies to `skills/coding-agent-sessions/`.
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: retains the Python 3.11+ standard-library implementation (omitting upstream development-only files `pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) and adapts it with DSH resource/authority boundaries, `~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples.
 - DAP adapter arguments and runtime reference corrections in `skills/debugging/` adapt `code-yeongyu/oh-my-openagent` `6af94fd05c`.
+- Directory scoring and source verification in `skills/init-deep/` and `skills/report-fidelity/` adapt `code-yeongyu/oh-my-openagent` `b924ab534c` and `2047edfeed`.
 - `skills/frontend/references/perfection/state-and-flow.md`, `skills/frontend/references/design/dribbble.md`, and state/flow, visual-research, and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{README,_INDEX,clone-from-url,design-system-architecture,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df` rather than verbatim upstream copies.
 
 ```text

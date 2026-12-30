@@ -70,8 +70,8 @@ When independent parent work remains, dispatch focused exploration concurrently 
 ```bash
 # Measure project scale first
 total_files=$(find . -type f -not -path '*/node_modules/*' -not -path '*/.git/*' | wc -l)
-total_lines=$(find . -type f \\( -name "*.ts" -o -name "*.py" -o -name "*.go" \\) -not -path '*/node_modules/*' -exec wc -l {} + 2>/dev/null | tail -1 | awk '{print $1}')
-large_files=$(find . -type f \\( -name "*.ts" -o -name "*.py" \\) -not -path '*/node_modules/*' -exec wc -l {} + 2>/dev/null | awk '$1 > 500 {count++} END {print count+0}')
+total_lines=$(find . -type f \( -name "*.ts" -o -name "*.py" -o -name "*.go" \) -not -path '*/node_modules/*' -exec cat {} + 2>/dev/null | wc -l)
+large_files=$(find . -type f \( -name "*.ts" -o -name "*.py" \) -not -path '*/node_modules/*' -exec env LC_ALL=C wc -l {} + 2>/dev/null | awk '$2 != "total" && $1 > 500 {count++} END {print count+0}')
 max_depth=$(find . -type d -not -path '*/node_modules/*' -not -path '*/.git/*' | awk -F/ '{print NF}' | sort -rn | head -1)
 ```
 
@@ -91,10 +91,10 @@ find . -type d -not -path '*/\\.*' -not -path '*/node_modules/*' -not -path '*/v
 find . -type f -not -path '*/\\.*' -not -path '*/node_modules/*' | sed 's|/[^/]*$||' | sort | uniq -c | sort -rn | head -30
 
 # Code concentration by extension
-find . -type f \\( -name "*.py" -o -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.go" -o -name "*.rs" \\) -not -path '*/node_modules/*' | sed 's|/[^/]*$||' | sort | uniq -c | sort -rn | head -20
+find . -type f \( -name "*.py" -o -name "*.ts" -o -name "*.tsx" -o -name "*.js" -o -name "*.go" -o -name "*.rs" \) -not -path '*/node_modules/*' | sed 's|/[^/]*$||' | sort | uniq -c | sort -rn | head -20
 
 # Existing AGENTS.md / CLAUDE.md
-find . -type f \\( -name "AGENTS.md" -o -name "CLAUDE.md" \\) -not -path '*/node_modules/*' 2>/dev/null
+find . -type f \( -name "AGENTS.md" -o -name "CLAUDE.md" \) -not -path '*/node_modules/*' 2>/dev/null
 ```
 
 #### 2. Read Existing AGENTS.md
@@ -141,6 +141,8 @@ If LSP is unavailable, use exploration agents plus Grep, Read, and Glob evidence
 | Export count | 2x | >10 exports | LSP |
 | Reference centrality | 3x | >20 refs | LSP |
 
+**Score** = Σ(weight × level) over all factors; maximum 34. For numeric factors, level is 0 when below half the threshold, 2 when above the threshold, and 1 otherwise. For yes/no factors, level is 0 (no) or 2 (yes).
+
 ### Decision Rules
 
 | Score | Action |
@@ -174,7 +176,7 @@ NEVER use Write to overwrite an existing file. ALWAYS check existence first via 
 
 ### Root AGENTS.md (Full Treatment)
 
-```markdown
+~~~~markdown
 # PROJECT KNOWLEDGE BASE
 
 **Generated:** {TIMESTAMP}
@@ -217,7 +219,7 @@ NEVER use Write to overwrite an existing file. ALWAYS check existence first via 
 
 ## NOTES
 {Gotchas}
-```
+~~~~
 
 **Quality gates**: 50-150 lines, no generic advice, no obvious info.
 

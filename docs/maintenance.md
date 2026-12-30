@@ -58,6 +58,8 @@ The runtime catalog determines tool and skill availability. The six development 
 
 Generalized model guidance draws on OMO `59b4ac1f67` and Senpi `2026.11.23`. The shared GPT resource includes the read-wide-once and independent-call batching improvements from Senpi `#5161/#5162`. Upstream MIT notices for the [Astra 6.3+ resource](../prompts/source/deepwork/gpt-6-3-astra.md) (Senpi `2026.12.12` at `35b6f67742514ebb2458ceae651fca555100e83c`) and the [K3.1+ resource](../prompts/source/deepwork/kimi-k3-1.md) (Senpi `2026.11.3-3`, `kimi-k3-1.ts` at `29eedcbe7c0cdf1c89eac7c94d4093b485925303`) are centralized in root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md); prompt source files contain no HTML license headers.
 
+Ordinary presets and DW roles share [Neon progress guidance](../prompts/source/deepwork/gemini-4-neon.md) and the [V4.1 Flash action loop](../prompts/source/deepwork/deepseek-v4-1-flash.md) adapted from Senpi `2026.12.29-5`. Neon extends Gemini 4; Flash replaces generic DeepSeek guidance. If the Host reports an undeliverable handoff, check completed actions before reassigning outstanding work.
+
 Senpi `2026.12.25-6` informs the compact GPT calibration, Opus 5.6 guidance, and shared task tracking: update the plan alongside the work where supported and mark completion only on results. See [third-party notices](../THIRD_PARTY_NOTICES.md) for sources. The debugging skill adapts OMO `6af94fd05c` for DAP adapter arguments and runtime examples.
 
 Locale guidance is registered in the exact Agent scope independently of Deepwork

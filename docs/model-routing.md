@@ -134,8 +134,9 @@ With Deepwork active, [prompt assembly](../src/prompts.ts) selects guidance from
 | GPT-6 base Astra, GPT-6.2 Astra or Sol | `gpt-compact` replaces `gpt` across ordinary presets, roles and categories. Codex aliases retain the compatibility base where applicable. |
 | All other GPT or Codex identities | Shared `gpt` execution guidance; Codex models also use the native tool-compatibility base where a model base applies. |
 | Claude, any generation (including Opus, Fable and Mythos) | `claude` across roles and categories. Only Opus 5.6 adds `claude-opus-5-6` for requested scope, counts, methods and external waits. Ordinary presets add the same guidance to the Claude summary. |
-| Grok or DeepSeek | `grok` or `deepseek` additive across roles and categories. Grok prompt recognition leaves its reasoning family unknown. |
-| Gemini | `gemini` where a model base applies; major 4 and later also receive `gemini-4`. `gemini-4.x-pro` qualifies; bare `4.x` does not identify Gemini. |
+| Grok | `grok` additive across roles and categories. Grok prompt recognition leaves its reasoning family unknown. |
+| DeepSeek | `deepseek-flash` and V4.1 Flash (`v4.1`, `v4-1`, `v4p1`) use `deepseek-v4-1-flash` instead of the generic DeepSeek layer or summary. V4 Flash and Pro keep generic guidance. |
+| Gemini | `gemini` where a model base applies; major 4 and later also receive `gemini-4`. `gemini-4.x-pro` qualifies; bare `4.x` does not identify Gemini. `gemini-4-neon` and `gemini-neon-latest` add `gemini-4-neon` after Gemini 4 guidance, including the ordinary preset's short summary. |
 | GLM | `glm` where a model base applies. |
 | Kimi | K3.1 and later (including `k3p1`, K3.2 and K4) use `kimi-k3-1`; older and unversioned identities use `kimi`. `kimi-k27` denotes K2.7. |
 | SWE | `swe-2` for major 2 and later; neither `swe-1` nor `swe-latest` qualifies. |

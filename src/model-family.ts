@@ -5,6 +5,7 @@ type ModelSeries = "opus" | "sonnet" | "haiku" | "sol" | "terra" | "astra" | "lu
 
 interface ModelNameRecognition {
   identifier: ModelIdentifier;
+  promptPreset?: "gemini-4-neon" | "deepseek-v4-1-flash";
   family: DsmmModelFamily;
   series: ModelSeries | undefined;
   version: readonly [number, number, number] | undefined;
@@ -158,13 +159,18 @@ export function recognizeModelName(model: string, options: { promptAliases?: boo
     }
     const family = identifier === "grok" || identifier === "swe" || /^k2[-_.\s/]*p8$/u.test(marker[0]) ? "unknown" : identifier;
     const version = /^\.x/u.test(name.slice(parsed.end)) ? undefined : parsed.version;
+    const identity = options.promptAliases ? name.slice(marker.index) : "";
+    const promptPreset = /^(?:gemini\/)?gemini[._\s-]?(?:4[._\s-]neon|neon[._-]latest)(?:$|[\s/@:._-])/u.test(identity)
+      ? "gemini-4-neon"
+      : /^(?:deepseek\/)?deepseek-(?:v4(?:[.-]1|p1)-)?flash(?:$|[-:@/])/u.test(identity) ? "deepseek-v4-1-flash" : undefined;
     first = {
+      ...(promptPreset && { promptPreset }),
       identifier, family, series, version: parsed.version, versionParts: parsed.versionParts,
       gpt63AstraOrLater: identifier === "gpt" && series === "astra" && version !== undefined
         && (version[0] > 6 || version[0] === 6 && version[1] >= 3),
       fable52OrLater: fable && version !== undefined && (version[0] > 5 || version[0] === 5 && version[1] >= 2),
       opus5OrLater: !fable && series === "opus" && (version?.[0] ?? 0) >= 5,
-      gemini4OrLater: identifier === "gemini" && (geminiWildcardMajor ?? version?.[0] ?? 0) >= 4,
+      gemini4OrLater: promptPreset === "gemini-4-neon" || identifier === "gemini" && (geminiWildcardMajor ?? version?.[0] ?? 0) >= 4,
       swe2OrLater: identifier === "swe" && (version?.[0] ?? 0) >= 2
     };
     consumedEnd = parsed.end;
