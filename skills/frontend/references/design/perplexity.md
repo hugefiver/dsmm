@@ -11,8 +11,6 @@ Core atmosphere words: **grounded, sharp, credible, quiet**. Every layout decisi
 
 ## 2. Color
 
-All values are sampled from Perplexity's production interface and marketing site (May 2025).
-
 ### Dark surface (default)
 
 | Token | Hex | OKLch | Role |

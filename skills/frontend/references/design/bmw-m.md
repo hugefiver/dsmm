@@ -237,7 +237,7 @@ The system uses no drop shadows and no layered chrome. Depth comes entirely from
 9. When in doubt about emphasis: bigger photography before bigger type.
 
 ### Known Gaps
-- The dembrandt frequency analyzer captured the white text (count 955) as the highest-frequency token. The black canvas was inferred from screenshot — dembrandt's body-background sampling didn't surface it as a top palette entry, but the page is unambiguously black-on-white-text.
+- The black canvas behind the white text is inferred from the screenshot.
 - The exact M tricolor stops are documented from public BMW brand guidelines; the screenshots show the stripe as a small element but pixel-sampling at this resolution doesn't reliably distinguish #0066b1 from #1c69d4. Treat the documented stops as canonical based on BMW Design Works' published brand spec.
 - BMW Type Next Latin weight evidence is incomplete. The broader BMW design system documents Light (300) display and regular (400) body/UI; BMW M-specific heavier label usage should be treated as observed emphasis, not a global replacement for BMW family typography.
 - Animation and transition timings (photo carousel transitions, hover-reveal effects, configurator interactions) are not in scope.

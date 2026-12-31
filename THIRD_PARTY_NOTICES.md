@@ -263,7 +263,7 @@ Applies to brand and aesthetic-archetype design-system files under `skills/front
 - Source: https://github.com/nexu-io/open-design
 - Pinned commit: `cf58d3857424853f2307c92566c48cdd314c2c12`
 - Mapping: `design-systems/<system>/DESIGN.md` -> `skills/frontend/references/design/<system>.md` (dots replaced with dashes in upstream directory lookup). No root `NOTICE` file exists in this upstream commit.
-- **Modified by DSMM:** `apple.md`, `atelier-zero.md`, `cloudflare-kumo.md`, `kami.md`, `perplexity.md`, `starbucks.md`, `urdu.md`, and `xiaohongshu.md` omit source, integration, and publication metadata from the design guidance. The icon alternative suggested in `perplexity.md` is Heroicons (MIT).
+- **Modified by DSMM:** `apple.md`, `atelier-zero.md`, `bmw-m.md`, `bugatti.md`, `cal.md`, `cloudflare-kumo.md`, `cursor.md`, `kami.md`, `mastercard.md`, `perplexity.md`, `playstation.md`, `starbucks.md`, `theverge.md`, `urdu.md`, `wired.md`, and `xiaohongshu.md` omit source, extraction-tool, integration, and publication metadata. The icon alternative suggested in `perplexity.md` is Heroicons (MIT).
 - `cloudflare-kumo.md`: OpenDesign's unofficial integration of [Kumo](https://kumo-ui.com/) ([cloudflare/kumo](https://github.com/cloudflare/kumo/tree/0c5832575c99988917b81cd752002e10f3dc9c7a), `@cloudflare/kumo` 2.9.2, MIT, Copyright (c) 2026 Cloudflare, Inc.). No endorsement or partnership is implied.
 - `kami.md`: Aesthetic inspiration drawn from [tw93/kami](https://github.com/tw93/kami) (MIT, © Tw93 and contributors). OpenDesign adapts its print-first tokens, type rules, and ten invariants.
 
@@ -454,7 +454,7 @@ Applies to `skills/frontend/references/design/{taste-skill,taste-copywriting}.md
 
 - Source: https://github.com/Leonxlnx/taste-skill
 - Pinned commit: `bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb`
-- DSMM extracts the reference bodies without skill registration metadata and host hooks.
+- DSMM extracts the reference bodies without skill registration metadata, host hooks, or instructions for unbundled tools and templates.
 
 ```text
 MIT License

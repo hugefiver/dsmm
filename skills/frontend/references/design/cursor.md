@@ -192,7 +192,7 @@ The border system is particularly distinctive -- Cursor uses `oklab()` color spa
 ### Spacing System
 - Base unit: 8px
 - Fine scale: 1.5px, 2px, 2.5px, 3px, 4px, 5px, 6px (sub-8px for micro-adjustments)
-- Standard scale: 8px, 10px, 12px, 14px (derived from extraction)
+- Standard scale: 8px, 10px, 12px, 14px
 - Extended scale (inferred): 16px, 24px, 32px, 48px, 64px, 96px
 - Notable: fine-grained sub-8px increments for precise icon/text alignment
 

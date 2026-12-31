@@ -83,7 +83,7 @@
       "target": "references/design/perplexity.md",
       "reason": "declared source resource",
       "blob": "490fabd2f2b6faef97736b529e008039ae20c4c6",
-      "referenceBlob": "3bc751c68d2bf7ef82dab39fc3ca6efd053dc30f"
+      "referenceBlob": "f59c37e4067f271762591e224c74416cac85a949"
     },
     {
       "upstream": "open-design",
@@ -126,14 +126,15 @@
       "target": "references/design/cloudflare-kumo.md",
       "reason": "declared source resource",
       "blob": "5699341771f1db9f5fe45eabfd568102ab0db19d",
-      "referenceBlob": "4011d4b9f0a3567794e4a6a506c13b3d211e4ee5"
+      "referenceBlob": "c6422e5ed94d46a96360ef18e4ac7b4dbd142859"
     },
     {
       "upstream": "open-design",
       "source": "design-systems/cursor/DESIGN.md",
       "target": "references/design/cursor.md",
       "reason": "declared source resource",
-      "blob": "c9ea295d07bbd4da4f00d36652ffe16bbe7ddfe1"
+      "blob": "c9ea295d07bbd4da4f00d36652ffe16bbe7ddfe1",
+      "referenceBlob": "c86a211fa1947c6c305e6a01d51dcfa6a84f1ba6"
     },
     {
       "upstream": "open-design",
@@ -266,7 +267,8 @@
       "source": "design-systems/cal/DESIGN.md",
       "target": "references/design/cal.md",
       "reason": "declared source resource",
-      "blob": "41c0d7490c707cb95d2a3defc641b9c48c9af7bd"
+      "blob": "41c0d7490c707cb95d2a3defc641b9c48c9af7bd",
+      "referenceBlob": "6b346482392b0890fa4f1785555eb90716ec4be4"
     },
     {
       "upstream": "open-design",
@@ -420,7 +422,8 @@
       "source": "design-systems/mastercard/DESIGN.md",
       "target": "references/design/mastercard.md",
       "reason": "declared source resource",
-      "blob": "a6c80588b7732d0996ef46c6a8db5d8cc7eeff8e"
+      "blob": "a6c80588b7732d0996ef46c6a8db5d8cc7eeff8e",
+      "referenceBlob": "2649d9b98a344a839966cf075dbd4314295a951f"
     },
     {
       "upstream": "open-design",
@@ -513,7 +516,8 @@
       "source": "design-systems/playstation/DESIGN.md",
       "target": "references/design/playstation.md",
       "reason": "declared source resource",
-      "blob": "d0baed048500c359bbc7d4eba761a790ae388cb9"
+      "blob": "d0baed048500c359bbc7d4eba761a790ae388cb9",
+      "referenceBlob": "a82ab2339403bb647765c8f53decea997448ac59"
     },
     {
       "upstream": "open-design",
@@ -534,7 +538,8 @@
       "source": "design-systems/theverge/DESIGN.md",
       "target": "references/design/theverge.md",
       "reason": "declared source resource",
-      "blob": "caea31e6b71f8488ee374327905b4d0c2c4d0265"
+      "blob": "caea31e6b71f8488ee374327905b4d0c2c4d0265",
+      "referenceBlob": "ce1c82654b9651c1313d074abd14836e3c48a774"
     },
     {
       "upstream": "open-design",
@@ -562,7 +567,8 @@
       "source": "design-systems/wired/DESIGN.md",
       "target": "references/design/wired.md",
       "reason": "declared source resource",
-      "blob": "282ee46cc8244dc44512db1981350911907c1e3f"
+      "blob": "282ee46cc8244dc44512db1981350911907c1e3f",
+      "referenceBlob": "e91ef2007823129e05ac1ec2fd1c40151b5728ab"
     },
     {
       "upstream": "open-design",
@@ -584,14 +590,16 @@
       "source": "design-systems/bmw-m/DESIGN.md",
       "target": "references/design/bmw-m.md",
       "reason": "declared source resource",
-      "blob": "c761a17585a66d4bd13e807cb8edd8cef7053627"
+      "blob": "c761a17585a66d4bd13e807cb8edd8cef7053627",
+      "referenceBlob": "4ee6b41440e2a2182798253ce9b7cb3b8b91a81d"
     },
     {
       "upstream": "open-design",
       "source": "design-systems/bugatti/DESIGN.md",
       "target": "references/design/bugatti.md",
       "reason": "declared source resource",
-      "blob": "98b5e86652da09a2e5f4abe2f54de6cda529f628"
+      "blob": "98b5e86652da09a2e5f4abe2f54de6cda529f628",
+      "referenceBlob": "600fd4569ab4c7df4fcd9571f073a7a917ecc3bb"
     },
     {
       "upstream": "open-design",
@@ -1092,7 +1100,7 @@
       "target": "references/design/taste-skill.md",
       "reason": "declared source resource",
       "blob": "8d88f6903b6d34ff9f8dcfe7e21e1475b59b76b8",
-      "referenceBlob": "5f3628c7b572ecc2bad389d234e935f8d3c39bd9"
+      "referenceBlob": "bb3fbda1b8f867ce35eacd827e17ea2faf4df412"
     },
     {
       "upstream": "taste-skill",

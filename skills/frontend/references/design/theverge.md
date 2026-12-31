@@ -212,7 +212,7 @@ The 0.80 line-height on Manuka display (107px, 90px, 60px) assumes the **proprie
 - **Micro-scale**: The 2/4/5/6/9/10px values are used inside buttons, pills, and tight label clusters, not in the editorial grid.
 
 ### Grid & Container
-- **Max width**: ~1280–1300px (dembrandt detected breakpoints at 1200/1280/1300).
+- **Max width**: ~1280–1300px (breakpoints at 1200/1280/1300).
 - **Column patterns**: a 12-column underlying grid that resolves into 3-column hero + 1-column StoryStream rail + feature panels. The homepage feels freeform because color-block tiles frequently span 2–3 columns on a whim.
 - **Container padding**: 24px mobile / 48px desktop on the outer edges.
 - **Gutters**: 16–24px between columns, tighter (8–12px) inside StoryStream items.
@@ -292,7 +292,7 @@ The Verge's depth philosophy is **color-as-elevation**. When something needs to 
 | Desktop | 1180–1299px | Max padding, Manuka wordmark at full hero scale |
 | Large Desktop | ≥1300px | Container caps at ~1280–1300px, whitespace expands at the margins, no further scaling |
 
-The dembrandt sweep detected 26 intermediate breakpoints (1300 → 1280 → 1200 → 1181 → 1180 → 1179 → 1024 → 1023 → 901 → 900 → 897 → 896 → 890 → 769 → 768 → 620 → 605 → 600 → 550 → 549 → 530 → 426 → 425 → 400 → 320). The Verge tunes its grid at virtually every major device boundary — an unusually aggressive responsive strategy.
+The grid uses 26 intermediate breakpoints (1300 → 1280 → 1200 → 1181 → 1180 → 1179 → 1024 → 1023 → 901 → 900 → 897 → 896 → 890 → 769 → 768 → 620 → 605 → 600 → 550 → 549 → 530 → 426 → 425 → 400 → 320). The Verge tunes its grid at virtually every major device boundary — an unusually aggressive responsive strategy.
 
 ### Touch Targets
 - Primary pill buttons are ~44px minimum height (10px vertical padding + 16px text + 2px border) — meets WCAG AA.

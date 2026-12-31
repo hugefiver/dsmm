@@ -172,7 +172,7 @@ The line-height values in the hierarchy table (especially the 0.93 on the 64px h
 - **Inline spacing**: kickers sit ~4–8px above headlines; decks sit ~8–12px below headlines; bylines/timestamps another 8–12px below the deck.
 
 ### Grid & Container
-- **Max width**: ~1280–1600px on desktop (the dembrandt sweep detected breakpoints up to 1600px), centered with generous outer margins.
+- **Max width**: ~1280–1600px on desktop (breakpoints up to 1600px), centered with generous outer margins.
 - **Column patterns**: 12-column grid that resolves into 2/3/4 column story arrangements depending on module — feature blocks often run a "1 large + 2 small" pattern with hairline rules between each.
 - **Column gutters**: ~24–32px, separated by hairline `#000000` or `#4a5568` 1px rules where the editorial logic demands a "page-fold" feel.
 
@@ -236,7 +236,7 @@ None. No gradients, no glow, no halos, no scrim overlays beyond the standard pho
 | Desktop | 1024–1599px | Full editorial 3–4 column grid, sidebar restored, max headline scale active |
 | Large Desktop | ≥1600px | Page caps at ~1600px container, whitespace expands at the margins, no further scaling |
 
-The dembrandt sweep detected an unusual range of intermediate breakpoints (1280, 1025, 1024, 1023, 768, 767, 667, 599, 570, 569, 480, 425, 375, 320, 319) — Wired's grid micro-tunes at almost every common viewport, especially around the iPad portrait/landscape boundary.
+The grid uses an unusual range of intermediate breakpoints (1280, 1025, 1024, 1023, 768, 767, 667, 599, 570, 569, 480, 425, 375, 320, 319) — Wired's grid micro-tunes at almost every common viewport, especially around the iPad portrait/landscape boundary.
 
 ### Touch Targets
 - Primary button: ~44x44px minimum (16px text + 12–14px vertical padding satisfies WCAG AAA).

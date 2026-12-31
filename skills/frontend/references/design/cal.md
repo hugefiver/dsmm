@@ -139,7 +139,7 @@ The elevation system is notably sophisticated for a minimal site — 11 shadow d
 - **Max width**: ~1200px content container, centered
 - **Column patterns**: Full-width hero, centered text blocks, 2-3 column feature grids
 - **Feature showcase**: Product screenshots flanked by description text
-- **Breakpoints**: 98px, 640px, 768px, 810px, 1024px, 1199px — Framer-generated
+- **Breakpoints**: 98px, 640px, 768px, 810px, 1024px, 1199px
 
 ### Whitespace Philosophy
 - **Lavish section spacing**: 80px–96px between sections creates a breathable, premium feel
