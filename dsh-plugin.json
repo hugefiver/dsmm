@@ -3,7 +3,7 @@
   "manifestVersion": "0.15",
   "id": "com.hugefiver.dsmm",
   "name": "DSMM",
-  "version": "0.4.24",
+  "version": "0.4.25",
   "facets": {
     "host": {
       "entry": "lib/index.js",
