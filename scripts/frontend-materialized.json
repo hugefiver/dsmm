@@ -82,7 +82,8 @@
       "source": "design-systems/perplexity/DESIGN.md",
       "target": "references/design/perplexity.md",
       "reason": "declared source resource",
-      "blob": "490fabd2f2b6faef97736b529e008039ae20c4c6"
+      "blob": "490fabd2f2b6faef97736b529e008039ae20c4c6",
+      "referenceBlob": "3bc751c68d2bf7ef82dab39fc3ca6efd053dc30f"
     },
     {
       "upstream": "open-design",
@@ -124,7 +125,8 @@
       "source": "design-systems/cloudflare-kumo/DESIGN.md",
       "target": "references/design/cloudflare-kumo.md",
       "reason": "declared source resource",
-      "blob": "5699341771f1db9f5fe45eabfd568102ab0db19d"
+      "blob": "5699341771f1db9f5fe45eabfd568102ab0db19d",
+      "referenceBlob": "4011d4b9f0a3567794e4a6a506c13b3d211e4ee5"
     },
     {
       "upstream": "open-design",
@@ -474,14 +476,16 @@
       "source": "design-systems/starbucks/DESIGN.md",
       "target": "references/design/starbucks.md",
       "reason": "declared source resource",
-      "blob": "6fe30874c8ba78f638610f7d2a162561a8e5ec95"
+      "blob": "6fe30874c8ba78f638610f7d2a162561a8e5ec95",
+      "referenceBlob": "2bc594259f16953f154f488a0e649f3cee67351e"
     },
     {
       "upstream": "open-design",
       "source": "design-systems/apple/DESIGN.md",
       "target": "references/design/apple.md",
       "reason": "declared source resource",
-      "blob": "9976e12b42d3c396c96c063b61bedb4dac83c10e"
+      "blob": "9976e12b42d3c396c96c063b61bedb4dac83c10e",
+      "referenceBlob": "be26b6a79ed819f5b13786e4933515eca7d9099d"
     },
     {
       "upstream": "open-design",
@@ -565,7 +569,8 @@
       "source": "design-systems/xiaohongshu/DESIGN.md",
       "target": "references/design/xiaohongshu.md",
       "reason": "declared source resource",
-      "blob": "8d5342f47c29cb3918e7d6a93d24799c8a76139c"
+      "blob": "8d5342f47c29cb3918e7d6a93d24799c8a76139c",
+      "referenceBlob": "dbc4a3a5a2f0badab682b67c3e392b1d6f3d003a"
     },
     {
       "upstream": "open-design",
@@ -789,7 +794,8 @@
       "source": "design-systems/atelier-zero/DESIGN.md",
       "target": "references/design/atelier-zero.md",
       "reason": "declared source resource",
-      "blob": "159f1eb046039ac9c19111f83e45cadeb2552b4e"
+      "blob": "159f1eb046039ac9c19111f83e45cadeb2552b4e",
+      "referenceBlob": "a688d419f8752f9b558cd328aabe29531486f0a6"
     },
     {
       "upstream": "open-design",
@@ -880,7 +886,8 @@
       "source": "design-systems/kami/DESIGN.md",
       "target": "references/design/kami.md",
       "reason": "declared source resource",
-      "blob": "3a62ec48d570e568c20c368132346b4e3159a070"
+      "blob": "3a62ec48d570e568c20c368132346b4e3159a070",
+      "referenceBlob": "dfe117d6c77dadbdfcd0160db1a40a58791309fa"
     },
     {
       "upstream": "open-design",
@@ -915,7 +922,8 @@
       "source": "design-systems/urdu/DESIGN.md",
       "target": "references/design/urdu.md",
       "reason": "declared source resource",
-      "blob": "c836a16cf75ff5a24a795940b55e1880feffaa6d"
+      "blob": "c836a16cf75ff5a24a795940b55e1880feffaa6d",
+      "referenceBlob": "a238429e265dbf115d3de5d0fc1bfbcbbc3ef3ee"
     },
     {
       "upstream": "open-design",
@@ -1083,14 +1091,16 @@
       "source": "skills/taste-skill/SKILL.md",
       "target": "references/design/taste-skill.md",
       "reason": "declared source resource",
-      "blob": "8d88f6903b6d34ff9f8dcfe7e21e1475b59b76b8"
+      "blob": "8d88f6903b6d34ff9f8dcfe7e21e1475b59b76b8",
+      "referenceBlob": "5f3628c7b572ecc2bad389d234e935f8d3c39bd9"
     },
     {
       "upstream": "taste-skill",
       "source": "skills/taste-copywriting/SKILL.md",
       "target": "references/design/taste-copywriting.md",
       "reason": "declared source resource",
-      "blob": "a58eb576c3fdbbbc4e00be518e1ee9751dfd1df7"
+      "blob": "a58eb576c3fdbbbc4e00be518e1ee9751dfd1df7",
+      "referenceBlob": "784af19966bd240ba9635fa0afba7bfb28a835d4"
     }
   ]
 }

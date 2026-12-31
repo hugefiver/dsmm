@@ -1,11 +1,9 @@
 ---
 name: init-deep
-description: "(builtin) Initialize hierarchical AGENTS.md knowledge base"
+description: Initialize hierarchical AGENTS.md knowledge base
 ---
 
 ## DSH resource and authority contract
-
-This is a DSMM-maintained native DSH skill; product names in examples, paths, and attribution remain descriptive, not a host switch.
 
 - **Resources:** Load via the native skill tool only when triggered. Resolve relative references, scripts, and assets from the returned `resourceBase` directory, not from project cwd or a sibling checkout.
 - **Tools and roles:** Use only exposed tools, schemas, and admitted native roles/categories; never invent APIs, legacy control fields, or synthetic suffix roles. Active role permissions, read-only ceilings, depth limits, and the terminal delegation contract override broader skill examples.

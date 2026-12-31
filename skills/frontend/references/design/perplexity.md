@@ -137,7 +137,7 @@ Sources appear as compact horizontal chips (favicon + domain + excerpt) stacked 
 
 ### Iconography
 
-16×16 and 20×20 only. Stroke-based, 1.5px stroke weight, square caps, miter joins. Never fill-based icons in the UI chrome. Heroicons (MIT) is the closest open-source match.
+16×16 and 20×20 only. Stroke-based, 1.5px stroke weight, square caps, miter joins. Never fill-based icons in the UI chrome. Heroicons is the closest open-source match.
 
 ## 6. Components
 

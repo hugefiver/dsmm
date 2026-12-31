@@ -211,8 +211,10 @@ materialization inputs and require no new inventory entries.
 Ordinary build and `check:frontend` are offline. They require the complete local
 resource set and never download or replace files. `pnpm run sync:frontend` is the
 only network materialization command; use it only with explicit authorization. It
-fetches missing or stale-blob files from the fixed commits, verifies Git blob identities, and
-refuses unsafe destinations. Review and commit the resulting resource and inventory
+verifies each fetched source against its pinned Git blob before extracting the
+model-facing reference. Keep upstream headers, hooks, source records, and credits
+out of those excerpts. `blob` identifies the source; `referenceBlob` identifies
+the local excerpt when different. Review and commit the resource and inventory
 changes together.
 
 ## Utility skill boundaries (`ast-grep` and `coding-agent-sessions`)

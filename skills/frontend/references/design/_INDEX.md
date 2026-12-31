@@ -2,11 +2,11 @@
 
 # Frontend Design References — Index
 
-All reference files live flat in this directory. Three layers plus project-original operating references:
+All references are in this directory:
 - **Layer 0 — design system architecture** (1 file): the mandatory gate. Defines `DESIGN.md` structure, creation workflow, validation rules. Always loaded by Phase 0 when no design system exists.
 - **Layer A — taste skills** (2 files): how to execute (`taste-skill.md`) and write plain factual UI copy (`taste-copywriting.md`).
-- **Operating references** (4 project-original files): optional Dribbble visual craft research (`dribbble.md`), composable interaction mechanics (`interaction-skill.md`), runtime URL extraction (`clone-from-url.md`), and React dev tooling checks (`react-dev-tooling-skill.md`).
-- **Layer B — design systems** (153 files): what it should look like. Concrete brand and aesthetic-archetype color/type/component tokens (152 from `nexu-io/open-design` + project-original `aside.md`).
+- **Operating references**: optional Dribbble visual craft research (`dribbble.md`), composable interaction mechanics (`interaction-skill.md`), runtime URL extraction (`clone-from-url.md`), and React dev tooling checks (`react-dev-tooling-skill.md`).
+- **Layer B — design systems**: brand and aesthetic-archetype color, type, and component tokens.
 
 **Phase 0 runs first** (check/create `DESIGN.md`), then most non-trivial tasks load **`taste-skill.md` + one Layer B design system** together (plus `taste-copywriting.md` when authoring or revising copy, and operating references as needed). See the routing flow in the sibling `README.md`.
 
@@ -22,8 +22,6 @@ All reference files live flat in this directory. Three layers plus project-origi
 
 ## Layer A — Taste Skills (2)
 
-From [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) (v2.6.0).
-
 | File | Purpose | Load when |
 |---|---|---|
 | `taste-skill.md` | Default frontend execution discipline across websites, landing pages, product pages, portfolios, and working web dashboards. Brief-specific art direction, opening clarity, distinct section cadence, anti-slop guardrails, and responsive verification. | Any frontend build, redesign, or visual polish task. Pairs with one Layer B design system. |
@@ -37,7 +35,7 @@ From [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill) (v2.6.0).
 
 ---
 
-## Operating references (4 project-original files)
+## Operating references
 
 These stack on `taste-skill.md` + a Layer B design system; they never replace them.
 
@@ -51,8 +49,6 @@ These stack on `taste-skill.md` + a Layer B design system; they never replace th
 ---
 
 ## Layer B — Design Systems (153)
-
-152 Layer B files are materialized from the fixed [nexu-io/open-design](https://github.com/nexu-io/open-design) commit recorded in `THIRD_PARTY_NOTICES.md` (based on [Google Stitch DESIGN.md format](https://stitch.withgoogle.com/docs/design-md/overview/)), alongside project-original `aside.md`. Each file captures one brand's or aesthetic archetype's complete visual language: color palette, typography, components, layout principles, depth, do/don't, responsive behavior, and an agent prompt guide.
 
 ### How to use
 
@@ -84,7 +80,7 @@ When the user says **"make it look like [Brand]"**, **"[Brand]-style"**, **"like
 
 | File | Aesthetic |
 |---|---|
-| `aside.md` | AI browser agent (project-original). Bright product-app marketing, custom display type, soft squircle controls, browser-product framing. |
+| `aside.md` | AI browser agent. Bright product-app marketing, custom display type, soft squircle controls, browser-product framing. |
 | `cloudflare-kumo.md` | Cloudflare Kumo UI. Compact, semantic component language for technical web applications. |
 | `cursor.md` | AI-first code editor. Sleek dark interface, gradient accents. |
 | `expo.md` | React Native platform. Dark theme, tight letter-spacing, code-centric. |

@@ -120,6 +120,8 @@ SOFTWARE.
 
 Applies to `skills/avoid-ai-slop/`.
 
+Adapted from the [engineering](https://github.com/lennney/stop-that-shit/blob/main/skills/stop-that-shit/SKILL.md) and [writing](https://github.com/lennney/stop-that-shit/blob/main/skills/stss/SKILL.md) guidance in Stop That Shit.
+
 ```text
 MIT License
 
@@ -155,6 +157,7 @@ Applies to `skills/coding-agent-sessions/`.
 - Upstream attribution: Copyright (c) Yeongyu Kim and contributors
 - Local modifications: retains the Python 3.11+ standard-library implementation (omitting upstream development-only files `pyrightconfig.json`, `scripts/tests/`, Codex `agents/openai.yaml`) and adapts it with DSH resource/authority boundaries, `~/.omo` discovery for `senpi`, intermediate `user_message` search matching, `sys.dont_write_bytecode = True` / `python3 -B`, and host-neutral OpenCode subagent examples.
 - DAP adapter arguments and runtime reference corrections in `skills/debugging/` adapt `code-yeongyu/oh-my-openagent` `6af94fd05c`.
+- The DAP client interface follows the `debug` tool in [oh-my-pi](https://github.com/can1357/oh-my-pi/tree/omp2).
 - Directory scoring and source verification in `skills/init-deep/` and `skills/report-fidelity/` adapt `code-yeongyu/oh-my-openagent` `b924ab534c` and `2047edfeed`.
 - `skills/frontend/references/perfection/state-and-flow.md`, `skills/frontend/references/design/dribbble.md`, and state/flow, visual-research, and layout-stability/QA guidance in `skills/frontend/SKILL.md`, `skills/frontend/references/design/{README,_INDEX,clone-from-url,design-system-architecture,interaction-skill}.md`, and `skills/frontend/references/visual-qa.md` are local host-neutral adaptations informed by OMO commits `59b4ac1f67`, `dc44c97abc`, `317fd11bb2`, `573e7885f6`, and `d6cd0295df` rather than verbatim upstream copies.
 
@@ -247,7 +250,9 @@ management and policies by vote, contract, or otherwise. Control can be direct o
 
 ## 6. Frontend Skill Bundled References
 
-The DSMM-maintained frontend router, index, guidance, and modifications remain under the root `LICENSE` (`LicenseRef-AAAPL`). The separable third-party files bundled under `skills/frontend/references/` retain their original licenses below. Path mapping is the only layout change; third-party resource bytes are copied verbatim from fixed commits recorded in `scripts/frontend-recipe.mjs` and `scripts/frontend-materialized.json`.
+The DSMM-maintained frontend router, index, guidance, and modifications remain under the root `LICENSE` (`LicenseRef-AAAPL`). The separable third-party files bundled under `skills/frontend/references/` retain their original licenses below. `scripts/frontend-recipe.mjs` and `scripts/frontend-materialized.json` identify the fixed source commits and files.
+
+`aside.md` and `clone-from-url.md` follow the workflow of the MIT-licensed [ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template/tree/8dd9cb47dde0d49fec06ee1d69bedd04840f3c95) without copying template source.
 
 Trademark notice: Product names, brands, typefaces, and trademarks referenced in design-system documentation remain their owners' property. These references grant no trademark, font-binary, logo, or proprietary-asset rights, and do not imply affiliation or endorsement.
 
@@ -258,6 +263,9 @@ Applies to brand and aesthetic-archetype design-system files under `skills/front
 - Source: https://github.com/nexu-io/open-design
 - Pinned commit: `cf58d3857424853f2307c92566c48cdd314c2c12`
 - Mapping: `design-systems/<system>/DESIGN.md` -> `skills/frontend/references/design/<system>.md` (dots replaced with dashes in upstream directory lookup). No root `NOTICE` file exists in this upstream commit.
+- **Modified by DSMM:** `apple.md`, `atelier-zero.md`, `cloudflare-kumo.md`, `kami.md`, `perplexity.md`, `starbucks.md`, `urdu.md`, and `xiaohongshu.md` omit source, integration, and publication metadata from the design guidance. The icon alternative suggested in `perplexity.md` is Heroicons (MIT).
+- `cloudflare-kumo.md`: OpenDesign's unofficial integration of [Kumo](https://kumo-ui.com/) ([cloudflare/kumo](https://github.com/cloudflare/kumo/tree/0c5832575c99988917b81cd752002e10f3dc9c7a), `@cloudflare/kumo` 2.9.2, MIT, Copyright (c) 2026 Cloudflare, Inc.). No endorsement or partnership is implied.
+- `kami.md`: Aesthetic inspiration drawn from [tw93/kami](https://github.com/tw93/kami) (MIT, © Tw93 and contributors). OpenDesign adapts its print-first tokens, type rules, and ten invariants.
 
 ```text
                                  Apache License
@@ -446,6 +454,7 @@ Applies to `skills/frontend/references/design/{taste-skill,taste-copywriting}.md
 
 - Source: https://github.com/Leonxlnx/taste-skill
 - Pinned commit: `bada7b70eb0c0f0d59ebfeac5c3022d54646b0eb`
+- DSMM extracts the reference bodies without skill registration metadata and host hooks.
 
 ```text
 MIT License

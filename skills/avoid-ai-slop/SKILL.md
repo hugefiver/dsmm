@@ -1,7 +1,6 @@
 ---
 name: avoid-ai-slop
 description: Use before generating or modifying code, tests, or documentation when considering speculative abstractions, redundant defenses or fallbacks, filler explanations, or checks that do not prove required behavior; also use when the user explicitly asks to avoid AI slop.
-license: MIT
 ---
 
 # Avoid AI Slop
@@ -45,9 +44,3 @@ Distinguish compilation, a harness result, and an exercised product surface. Rep
 Apply this guidance before introducing the questionable structure or text. Correct the current authorized change without scanning or rewriting the rest of the repository. Read-only roles remain read-only; report unrelated findings to the task owner.
 
 Do not launch agents, add approval gates, or create audit records because this skill was loaded. If the user explicitly requests systematic cleanup of existing AI-generated changes, use `remove-ai-slops` through the applicable workflow; this skill does not start it automatically. Once the requested outcome and necessary evidence are satisfied, stop.
-
-## Sources and license
-
-Adapted from [Stop That Shit's engineering skill](https://github.com/lennney/stop-that-shit/blob/main/skills/stop-that-shit/SKILL.md) and the reader-focused principles in its [STSS skill](https://github.com/lennney/stop-that-shit/blob/main/skills/stss/SKILL.md). Local comment, test, and workflow guidance follows this project's existing boundaries. No upstream Guard tooling or enforcement workflow is included.
-
-The upstream MIT copyright and permission notice are retained in [LICENSE](./LICENSE).

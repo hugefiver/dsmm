@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const { FRONTEND_PINS, frontendRecipe } = await import(new URL("../scripts/frontend-recipe.mjs", import.meta.url).href);
-const { checkFrontendAssets, materializeFrontend } = await import(new URL("../scripts/materialize-frontend.mjs", import.meta.url).href);
+const { checkFrontendAssets, gitBlob, materializeFrontend } = await import(new URL("../scripts/materialize-frontend.mjs", import.meta.url).href);
 
 function fixture() {
   const directory = mkdtempSync(join(tmpdir(), "dsmm-frontend-test-"));
@@ -38,6 +38,12 @@ test("offline check detects missing resources without writes and explicit sync r
     const noNetwork = () => { throw new Error("network must not be requested"); };
     assert.deepEqual(await materializeFrontend({ root: directory, fetchBytes: noNetwork }), { outcome: "ready", requests: 0, differences: [], files: frontendRecipe(directory).length });
     const target = "references/design/taste-copywriting.md", path = join(directory, "skills/frontend", target);
+    const inventoryPath = join(directory, "scripts/frontend-materialized.json");
+    const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
+    const upstreamCopy = Buffer.from("---\nname: writing\nlicense: MIT\nhooks:\n  Stop: []\n---\n\n# Copy\n\nKeep the facts.\n");
+    const copy = inventory.files.find((row: { target: string }) => row.target === target);
+    copy.blob = gitBlob(upstreamCopy);
+    writeFileSync(inventoryPath, JSON.stringify(inventory));
     rmSync(path);
     const failed = checkFrontendAssets(directory);
     assert.ok(failed.errors.some((error: string) => error.startsWith(`missing frontend resource: ${target} <-`)));
@@ -46,15 +52,17 @@ test("offline check detects missing resources without writes and explicit sync r
     const fixed = await materializeFrontend({ root: directory, async fetchBytes(url: string) {
       requests++;
       assert.equal(url, `https://raw.githubusercontent.com/Leonxlnx/taste-skill/${FRONTEND_PINS["taste-skill"].commit}/skills/taste-copywriting/SKILL.md`);
-      return readFileSync(join(root, "skills/frontend", target));
+      return upstreamCopy;
     } });
     assert.equal(requests, 1); assert.deepEqual(fixed.differences, [target]);
+    assert.equal(readFileSync(path, "utf8"), "# Copy\n\nKeep the facts.\n");
     assert.equal(checkFrontendAssets(directory).outcome, "ready");
     // Stale existing file with mismatched blob refreshes when inventory is rebuilt on --sync.
     const tastePath = join(directory, "skills/frontend/references/design/taste-skill.md");
-    const inventory = JSON.parse(readFileSync(join(directory, "scripts/frontend-materialized.json"), "utf8"));
+    // In this mock tree all other sources already contain just the reference body.
+    for (const row of inventory.files) if (row.referenceBlob) row.blob = gitBlob(readFileSync(join(directory, "skills/frontend", row.target)));
     writeFileSync(tastePath, "stale taste-skill content\n");
-    rmSync(join(directory, "scripts/frontend-materialized.json"));
+    rmSync(inventoryPath);
     let refreshRequests = 0;
     const refreshed = await materializeFrontend({ root: directory, async fetchBytes(url: string) {
       refreshRequests++;
@@ -161,7 +169,8 @@ test("actual tarball ships every frontend resource and native skill resourceBase
       assert.deepEqual(loaded.resourceBase, { kind: "directory", path: join(staged, "skills", name) });
     }
     for (const row of frontendRecipe() as Array<{ target: string }>) {
-      assert.ok(existsSync(join(staged, "skills/frontend", row.target)), row.target);
+      const reference = readFileSync(join(staged, "skills/frontend", row.target), "utf8");
+      assert.doesNotMatch(reference, /^(?:## (?:Attribution|Provenance|Version History)\b|hooks:|[- ]*Upstream license:)|THIRD_PARTY_NOTICES\.md/imu, row.target);
     }
     assert.ok(existsSync(join(staged, "skills/frontend/references/design/dribbble.md")));
     assert.ok(existsSync(join(staged, "skills/frontend/references/perfection/state-and-flow.md")));

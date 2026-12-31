@@ -2,7 +2,7 @@
 
 # Frontend Design Router
 
-This directory (`references/design/`) holds the design workflow, `DESIGN.md` contract architecture, two Layer A taste skills (`taste-skill.md` and `taste-copywriting.md`), 153 Layer B brand and aesthetic-archetype design systems (152 from `open-design` + project-original `aside.md`), and project-original operating references (`dribbble.md`, `interaction-skill.md`, `clone-from-url.md`, `react-dev-tooling-skill.md`). Read `_INDEX.md` to browse the full catalog, load only the files that cover the current task, then execute under their guidance.
+Read `_INDEX.md` to choose the design workflow, Layer A taste guidance, Layer B design system, and operating references needed for the current task. Load only those files.
 
 ## Phase 0 — Design System Gate & Workflow (Brief → Build → Subtract → Verify)
 
@@ -58,7 +58,7 @@ Run through this in order and stop at the first match. Do not skip — earlier r
 
 Phrasings: "make it look like Linear", "Stripe-style buttons", "Notion-feel sidebar", "Aside-style", "minimal", "editorial", "brutalist", "premium", "glassmorphism", "dashboard", "trading terminal".
 
-**Action:** Open `_INDEX.md`, find the matching system under "Layer B — Design Systems" (153 files: 152 from `open-design` + `aside.md`), then load `<system>.md` as the token source of truth (color hex values, type scale, component specs, do/don'ts).
+**Action:** Open `_INDEX.md`, find the matching system under "Layer B — Design Systems", then load `<system>.md` as the token source of truth (color hex values, type scale, component specs, do/don'ts).
 
 **Then also load `taste-skill.md`** for execution discipline (Layer B says *what*, `taste-skill.md` says *how* to write clean UI without slop).
 

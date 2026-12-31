@@ -23,8 +23,6 @@ Typography is the stabilizer. SF Pro Display carries hero and merchandising hier
 
 ## 2. Color Palette & Roles
 
-> **Source Pages:** `https://www.apple.com/`, `https://www.apple.com/environment/`, `https://www.apple.com/store`, `https://www.apple.com/shop/buy-iphone/iphone-17-pro`, `https://www.apple.com/shop/accessories/all`
-
 ### Primary
 - **Absolute Black** (`#000000`): Immersive hero canvases, high-drama product chapters, deep UI anchors.
 - **Pale Apple Gray** (`#f5f5f7`): Main light surface for feature bands, comparison blocks, and editorial transitions.

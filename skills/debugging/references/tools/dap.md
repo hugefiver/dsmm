@@ -2,8 +2,6 @@
 
 # DAP Client (`dap.mjs`) — Drive the Debugger's Protocol, Not Its Text
 
-**Design modeled on the `debug` tool of oh-my-pi (https://github.com/can1357/oh-my-pi, branch omp2).** Their harness proved the useful shape: one structured debug surface with bounded output, stop snapshots, and classified errors. This script brings the same discipline to any shell without registering a tool or adding a dependency.
-
 Debuggers that speak the Debug Adapter Protocol (DAP) expose a machine-readable JSON protocol. Driving DAP beats screen-scraping a PTY for the same reason an API beats OCR: structured stops, variables, and errors. **If an already-available debugger speaks DAP, use this script instead of parsing `gdb` or `pdb` text.**
 
 The script is at `references/scripts/dap.mjs`. It is zero dependency and runs with Node; Bun is compatible when it is already available.

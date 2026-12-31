@@ -2,8 +2,6 @@
 
 # pwndbg — GDB With the Useful Views Always On
 
-**https://github.com/pwndbg/pwndbg**
-
 pwndbg is a GDB plugin that turns GDB into something humans can actually use for binary debugging. It's strictly a superset of plain GDB — every vanilla GDB command still works, and pwndbg adds views and commands that make you productive.
 
 **If you'd reach for plain `gdb`, reach for pwndbg instead.** The only reason not to is if pwndbg isn't installed on the machine, and that's a 2-minute fix.

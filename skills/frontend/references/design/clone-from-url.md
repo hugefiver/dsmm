@@ -61,9 +61,5 @@ Verify through `../visual-qa.md` against the source captures for every page and 
 - "CORS blocked" as an excuse — computed styles bypass it.
 - Resting state only — capture hover/focus/active and the rest.
 - Screenshot-matched one-off — build reusable, token-driven primitives.
-- Placeholder or stock assets — download and use the originals.
+- Copying trademarks, brand assets, or proprietary text — apply the design system to the user's own content.
 - Desktop only — re-extract at each breakpoint.
-
-## Provenance
-
-This runtime-extraction workflow follows the MIT-licensed **[JCodesMore/ai-website-cloner-template](https://github.com/JCodesMore/ai-website-cloner-template)** clone-website approach: browser automation plus a `getComputedStyle` sweep, state/motion/asset capture, spec files, and visual QA. It is a project-original synthesis, not a copy of that template. Do not treat this file as a license to copy any target site's trademarks, brand assets, logos, or proprietary copy — extract the design *system* (tokens, layout grammar, component anatomy, interaction states, motion) and apply it to the user's own product and content.

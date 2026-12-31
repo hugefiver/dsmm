@@ -27,8 +27,6 @@ The result reads like a slightly worn lifestyle magazine with a few handwritten 
 
 ## 2. Color Palette & Roles
 
-All values below are sampled from production CSS at `https://www.xiaohongshu.com/explore` (inline `<style>` blocks for `:root, .force-light` and `:root[dark], .force-dark`).
-
 ### Primary Brand
 - **Brand Red — Token** (`#FF2442`): `--primary` and `--color-red`. The design-system source of truth. Use for accents, active tabs, hearts, primary CTAs.
 - **Brand Red — Component** (`#FF2E4D`): hard-coded on `.reds-button-new.primary`, `.active-bar`, outlined-button border. Slightly pinker and marginally lighter — same red channel (`FF`), with `+10` on green (`24` → `2E`) and `+11` on blue (`42` → `4D`). The lifted green/blue raises overall lightness while the proportionally larger blue lift nudges the hue a touch toward pink, the net effect of which likely reduces visual sting on large button fills. Whether this divergence from `--primary` is intentional (accessibility / large-fill ergonomics) or historical drift (a hard-coded override that should eventually merge back to the token) is undocumented upstream. Use when emitting actual buttons or active-bar UI; see §9 *Brand Red Disambiguation* for the per-surface rule.
@@ -75,8 +73,6 @@ Dark mode follows `prefers-color-scheme: dark` with a manual override; both the 
 - **Separator** (`rgba(255,255,255,0.07)`).
 
 ## 3. Typography Rules
-
-All values sampled from production CSS at `https://www.xiaohongshu.com/`.
 
 ### Font Family
 

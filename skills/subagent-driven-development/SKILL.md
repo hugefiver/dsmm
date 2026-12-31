@@ -5,8 +5,6 @@ description: Use when delegating independent tasks from an approved software imp
 
 ## DSH resource and authority contract
 
-This is a DSMM-maintained native DSH skill; product names in examples, paths, and attribution remain descriptive, not a host switch.
-
 - **Resources:** Load via the native skill tool only when triggered. Resolve relative references, scripts, and assets from the returned `resourceBase` directory, not from project cwd or a sibling checkout.
 - **Tools and roles:** Use only exposed tools, schemas, and admitted native roles/categories; never invent APIs, legacy control fields, or synthetic suffix roles. Active role permissions, read-only ceilings, depth limits, and the terminal delegation contract override broader skill examples.
 - **Language and shell:** Follow explicit user output-language requests or this Agent's captured locale (preserving code, identifiers, paths, commands, and quotes verbatim), and write commands in the active shell dialect.

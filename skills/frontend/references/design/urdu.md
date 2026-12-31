@@ -961,27 +961,6 @@ When an agent generates UI using the Urdu Modern design system, it **must** foll
 
 ---
 
-## Design System Metadata (For OD Daemon)
-
-```yaml
-name: Urdu Modern
-slug: urdu
-description: Premium design system for Urdu-first digital experiences
-category: Editorial / Personal / Publication
-language: Urdu (ur) + English
-rtl_primary: true
-fonts:
-  - name: Noto Nastaliq Urdu
-    url: https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700
-  - name: Inter
-    url: system
-primary_color: "#0F595E"
-accent_color: "#C05621"
-target_audience: Pakistani startups, news, education, government, global Urdu communities
-```
-
----
-
 ## Resources & References
 
 - **Noto Nastaliq Urdu Font:** https://fonts.google.com/noto/specimen/Noto+Nastaliq+Urdu
@@ -989,14 +968,3 @@ target_audience: Pakistani startups, news, education, government, global Urdu co
 - **CSS Logical Properties:** https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_Logical_Properties
 - **RTL Best Practices:** https://www.w3.org/International/questions/qa-html-dir
 - **Urdu Typography Guide:** https://fonts.google.com/knowledge/glossary/nastaliq
-
----
-
-## Version History
-
-| Version | Date | Changes |
-|---------|------|---------|
-| 1.0 | 2025-05-07 | Initial release; complete Nastaliq + RTL + bilingual support |
-
-**Last Updated:** 2025-05-07  
-**Status:** Production-Ready ✅

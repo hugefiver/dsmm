@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency DAP REPL, modeled on oh-my-pi's debug tool. DAP framing is UTF-8 byte based.
+// DAP framing is UTF-8 byte based.
 import { spawn } from "node:child_process";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";

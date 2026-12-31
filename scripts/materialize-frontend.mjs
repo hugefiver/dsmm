@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { dirname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { FRONTEND_PINS, frontendRecipe } from "./frontend-recipe.mjs";
+import { FRONTEND_PINS, frontendRecipe, frontendReference } from "./frontend-recipe.mjs";
 
 const packageRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const inventoryName = "frontend-materialized.json";
@@ -85,12 +85,14 @@ export async function materializeFrontend({ root = packageRoot, fetchBytes = net
   const fetched = new Map(), changes = [];
   for (const row of inventory.files) {
     const path = destination(root, row.target, allowed);
-    if (existsSync(path) && gitBlob(readFileSync(path)) === row.blob) continue;
+    if (existsSync(path) && gitBlob(readFileSync(path)) === (row.referenceBlob ?? row.blob)) continue;
     const pin = FRONTEND_PINS[row.upstream], key = `${pin.repository}@${pin.commit}/${row.source}`;
     let bytes = fetched.get(key);
     if (bytes === undefined) { requests++; bytes = await fetchBytes(`https://raw.githubusercontent.com/${pin.repository}/${pin.commit}/${row.source}`); fetched.set(key, bytes); }
     if (gitBlob(bytes) !== row.blob) throw new Error(`fixed frontend content integrity mismatch: ${key}`);
-    changes.push({ row, path, bytes });
+    const reference = frontendReference(row.target, bytes);
+    if (!reference.equals(bytes)) row.referenceBlob = gitBlob(reference);
+    changes.push({ row, path, bytes: reference });
   }
   // All immutable paths/content are validated before publishing any change.
   for (const { path, bytes, row } of changes) {

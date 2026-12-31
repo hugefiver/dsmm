@@ -5,8 +5,6 @@ description: "MUST USE for ANY frontend, web UI, UX, or visual work — building
 
 ## DSH resource and authority contract
 
-This is a DSMM-maintained native DSH skill; product names in examples, paths, and attribution remain descriptive, not a host switch.
-
 - **Resources:** Load via the native skill tool only when triggered. Resolve relative references, scripts, and assets from the returned `resourceBase` directory, not from project cwd or a sibling checkout.
 - **Tools and roles:** Use only exposed tools, schemas, and admitted native roles/categories; never invent APIs, legacy control fields, or synthetic suffix roles. Active role permissions, read-only ceilings, depth limits, and the terminal delegation contract override broader skill examples.
 - **Language and shell:** Follow explicit user output-language requests or this Agent's captured locale (preserving code, identifiers, paths, commands, and quotes verbatim), and write commands in the active shell dialect.
@@ -42,7 +40,7 @@ When showing your own product in a landing page or other promotional graphic, us
 
 ## Ruleset 1 — design (`references/design/`)
 
-The reference library has one architecture file (Layer 0), two taste skills (Layer A — *how to execute* and *how to write plain factual copy*), 153 brand and aesthetic-archetype design systems (Layer B — *what it should look like*: 152 from `open-design` + project-original `aside.md`), and project-original operating references (`dribbble.md`, `interaction-skill.md`, `clone-from-url.md`, `react-dev-tooling-skill.md`). Most non-trivial tasks load **`taste-skill.md` + one Layer B design system** (plus `taste-copywriting.md` when authoring copy, and operating references as needed). `README.md` carries the full routing flow, stacking rules, anti-patterns, and Design QA phase; `_INDEX.md` catalogs all 153 Layer B systems with mood-based shortcuts.
+Most non-trivial tasks load **`taste-skill.md` + one Layer B design system** (plus `taste-copywriting.md` when authoring copy, and operating references as needed). `README.md` carries the routing flow, stacking rules, anti-patterns, and Design QA phase; `_INDEX.md` catalogs the design systems with mood-based shortcuts.
 
 ### Layer 0 — architecture
 

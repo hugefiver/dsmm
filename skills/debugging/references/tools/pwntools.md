@@ -2,8 +2,6 @@
 
 # pwntools — Scripted Binary / Network Interaction
 
-**https://docs.pwntools.com/en/stable/ · https://github.com/Gallopsled/pwntools**
-
 pwntools is a Python framework for building reproducible interactions with binaries and network services. Originally built for CTF exploitation, it's the correct tool for any situation where you need:
 
 - A crafted input sent to a binary or network service, repeatably

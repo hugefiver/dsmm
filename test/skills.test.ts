@@ -43,6 +43,7 @@ test("metadata inventory exposes packaged resource identity without carrying bod
     assert.equal(meta.name, parsed.name);
     assert.deepEqual(loaded, { ...meta, content: parsed.content });
     assert.doesNotMatch(loaded.content, /^---\r?\nname:/u, "body excludes YAML frontmatter, not legitimate source Markdown separators");
+    assert.doesNotMatch(loaded.content, /^#+ (?:Sources and license|Attribution|Provenance)$|^Adapted from |\[LICENSE\]\(\.\/LICENSE\)/imu, name);
     assert.doesNotMatch(loaded.content, /<!--[\s\S]*?(?:obra\/superpowers|Local fork|Selectively adapted)[\s\S]*?-->/iu, `${name}: body excludes source attribution comment`);
     assert.equal(existsSync(join(meta.resourceBase.path, "LICENSE")), false, `${name}: omits scattered LICENSE file`);
   }

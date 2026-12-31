@@ -27,8 +27,6 @@ The surfaces breathe through rounded geometry. Every button is a 50px full-pill.
 
 ## 2. Color Palette & Roles
 
-**Source pages analyzed:** homepage, rewards, gift cards, product detail (Pink Energy Drink), product nutrition (Cold Brew).
-
 ### Primary
 
 - **Starbucks Green** (`#006241`): The historic brand green. Used on h1 headings, primary section headers on the Rewards page, and as the main brand signal wherever a single dominant color is needed.

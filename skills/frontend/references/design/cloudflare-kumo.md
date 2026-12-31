@@ -3,16 +3,7 @@
 > Category: Developer Tools
 > A compact, semantic component language for modern web applications: layered neutral surfaces, precise Inter typography, accessible controls, automatic light/dark color roles, and task-appropriate chart palettes.
 
-## Provenance and intended use
-
-This is an **OpenDesign curated integration** of Cloudflare's Kumo UI, not an official Cloudflare-maintained OpenDesign package and not an endorsement or partnership. It is based only on Cloudflare's official sources:
-
-- [Kumo documentation](https://kumo-ui.com/), including the color, accessibility, component, and chart guidance.
-- [`cloudflare/kumo`](https://github.com/cloudflare/kumo/tree/0c5832575c99988917b81cd752002e10f3dc9c7a) at commit `0c5832575c99988917b81cd752002e10f3dc9c7a`.
-- npm package `@cloudflare/kumo` version `2.9.2`.
-- Upstream license: MIT, Copyright (c) 2026 Cloudflare, Inc.
-
-Use this package for developer tools, infrastructure consoles, administration surfaces, data-heavy dashboards, and product workflows that benefit from Kumo's compact component density. The package translates Kumo's semantic roles into OpenDesign's shared token contract; it does not vendor the React library, its components, or Cloudflare assets.
+Use this design for developer tools, infrastructure consoles, administration surfaces, data-heavy dashboards, and product workflows that benefit from Kumo's compact component density.
 
 ## Visual principles and atmosphere
 

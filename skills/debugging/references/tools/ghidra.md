@@ -2,8 +2,6 @@
 
 # Ghidra — Decompile Binaries Into Readable C
 
-**https://github.com/NationalSecurityAgency/ghidra**
-
 Ghidra is the NSA's open-source reverse-engineering suite. Its defining feature is a **decompiler** that turns machine code back into readable C. For any binary you don't have source for, this is the correct starting point — not `strings`, not hex-staring, not `objdump -d`.
 
 **Use Ghidra when**: third-party closed-source libs, malware analysis, vendored binaries whose behavior contradicts docs, CTF challenges, firmware, any time you need to read compiled code.
